@@ -19,6 +19,8 @@ mod pdfview;
 mod settings_view;
 mod synctex;
 mod texscan;
+#[cfg(test)]
+mod ui_tests;
 mod workspace;
 mod write_view;
 

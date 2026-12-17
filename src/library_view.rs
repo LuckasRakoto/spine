@@ -123,7 +123,7 @@ impl WsState {
         egui::CentralPanel::default().show(ui, |ui| {
             let Some(id) = self.lib_ui.selected.filter(|id| self.library.get(*id).is_some()) else {
                 ui.centered_and_justified(|ui| {
-                    ui.weak("Select a paper, or add one with “＋ Add paper” (⇧⌘N).\nYou can also drop PDF or .bib files onto the window.");
+                    ui.weak("Select a paper, or add one with “➕ Add paper” (Shift+⌘N).\nYou can also drop PDF or .bib files onto the window.");
                 });
                 return;
             };
@@ -139,7 +139,7 @@ impl WsState {
 
     fn paper_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("＋ Add paper").on_hover_text("⇧⌘N").clicked() {
+            if ui.button("➕ Add paper").on_hover_text("Shift+⌘N").clicked() {
                 self.form = Some(BibForm::new_paper());
             }
             if ui.button("Import .bib…").clicked() {
@@ -199,7 +199,7 @@ impl WsState {
                             if let Some(u) = self.scan.citations.get(k).and_then(|v| v.first()) {
                                 ui.weak(format!("{}:{}", self.ws.rel(&u.file), u.line));
                             }
-                            if ui.small_button("＋ add").clicked() {
+                            if ui.small_button("➕ add").clicked() {
                                 add = Some(k.clone());
                             }
                         });
@@ -228,7 +228,7 @@ impl WsState {
                 }
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(6.0, 3.0))));
                 child.horizontal(|ui| {
-                    ui.colored_label(status_color(p.status), "●").on_hover_text(p.status.label());
+                    ui.colored_label(status_color(p.status), "⚫").on_hover_text(p.status.label());
                     let title: String = p.entry.display_title().chars().take(70).collect();
                     ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
                 });
@@ -246,7 +246,7 @@ impl WsState {
                         ui.small("📄");
                     }
                     if !p.annotations.is_empty() {
-                        ui.small(format!("🖍{}", p.annotations.len()));
+                        ui.small(format!("🖊{}", p.annotations.len()));
                     }
                     if !p.notes.trim().is_empty() {
                         ui.small("📝");
@@ -280,11 +280,11 @@ impl WsState {
             }
             ui.separator();
             ui.monospace(&key);
-            if ui.small_button("⧉ \\cite").on_hover_text("Copy \\cite{key}").clicked() {
+            if ui.small_button("🗐 \\cite").on_hover_text("Copy \\cite{key}").clicked() {
                 ui.ctx().copy_text(format!("\\cite{{{key}}}"));
                 self.toasts.info("Copied to clipboard");
             }
-            if ui.small_button("✍ Insert").on_hover_text("Insert \\cite{key} at the editor cursor").clicked() {
+            if ui.small_button("✏ Insert").on_hover_text("Insert \\cite{key} at the editor cursor").clicked() {
                 insert = true;
             }
             if ui.small_button("✏ Edit BibTeX").clicked() {
@@ -409,7 +409,7 @@ impl WsState {
                             if ui.small_button("📖 Read").clicked() {
                                 open_reader = true;
                             }
-                            if ui.small_button("⧉").on_hover_text("Open in the system PDF viewer").clicked() {
+                            if ui.small_button("↗").on_hover_text("Open in the system PDF viewer").clicked() {
                                 let _ = crate::fsutil::open_external(&root.join(path));
                             }
                             if ui.small_button("Replace…").clicked() {
@@ -464,7 +464,7 @@ impl WsState {
                 );
                 changed |= r.changed();
                 ui.add_space(6.0);
-                ui.strong(format!("🖍 Highlights & post-its ({})", p.annotations.len()));
+                ui.strong(format!("🖊 Highlights & post-its ({})", p.annotations.len()));
                 if p.annotations.is_empty() {
                     ui.weak("Open the PDF reader to highlight, draw or stick notes on pages.");
                 }

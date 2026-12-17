@@ -120,7 +120,7 @@ pub fn parse_log(log: &str) -> Vec<Diagnostic> {
             if let Some(ctx) = lines.iter().skip(i + 1).take(4).find(|l| l.starts_with("l.")) {
                 let ctx = ctx.split_once(' ').map(|x| x.1).unwrap_or("").trim();
                 if !ctx.is_empty() {
-                    message = format!("{message}  ⟶ {ctx}");
+                    message = format!("{message}  ➡ {ctx}");
                 }
             }
             out.push(Diagnostic { severity: Severity::Error, file: Some(file), line: Some(n), message });
@@ -136,7 +136,7 @@ pub fn parse_log(log: &str) -> Vec<Diagnostic> {
                     line_no = digits.parse().ok();
                     let ctx = rest[digits.len()..].trim();
                     if !ctx.is_empty() {
-                        message = format!("{message}  ⟶ {ctx}");
+                        message = format!("{message}  ➡ {ctx}");
                     }
                     break;
                 }

@@ -423,7 +423,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 for (i, d) in self.docs.iter().enumerate() {
                     let name = Path::new(&d.rel).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let label = if d.dirty { format!("● {name}") } else { name };
+                    let label = if d.dirty { format!("• {name}") } else { name };
                     let selected = self.active == Some(i);
                     ui.scope(|ui| {
                         let r = ui.selectable_label(selected, label).on_hover_text(&d.rel);
@@ -464,7 +464,7 @@ impl Editor {
             let doc = &self.docs[idx];
             let n = count_matches(&doc.text, &self.find.query, self.find.case_sensitive);
             ui.weak(format!("{n} found"));
-            if ui.button("⏶").on_hover_text("Previous (⇧⌘G)").clicked() || (enter && shift) {
+            if ui.button("⏶").on_hover_text("Previous (Shift+⌘G)").clicked() || (enter && shift) {
                 select = find(&doc.text, &self.find.query, doc.cursor.saturating_sub(1), self.find.case_sensitive, true);
             }
             if ui.button("⏷").on_hover_text("Next (⌘G / Enter)").clicked() || (enter && !shift) {
@@ -609,6 +609,7 @@ impl Editor {
                 .margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 })
                 .layouter(&mut layouter);
             let out = te.show(ui);
+            let _ = out.response.response.clone().accessible_name(format!("Editor: {}", doc.rel));
 
             if line_numbers {
                 let painter = ui.painter();
@@ -715,7 +716,7 @@ impl Editor {
                                 clicked = Some(i);
                             }
                         }
-                        ui.weak("↑↓ choose · Tab/Enter insert · Esc dismiss");
+                        ui.weak("Up/Down choose · Tab/Enter insert · Esc dismiss");
                     });
                 });
             if let Some(i) = clicked {

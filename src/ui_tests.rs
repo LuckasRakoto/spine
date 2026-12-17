@@ -1,0 +1,238 @@
+//! End-to-end UI tests driving the real app headlessly with egui_kittest.
+//!
+//! `ui_smoke_test` runs everywhere (no GPU). `ui_screenshots` renders PNGs
+//! into `target/ui-screenshots/` and needs a GPU, so it is ignored by default:
+//! `cargo test ui_screenshots -- --ignored`.
+
+use crate::app::{ThesisApp, View};
+use crate::bibtex::BibEntry;
+use crate::library::{AnnotationKind, Library};
+use crate::workspace::Workspace;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// A thesis created from the template plus a small library. Compiles a short
+/// paper PDF to attach when pdflatex is available.
+fn demo_workspace(dir: &Path) -> PathBuf {
+    let root = dir.join("thesis");
+    let ws = Workspace::create(&root, "Learning Things Offline", "A. Student").unwrap();
+    std::fs::write(
+        root.join("chapters/introduction.tex"),
+        "\\chapter{Introduction}\n\\label{ch:intro}\nTransformers \\citep{vaswani2017attention} changed NLP.\n% TODO: motivate the problem\nDeep learning \\citep{lecun2015deep} is the context, see also \\cite{missing2022}.\n\\section{Contributions}\n\\begin{equation}\n  \\mathcal{L} = \\sum_i \\ell(f(x_i), y_i)\n\\end{equation}\n",
+    )
+    .unwrap();
+    let mut lib = Library::default();
+    let mut e = BibEntry { entry_type: "inproceedings".into(), key: "vaswani2017attention".into(), ..Default::default() };
+    e.set("author", "Vaswani, Ashish and Shazeer, Noam and Parmar, Niki");
+    e.set("title", "Attention Is All You Need");
+    e.set("booktitle", "Advances in Neural Information Processing Systems");
+    e.set("year", "2017");
+    let id = lib.add(e);
+    let mut e = BibEntry { entry_type: "article".into(), key: "lecun2015deep".into(), ..Default::default() };
+    e.set("author", "LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey");
+    e.set("title", "Deep learning");
+    e.set("journal", "Nature");
+    e.set("year", "2015");
+    lib.add(e);
+
+    let tc = crate::compiler::Toolchain::discover(None);
+    if let Some(pdflatex) = tc.find("pdflatex") {
+        let tmp = dir.join("paper");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(
+            tmp.join("p.tex"),
+            "\\documentclass[twocolumn]{article}\\usepackage{lipsum}\\title{Attention Is All You Need}\\author{A. Vaswani}\\begin{document}\\maketitle\\section{Introduction}\\lipsum[1-6]\\section{Model}\\lipsum[7-14]\\end{document}",
+        )
+        .unwrap();
+        let ok = std::process::Command::new(pdflatex).args(["-interaction=nonstopmode", "p.tex"]).current_dir(&tmp).output().map(|o| o.status.success()).unwrap_or(false);
+        if ok {
+            let rel = crate::library::import_pdf(&root, &ws.papers_dir(), "vaswani2017attention", &tmp.join("p.pdf")).unwrap();
+            let p = lib.get_mut(id).unwrap();
+            p.pdf = Some(rel);
+            p.notes = "Introduces the Transformer: attention only, no recurrence.".into();
+            p.ideas = "Baseline architecture for chapter 3.".into();
+            p.tags = vec!["nlp".into(), "transformers".into()];
+            p.add_annotation(0, [255, 221, 0], AnnotationKind::Highlight { rect: [60.0, 175.0, 300.0, 215.0] }, "Key claim".into());
+            p.add_annotation(0, [255, 105, 180], AnnotationKind::Sticky { pos: [520.0, 140.0] }, "Compare with RNN baselines".into());
+            p.add_annotation(
+                0,
+                [80, 160, 255],
+                AnnotationKind::Ink { points: vec![[320.0, 300.0], [360.0, 310.0], [400.0, 300.0], [440.0, 312.0]], width: 1.5 },
+                String::new(),
+            );
+        }
+    }
+    lib.save(&ws.library_path()).unwrap();
+    root
+}
+
+fn harness(dir: &Path, root: PathBuf) -> Harness<'static, ThesisApp> {
+    let cfg = dir.join("config.json");
+    Harness::builder()
+        .with_size(egui::vec2(1500.0, 950.0))
+        .build_eframe(move |cc| ThesisApp::with_config(cc, cfg, Some(root)))
+}
+
+/// Step the UI until `done` or a timeout (background threads need real time).
+fn step_until(h: &mut Harness<'static, ThesisApp>, timeout: Duration, done: impl Fn(&ThesisApp) -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        h.step();
+        if done(h.state()) {
+            h.step();
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
+}
+
+fn compile_and_wait(h: &mut Harness<'static, ThesisApp>) -> bool {
+    h.get_by_label("▶ Compile").click();
+    h.step();
+    step_until(h, Duration::from_secs(120), |a| a.ws.as_ref().is_some_and(|w| w.job.is_none() && w.last_outcome.is_some()))
+}
+
+#[test]
+fn ui_smoke_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    {
+        let ws = h.state().ws.as_ref().expect("workspace opened");
+        assert_eq!(ws.view, View::Write);
+        assert!(ws.editor.active_doc().is_some_and(|d| d.rel == "main.tex"), "main file opened");
+    }
+    // The .bib was generated from the library on open.
+    let bib = std::fs::read_to_string(root.join("references.bib")).unwrap();
+    assert!(bib.contains("vaswani2017attention") && bib.contains("lecun2015deep"));
+
+    // Scanning picks up citations, the missing key and the TODO.
+    assert!(step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.scan.citations.contains_key("missing2022"))));
+    assert!(h.state().ws.as_ref().unwrap().scan.todos.iter().any(|t| t.text.contains("motivate")));
+
+    let has_tex = crate::compiler::resolve(&Default::default(), &crate::compiler::Toolchain::discover(None)).is_ok();
+    if has_tex {
+        assert!(compile_and_wait(&mut h), "compile finished");
+        let ws = h.state().ws.as_ref().unwrap();
+        let o = ws.last_outcome.as_ref().unwrap();
+        assert!(o.pdf.is_some(), "{}", o.summary);
+        assert!(ws.synctex.is_some(), "synctex loaded");
+        assert!(o.diagnostics.iter().any(|d| d.message.contains("missing2022")), "undefined citation reported");
+    }
+
+    // Library: list, overview, missing-key banner, add-paper form.
+    h.get_by_label_contains("Library (2)").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().view, View::Library);
+    h.get_by_label_contains("not in the library").click();
+    h.run_steps(2);
+    h.get_by_label("➕ add").click();
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().form.as_ref().is_some_and(|f| f.entry.key == "missing2022"));
+    // Let the collapsing sections finish animating before clicking.
+    h.run_steps(10);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().form.is_none());
+
+    // Select the first paper and open its PDF in the reader.
+    let id = h.state().ws.as_ref().unwrap().library.papers[0].id;
+    h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(id);
+    h.run_steps(2);
+    h.get_by_label_contains("Summary & notes");
+    if h.state().ws.as_ref().unwrap().library.get(id).unwrap().pdf.is_some() {
+        h.get_by_label_contains("Read PDF").click();
+        let opened = step_until(&mut h, Duration::from_secs(20), |a| a.ws.as_ref().unwrap().library.get(id).unwrap().open_count > 0);
+        assert!(opened, "opening the reader records an open");
+        let p = h.state().ws.as_ref().unwrap().library.get(id).unwrap();
+        assert!(p.page_count.unwrap_or(0) >= 1);
+        assert!(p.last_opened.is_some());
+    }
+
+    // Settings view renders and shows the detected pipeline or an explanation.
+    h.get_by_label("⚙ Settings").click();
+    h.run_steps(2);
+    h.get_by_label_contains("Keyboard shortcuts");
+}
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored to write screenshots to target/ui-screenshots"]
+fn ui_screenshots() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-screenshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    let save = |h: &mut Harness<'static, ThesisApp>, name: &str| {
+        let img = h.render().expect("render");
+        img.save(out.join(format!("{name}.png"))).unwrap();
+    };
+    h.run_steps(3);
+    step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.scan.citations.is_empty()));
+    if compile_and_wait(&mut h) {
+        // let the preview render its pages
+        step_until(&mut h, Duration::from_secs(3), |_| false);
+    }
+    // Open the introduction chapter to show highlighting and the outline.
+    let intro = h.state().ws.as_ref().unwrap().ws.root.join("chapters/introduction.tex");
+    h.state_mut().ws.as_mut().unwrap().open_file(&intro, Some(3));
+    step_until(&mut h, Duration::from_secs(1), |_| false);
+    save(&mut h, "1-write");
+
+    h.get_by_label_contains("Library (").click();
+    let id = h.state().ws.as_ref().unwrap().library.papers[0].id;
+    h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(id);
+    step_until(&mut h, Duration::from_millis(500), |_| false);
+    save(&mut h, "2-library-overview");
+
+    if h.query_by_label_contains("Read PDF").is_some() {
+        h.get_by_label_contains("Read PDF").click();
+        step_until(&mut h, Duration::from_secs(3), |_| false);
+        save(&mut h, "3-reader");
+    }
+
+    h.state_mut().ws.as_mut().unwrap().form = Some(crate::bibform::BibForm::new_paper());
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "4-add-paper");
+    h.state_mut().ws.as_mut().unwrap().form = None;
+
+    h.get_by_label("⚙ Settings").click();
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "5-settings");
+}
+
+/// Every non-ASCII character in UI strings must be drawable by the bundled
+/// fonts (we ship no system font dependency, so this is checked statically).
+#[test]
+fn all_ui_glyphs_are_in_bundled_fonts() {
+    let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut chars = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(&src_dir).unwrap().flatten() {
+        let path = entry.path();
+        // Text tables for TeX accents / transliteration are data, not UI.
+        if path.file_name().is_some_and(|n| n == "bibtex.rs" || n == "ui_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            chars.extend(line.chars().filter(|c| !c.is_ascii()));
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut missing: Vec<char> = Vec::new();
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        missing = ui.ctx().fonts_mut(|f| {
+            chars
+                .iter()
+                .copied()
+                .filter(|c| !f.has_glyph(&egui::FontId::proportional(14.0), *c))
+                .collect()
+        });
+    });
+    out.textures_delta.clear();
+    assert!(missing.is_empty(), "glyphs missing from bundled fonts: {missing:?}");
+}

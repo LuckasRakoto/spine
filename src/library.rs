@@ -423,7 +423,6 @@ pub fn pdf_file_name(key: &str) -> String {
 /// return its path relative to the workspace root. A file already inside the
 /// papers folder is used in place.
 pub fn import_pdf(root: &Path, papers_dir: &Path, key: &str, src: &Path) -> Result<String, String> {
-    let rel = |p: &Path| crate::fsutil::relative_to(p, root).ok_or_else(|| format!("{} is outside the workspace", p.display()));
     let src_norm = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
     let papers_norm = papers_dir.canonicalize().unwrap_or_else(|_| papers_dir.to_path_buf());
     let root_norm = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -440,7 +439,9 @@ pub fn import_pdf(root: &Path, papers_dir: &Path, key: &str, src: &Path) -> Resu
         n += 1;
     }
     std::fs::copy(src, &dest).map_err(|e| format!("copying {}: {e}", src.display()))?;
-    rel(&dest)
+    // Compare canonical paths: on macOS /var is a symlink to /private/var.
+    let dest_norm = dest.canonicalize().unwrap_or(dest);
+    crate::fsutil::relative_to(&dest_norm, &root_norm).ok_or_else(|| format!("{} is outside the workspace", dest_norm.display()))
 }
 
 #[cfg(test)]

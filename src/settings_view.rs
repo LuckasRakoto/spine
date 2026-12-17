@@ -93,7 +93,7 @@ impl WsState {
                     if ui.button("⟳ Re-detect TeX").clicked() {
                         self.toolchain = Toolchain::discover(self.ws.settings.compile.custom_bin_dir.as_deref());
                     }
-                    if ui.button("🧹 Clean build files").clicked() {
+                    if ui.button("♻ Clean build files").clicked() {
                         match compiler::clean(&self.ws.root, &self.ws.settings.compile) {
                             Ok(()) => self.toasts.info("Build folder removed"),
                             Err(e) => self.toasts.error(e.to_string()),
@@ -138,10 +138,10 @@ impl WsState {
                         ("⌘B / ⌘Enter", "Compile"),
                         ("⌘J", "Show cursor position in PDF"),
                         ("⌘-click in PDF", "Jump to source"),
-                        ("⌘F, ⌘G, ⇧⌘G", "Find, next, previous"),
+                        ("⌘F, ⌘G, Shift+⌘G", "Find, next, previous"),
                         ("⌘/", "Toggle comment"),
-                        ("⇧⌘C", "Insert citation"),
-                        ("⇧⌘N", "Add paper"),
+                        ("Shift+⌘C", "Insert citation"),
+                        ("Shift+⌘N", "Add paper"),
                         ("⌘1 / ⌘2", "Write / Library"),
                         ("⌘W", "Close tab"),
                         ("⌘ + scroll / pinch", "Zoom PDF"),

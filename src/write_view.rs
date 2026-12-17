@@ -69,10 +69,10 @@ impl WsState {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("❝ Cite").on_hover_text("Insert a citation from the library (⇧⌘C)").clicked() {
+                if ui.button("“ Cite").on_hover_text("Insert a citation from the library (Shift+⌘C)").clicked() {
                     self.cite_picker = Some(String::new());
                 }
-                if ui.button("⇥ Show in PDF").on_hover_text("Jump to the cursor position in the PDF (⌘J)").clicked() {
+                if ui.button("➡ Show in PDF").on_hover_text("Jump to the cursor position in the PDF (⌘J)").clicked() {
                     self.sync_to_pdf();
                 }
                 if ui.button("🔍 Find").on_hover_text("⌘F").clicked() {
@@ -114,7 +114,7 @@ impl WsState {
 
     fn files_tab(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("＋ New file").clicked() {
+            if ui.button("➕ New file").clicked() {
                 self.new_file_name = Some("chapters/new-chapter.tex".into());
             }
             if ui.button("⟳").on_hover_text("Refresh").clicked() {
@@ -243,7 +243,7 @@ impl WsState {
             let warnings = diags.iter().filter(|d| d.severity == Severity::Warning).count();
             let boxes = diags.len() - errors - warnings;
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.bottom_tab, BottomTab::Problems, format!("Problems  ⛔{errors}  ⚠{warnings}  ▭{boxes}"));
+                ui.selectable_value(&mut self.bottom_tab, BottomTab::Problems, format!("Problems  ⛔{errors}  ⚠{warnings}  ▪{boxes}"));
                 ui.selectable_value(&mut self.bottom_tab, BottomTab::Log, "Log");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("✖").clicked() {
@@ -266,7 +266,7 @@ impl WsState {
                             let (icon, color) = match d.severity {
                                 Severity::Error => ("⛔", ui.visuals().error_fg_color),
                                 Severity::Warning => ("⚠", ui.visuals().warn_fg_color),
-                                Severity::BadBox => ("▭", ui.visuals().weak_text_color()),
+                                Severity::BadBox => ("▪", ui.visuals().weak_text_color()),
                             };
                             let loc = match (&d.file, d.line) {
                                 (Some(f), Some(l)) => format!("{f}:{l}"),

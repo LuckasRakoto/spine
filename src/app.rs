@@ -169,6 +169,7 @@ impl WsState {
             cite_picker: None,
             ws,
         };
+        s.sync_bib_on_open();
         let main = s.ws.main_path();
         if main.is_file() {
             let rel = s.ws.rel(&main);
@@ -183,6 +184,33 @@ impl WsState {
             s.synctex = Synctex::load(&s.ws.out_dir().join(format!("{stem}.synctex.gz"))).ok();
         }
         s
+    }
+
+    /// Make the .bib match the library. A hand-written .bib found next to an
+    /// empty library is imported first (and backed up) rather than replaced.
+    fn sync_bib_on_open(&mut self) {
+        if self.library_locked.is_some() {
+            return;
+        }
+        let bib = self.ws.bib_path();
+        let existing = std::fs::read_to_string(&bib).unwrap_or_default();
+        let foreign = !existing.trim().is_empty() && !existing.starts_with(crate::library::BIB_HEADER);
+        if foreign && self.library.papers.is_empty() {
+            let s = self.library.import_bibtex(&existing);
+            if s.added > 0 {
+                self.toasts.info(format!(
+                    "Imported {} entries from {} into the library (original kept as {}.bak)",
+                    s.added, self.ws.settings.bib_file, self.ws.settings.bib_file
+                ));
+                self.save_library_now();
+            }
+            return;
+        }
+        if !self.library.papers.is_empty() || existing.starts_with(crate::library::BIB_HEADER) {
+            if let Err(e) = self.library.export_bib(&bib) {
+                self.toasts.error(e);
+            }
+        }
     }
 
     pub fn mark_library_dirty(&mut self) {
@@ -476,7 +504,7 @@ impl WsState {
             ui.horizontal(|ui| {
                 ui.strong(format!("📖 {}", self.ws.name()));
                 ui.separator();
-                ui.selectable_value(&mut self.view, View::Write, "✍ Write").on_hover_text("⌘1");
+                ui.selectable_value(&mut self.view, View::Write, "✏ Write").on_hover_text("⌘1");
                 ui.selectable_value(&mut self.view, View::Library, format!("📚 Library ({})", self.library.papers.len())).on_hover_text("⌘2");
                 ui.selectable_value(&mut self.view, View::Settings, "⚙ Settings");
                 ui.separator();
@@ -686,9 +714,9 @@ struct Welcome {
 }
 
 pub struct ThesisApp {
-    config: AppConfig,
+    pub(crate) config: AppConfig,
     config_path: PathBuf,
-    ws: Option<WsState>,
+    pub(crate) ws: Option<WsState>,
     welcome: Welcome,
     toasts: Toasts,
     close_dialog: bool,
@@ -699,6 +727,11 @@ pub struct ThesisApp {
 impl ThesisApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         let config_path = config::config_path();
+        Self::with_config(cc, config_path, open)
+    }
+
+    /// Construct with an explicit preferences file (used by tests).
+    pub fn with_config(cc: &eframe::CreationContext<'_>, config_path: PathBuf, open: Option<PathBuf>) -> Self {
         let config = AppConfig::load(&config_path);
         let mut app = Self {
             config,

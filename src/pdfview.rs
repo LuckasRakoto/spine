@@ -209,11 +209,11 @@ impl Tool {
     pub const ALL: [Tool; 5] = [Tool::Browse, Tool::Highlight, Tool::Pen, Tool::Sticky, Tool::Eraser];
     fn icon(self) -> &'static str {
         match self {
-            Tool::Browse => "🖐",
-            Tool::Highlight => "🖍",
+            Tool::Browse => "✋",
+            Tool::Highlight => "🖊",
             Tool::Pen => "✏",
-            Tool::Sticky => "🗒",
-            Tool::Eraser => "⌫",
+            Tool::Sticky => "📌",
+            Tool::Eraser => "🗙",
         }
     }
     fn hint(self) -> &'static str {
@@ -428,7 +428,7 @@ impl PdfViewer {
                 }
             }
             if let Some(path) = &self.path {
-                if ui.small_button("⧉").on_hover_text("Open in the system PDF viewer").clicked() {
+                if ui.small_button("↗").on_hover_text("Open in the system PDF viewer").clicked() {
                     let _ = crate::fsutil::open_external(path);
                 }
             }
