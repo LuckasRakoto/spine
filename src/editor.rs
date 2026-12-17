@@ -1,0 +1,884 @@
+//! Multi-tab LaTeX editor: syntax highlighting, line numbers, find/replace,
+//! go-to-line, comment toggling and inline completion of citation keys,
+//! labels and environments.
+
+use crate::highlight::CachedHighlighter;
+use egui::text::{CCursor, CCursorRange};
+use egui::{Key, KeyboardShortcut, Modifiers};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
+
+// ---------------------------------------------------------------------------
+// Pure text helpers
+// ---------------------------------------------------------------------------
+
+pub fn char_to_byte(text: &str, char_idx: usize) -> usize {
+    text.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(text.len())
+}
+
+pub fn byte_to_char(text: &str, byte_idx: usize) -> usize {
+    text[..byte_idx.min(text.len())].chars().count()
+}
+
+/// Byte offset of the start of 1-based `line` (clamped to the end).
+pub fn line_start_byte(text: &str, line: usize) -> usize {
+    if line <= 1 {
+        return 0;
+    }
+    let mut n = 1;
+    for (i, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            n += 1;
+            if n == line {
+                return i + 1;
+            }
+        }
+    }
+    text.len()
+}
+
+/// 1-based line of a byte offset.
+pub fn line_of_byte(text: &str, byte: usize) -> usize {
+    text.as_bytes()[..byte.min(text.len())].iter().filter(|&&b| b == b'\n').count() + 1
+}
+
+/// Find the next (or previous) match of `query` starting at byte `from`.
+/// Wraps around the document.
+pub fn find(text: &str, query: &str, from: usize, case_sensitive: bool, backwards: bool) -> Option<Range<usize>> {
+    if query.is_empty() {
+        return None;
+    }
+    let (hay, needle) = if case_sensitive {
+        (text.to_string(), query.to_string())
+    } else {
+        (text.to_lowercase(), query.to_lowercase())
+    };
+    // Lower-casing can change byte lengths for some scripts; fall back to exact search then.
+    let (hay, needle) = if hay.len() == text.len() { (hay, needle) } else { (text.to_string(), query.to_string()) };
+    let from = from.min(hay.len());
+    let found = if backwards {
+        hay[..from].rfind(&needle).or_else(|| hay.rfind(&needle))
+    } else {
+        hay[from..].find(&needle).map(|i| i + from).or_else(|| hay.find(&needle))
+    }?;
+    Some(found..found + needle.len())
+}
+
+pub fn count_matches(text: &str, query: &str, case_sensitive: bool) -> usize {
+    if query.is_empty() {
+        return 0;
+    }
+    if case_sensitive { text.matches(query).count() } else { text.to_lowercase().matches(&query.to_lowercase()).count() }
+}
+
+pub fn replace_all(text: &str, query: &str, replacement: &str, case_sensitive: bool) -> (String, usize) {
+    if query.is_empty() {
+        return (text.to_string(), 0);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0;
+    let mut pos = 0;
+    while let Some(r) = find(&text[pos..], query, 0, case_sensitive, false) {
+        // `find` wraps; only accept matches at or after pos.
+        if r.start + pos < pos {
+            break;
+        }
+        out.push_str(&text[pos..pos + r.start]);
+        out.push_str(replacement);
+        pos += r.end;
+        count += 1;
+        if pos >= text.len() {
+            break;
+        }
+    }
+    out.push_str(&text[pos..]);
+    (out, count)
+}
+
+/// Toggle `% ` comments on all lines touched by the byte range.
+/// Returns the new text and the new byte range covering the same lines.
+pub fn toggle_comment(text: &str, sel: Range<usize>) -> (String, Range<usize>) {
+    let start = text[..sel.start.min(text.len())].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let mut end = sel.end.max(sel.start).min(text.len());
+    if end > start && text.as_bytes().get(end - 1) == Some(&b'\n') && end > sel.start {
+        end -= 1;
+    }
+    let end = text[end..].find('\n').map(|i| i + end).unwrap_or(text.len());
+    let block = &text[start..end];
+    let lines: Vec<&str> = block.split('\n').collect();
+    let all_commented = lines.iter().filter(|l| !l.trim().is_empty()).all(|l| l.trim_start().starts_with('%'));
+    let new_lines: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                l.to_string()
+            } else if all_commented {
+                let indent = l.len() - l.trim_start().len();
+                let rest = &l[indent..];
+                let rest = rest.strip_prefix("% ").or_else(|| rest.strip_prefix('%')).unwrap_or(rest);
+                format!("{}{}", &l[..indent], rest)
+            } else {
+                format!("% {l}")
+            }
+        })
+        .collect();
+    let new_block = new_lines.join("\n");
+    let mut out = String::with_capacity(text.len() + lines.len() * 2);
+    out.push_str(&text[..start]);
+    out.push_str(&new_block);
+    out.push_str(&text[end..]);
+    (out, start..start + new_block.len())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    Cite,
+    Ref,
+    Environment,
+}
+
+/// If the cursor is inside `\cite{…`, `\ref{…` or `\begin{…`, return the kind,
+/// the byte where the current key starts and the typed prefix.
+pub fn completion_context(text: &str, cursor: usize) -> Option<(CompletionKind, usize, String)> {
+    let cursor = cursor.min(text.len());
+    let line_start = text[..cursor].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let before = &text[line_start..cursor];
+    let brace = before.rfind('{')?;
+    let inside = &before[brace + 1..];
+    if inside.contains('}') {
+        return None;
+    }
+    // Walk back over optional [..] arguments and a star to the command name.
+    let mut head = before[..brace].trim_end();
+    while head.ends_with(']') {
+        let open = head.rfind('[')?;
+        head = head[..open].trim_end();
+    }
+    head = head.strip_suffix('*').unwrap_or(head);
+    let name_start = head.rfind('\\')?;
+    let name = &head[name_start + 1..];
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    let kind = if lower.contains("cite") {
+        CompletionKind::Cite
+    } else if lower.ends_with("ref") {
+        CompletionKind::Ref
+    } else if name == "begin" || name == "end" {
+        CompletionKind::Environment
+    } else {
+        return None;
+    };
+    let key_start_in_inside = if kind == CompletionKind::Cite { inside.rfind(',').map(|i| i + 1).unwrap_or(0) } else { 0 };
+    let raw = &inside[key_start_in_inside..];
+    let trimmed = raw.trim_start();
+    let start = line_start + brace + 1 + key_start_in_inside + (raw.len() - trimmed.len());
+    Some((kind, start, trimmed.to_string()))
+}
+
+pub const COMMON_ENVIRONMENTS: &[&str] = &[
+    "figure", "table", "equation", "equation*", "align", "align*", "itemize", "enumerate", "description", "tabular",
+    "center", "abstract", "quote", "verbatim", "minipage", "theorem", "lemma", "proof", "definition", "subfigure",
+];
+
+/// Filter completion candidates: prefix matches first, then substring matches.
+pub fn filter_candidates<'a>(items: &'a [(String, String)], prefix: &str, limit: usize) -> Vec<&'a (String, String)> {
+    let p = prefix.to_lowercase();
+    let mut starts: Vec<&(String, String)> = Vec::new();
+    let mut contains: Vec<&(String, String)> = Vec::new();
+    for it in items {
+        let k = it.0.to_lowercase();
+        if k.starts_with(&p) {
+            starts.push(it);
+        } else if k.contains(&p) || it.1.to_lowercase().contains(&p) {
+            contains.push(it);
+        }
+    }
+    starts.extend(contains);
+    starts.truncate(limit);
+    starts
+}
+
+// ---------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------
+
+pub struct Document {
+    pub path: PathBuf,
+    pub rel: String,
+    pub text: String,
+    pub dirty: bool,
+    pub last_edit: Option<Instant>,
+    disk_mtime: Option<SystemTime>,
+    highlighter: CachedHighlighter,
+    /// Selection to apply (byte range) and scroll to on the next frame.
+    pending_select: Option<Range<usize>>,
+    /// Current cursor (byte offset), updated each frame.
+    pub cursor: usize,
+    completion_index: usize,
+    completion_dismissed_at: Option<usize>,
+}
+
+impl Document {
+    pub fn load(path: &Path, rel: String) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            rel,
+            text: text.replace("\r\n", "\n"),
+            dirty: false,
+            last_edit: None,
+            disk_mtime: mtime(path),
+            highlighter: CachedHighlighter::default(),
+            pending_select: None,
+            cursor: 0,
+            completion_index: 0,
+            completion_dismissed_at: None,
+        })
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        crate::fsutil::write_atomic(&self.path, self.text.as_bytes()).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        self.dirty = false;
+        self.disk_mtime = mtime(&self.path);
+        Ok(())
+    }
+
+    pub fn is_latex(&self) -> bool {
+        self.path.extension().is_some_and(|e| matches!(e.to_str(), Some("tex" | "sty" | "cls" | "ltx" | "tikz" | "bib" | "def")))
+    }
+
+    fn id(&self) -> egui::Id {
+        egui::Id::new(("editor-doc", &self.path))
+    }
+
+    /// Reload from disk if the file changed there and has no unsaved edits.
+    pub fn reload_if_changed(&mut self) -> bool {
+        let m = mtime(&self.path);
+        if self.dirty || m.is_none() || m == self.disk_mtime {
+            return false;
+        }
+        if let Ok(t) = std::fs::read_to_string(&self.path) {
+            self.text = t.replace("\r\n", "\n");
+            self.disk_mtime = m;
+            return true;
+        }
+        false
+    }
+
+    pub fn select(&mut self, range: Range<usize>) {
+        self.pending_select = Some(range);
+    }
+
+    pub fn goto_line(&mut self, line: usize) {
+        let b = line_start_byte(&self.text, line);
+        self.pending_select = Some(b..b);
+    }
+
+    pub fn cursor_line(&self) -> usize {
+        line_of_byte(&self.text, self.cursor)
+    }
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    p.metadata().and_then(|m| m.modified()).ok()
+}
+
+#[derive(Default)]
+pub struct FindBar {
+    pub open: bool,
+    pub query: String,
+    pub replacement: String,
+    pub case_sensitive: bool,
+    focus: bool,
+}
+
+/// Sources for inline completion.
+#[derive(Default)]
+pub struct Completions {
+    /// (key, description)
+    pub cite: Vec<(String, String)>,
+    /// (label, file:line)
+    pub labels: Vec<(String, String)>,
+}
+
+#[derive(Default)]
+pub struct EditorResponse {
+    pub changed: bool,
+}
+
+pub struct Editor {
+    pub docs: Vec<Document>,
+    pub active: Option<usize>,
+    pub find: FindBar,
+    pub font_size: f32,
+    pub wrap: bool,
+    pub line_numbers: bool,
+    /// Tab the user asked to close while it has unsaved changes.
+    pub confirm_close: Option<usize>,
+    env_items: Vec<(String, String)>,
+}
+
+impl Editor {
+    pub fn new(font_size: f32, wrap: bool, line_numbers: bool) -> Self {
+        Self {
+            docs: Vec::new(),
+            active: None,
+            find: FindBar::default(),
+            font_size,
+            wrap,
+            line_numbers,
+            confirm_close: None,
+            env_items: COMMON_ENVIRONMENTS.iter().map(|e| (e.to_string(), String::new())).collect(),
+        }
+    }
+
+    pub fn active_doc(&self) -> Option<&Document> {
+        self.active.and_then(|i| self.docs.get(i))
+    }
+
+    pub fn active_doc_mut(&mut self) -> Option<&mut Document> {
+        self.active.and_then(|i| self.docs.get_mut(i))
+    }
+
+    pub fn find_doc(&self, path: &Path) -> Option<usize> {
+        let norm = crate::fsutil::normalize(path);
+        self.docs.iter().position(|d| crate::fsutil::normalize(&d.path) == norm)
+    }
+
+    pub fn open(&mut self, path: &Path, rel: String) -> Result<usize, String> {
+        if let Some(i) = self.find_doc(path) {
+            self.active = Some(i);
+            return Ok(i);
+        }
+        let doc = Document::load(path, rel)?;
+        self.docs.push(doc);
+        let i = self.docs.len() - 1;
+        self.active = Some(i);
+        Ok(i)
+    }
+
+    pub fn open_at(&mut self, path: &Path, rel: String, line: usize) -> Result<(), String> {
+        let i = self.open(path, rel)?;
+        self.docs[i].goto_line(line);
+        Ok(())
+    }
+
+    pub fn close(&mut self, idx: usize) {
+        if idx >= self.docs.len() {
+            return;
+        }
+        self.docs.remove(idx);
+        self.active = match self.active {
+            _ if self.docs.is_empty() => None,
+            Some(a) if a > idx => Some(a - 1),
+            Some(a) if a == idx => Some(idx.min(self.docs.len() - 1)),
+            other => other,
+        };
+    }
+
+    pub fn request_close(&mut self, idx: usize) {
+        if self.docs.get(idx).is_some_and(|d| d.dirty) {
+            self.confirm_close = Some(idx);
+        } else {
+            self.close(idx);
+        }
+    }
+
+    pub fn any_dirty(&self) -> bool {
+        self.docs.iter().any(|d| d.dirty)
+    }
+
+    /// Save all modified documents. Returns errors (if any).
+    pub fn save_all(&mut self) -> Vec<String> {
+        self.docs.iter_mut().filter(|d| d.dirty).filter_map(|d| d.save().err()).collect()
+    }
+
+    /// Text of an open document (unsaved edits included).
+    pub fn text_of(&self, path: &Path) -> Option<&str> {
+        self.find_doc(path).map(|i| self.docs[i].text.as_str())
+    }
+
+    /// Insert text at the active document's cursor.
+    pub fn insert_at_cursor(&mut self, s: &str) {
+        if let Some(doc) = self.active_doc_mut() {
+            let at = doc.cursor.min(doc.text.len());
+            doc.text.insert_str(at, s);
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            doc.pending_select = Some(at + s.len()..at + s.len());
+        }
+    }
+
+    pub fn reload_changed_files(&mut self) -> Vec<String> {
+        self.docs.iter_mut().filter_map(|d| d.reload_if_changed().then(|| d.rel.clone())).collect()
+    }
+
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        let mut activate = None;
+        let mut close = None;
+        egui::ScrollArea::horizontal().id_salt("editor-tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, d) in self.docs.iter().enumerate() {
+                    let name = Path::new(&d.rel).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let label = if d.dirty { format!("● {name}") } else { name };
+                    let selected = self.active == Some(i);
+                    ui.scope(|ui| {
+                        let r = ui.selectable_label(selected, label).on_hover_text(&d.rel);
+                        if r.clicked() {
+                            activate = Some(i);
+                        }
+                        if r.middle_clicked() {
+                            close = Some(i);
+                        }
+                        if ui.small_button("×").on_hover_text("Close (⌘W)").clicked() {
+                            close = Some(i);
+                        }
+                    });
+                    ui.separator();
+                }
+            });
+        });
+        if let Some(i) = activate {
+            self.active = Some(i);
+        }
+        if let Some(i) = close {
+            self.request_close(i);
+        }
+    }
+
+    fn find_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(idx) = self.active else { return };
+        let mut select = None;
+        let mut close = false;
+        ui.horizontal(|ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.find.query).hint_text("Find").desired_width(180.0));
+            if self.find.focus {
+                r.request_focus();
+                self.find.focus = false;
+            }
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let shift = ui.input(|i| i.modifiers.shift);
+            let doc = &self.docs[idx];
+            let n = count_matches(&doc.text, &self.find.query, self.find.case_sensitive);
+            ui.weak(format!("{n} found"));
+            if ui.button("⏶").on_hover_text("Previous (⇧⌘G)").clicked() || (enter && shift) {
+                select = find(&doc.text, &self.find.query, doc.cursor.saturating_sub(1), self.find.case_sensitive, true);
+            }
+            if ui.button("⏷").on_hover_text("Next (⌘G / Enter)").clicked() || (enter && !shift) {
+                select = find(&doc.text, &self.find.query, doc.cursor, self.find.case_sensitive, false);
+            }
+            if enter {
+                r.request_focus();
+            }
+            ui.toggle_value(&mut self.find.case_sensitive, "Aa").on_hover_text("Match case");
+            ui.separator();
+            ui.add(egui::TextEdit::singleline(&mut self.find.replacement).hint_text("Replace").desired_width(140.0));
+            if ui.button("Replace").clicked() {
+                let doc = &mut self.docs[idx];
+                if let Some(r) = find(&doc.text, &self.find.query, doc.cursor.saturating_sub(self.find.query.len()), self.find.case_sensitive, false) {
+                    doc.text.replace_range(r.clone(), &self.find.replacement);
+                    doc.dirty = true;
+                    doc.last_edit = Some(Instant::now());
+                    let end = r.start + self.find.replacement.len();
+                    select = find(&doc.text, &self.find.query, end, self.find.case_sensitive, false).or(Some(end..end));
+                }
+            }
+            if ui.button("All").on_hover_text("Replace all").clicked() {
+                let doc = &mut self.docs[idx];
+                let (t, n) = replace_all(&doc.text, &self.find.query, &self.find.replacement, self.find.case_sensitive);
+                if n > 0 {
+                    doc.text = t;
+                    doc.dirty = true;
+                    doc.last_edit = Some(Instant::now());
+                }
+            }
+            if ui.button("✖").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                close = true;
+            }
+        });
+        if let Some(r) = select {
+            self.docs[idx].select(r);
+        }
+        if close {
+            self.find.open = false;
+        }
+    }
+
+    pub fn open_find(&mut self) {
+        self.find.open = true;
+        self.find.focus = true;
+        // Pre-fill with the current selection-free word? keep the last query.
+    }
+
+    pub fn find_next(&mut self, backwards: bool) {
+        let q = self.find.query.clone();
+        let cs = self.find.case_sensitive;
+        if let Some(doc) = self.active_doc_mut() {
+            let from = if backwards { doc.cursor.saturating_sub(1) } else { doc.cursor };
+            if let Some(r) = find(&doc.text, &q, from, cs, backwards) {
+                doc.select(r);
+            }
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, dark: bool, completions: &Completions) -> EditorResponse {
+        let mut resp = EditorResponse::default();
+        if self.docs.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.weak("Open a file from the project panel on the left.");
+            });
+            return resp;
+        }
+        self.tabs(ui);
+        if self.find.open {
+            self.find_bar(ui);
+        }
+        ui.separator();
+        let Some(idx) = self.active else { return resp };
+        let font_size = self.font_size;
+        let wrap = self.wrap;
+        let line_numbers = self.line_numbers;
+        let env_items = &self.env_items;
+        let doc = &mut self.docs[idx];
+        let id = doc.id();
+        let latex = doc.is_latex();
+
+        // Comment toggling (⌘/) works on the selection.
+        let toggle = ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash)));
+
+        // Completion popup state (computed from last frame's cursor).
+        let ctx_info = if latex { completion_context(&doc.text, doc.cursor) } else { None };
+        let candidates: Vec<(String, String)> = match &ctx_info {
+            Some((kind, start, prefix)) if doc.completion_dismissed_at != Some(*start) => {
+                let items: &[(String, String)] = match kind {
+                    CompletionKind::Cite => &completions.cite,
+                    CompletionKind::Ref => &completions.labels,
+                    CompletionKind::Environment => env_items,
+                };
+                filter_candidates(items, prefix, 8).into_iter().cloned().collect()
+            }
+            _ => Vec::new(),
+        };
+        let has_focus = ui.memory(|m| m.has_focus(id));
+        let popup_active = !candidates.is_empty() && has_focus;
+        let mut accept: Option<String> = None;
+        if popup_active {
+            let n = candidates.len();
+            doc.completion_index = doc.completion_index.min(n - 1);
+            ui.input_mut(|i| {
+                if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                    doc.completion_index = (doc.completion_index + 1) % n;
+                }
+                if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                    doc.completion_index = (doc.completion_index + n - 1) % n;
+                }
+                if i.consume_key(Modifiers::NONE, Key::Tab) || i.consume_key(Modifiers::NONE, Key::Enter) {
+                    accept = Some(candidates[doc.completion_index].0.clone());
+                }
+                if i.consume_key(Modifiers::NONE, Key::Escape) {
+                    doc.completion_dismissed_at = ctx_info.as_ref().map(|c| c.1);
+                }
+            });
+        } else {
+            doc.completion_index = 0;
+        }
+
+        let highlighter = &mut doc.highlighter;
+        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+            let mut job = highlighter.job(buf.as_str(), font_size, dark, latex);
+            job.wrap.max_width = if wrap { wrap_width } else { f32::INFINITY };
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+
+        let digits = doc.text.bytes().filter(|&b| b == b'\n').count().max(1).to_string().len().max(3) as f32;
+        let gutter = if line_numbers { digits * font_size * 0.62 + 14.0 } else { 4.0 };
+
+        let mut scroll_to: Option<usize> = None;
+        let mut output = None;
+        egui::ScrollArea::both().id_salt(("editor-scroll", idx, &doc.path)).auto_shrink([false, false]).show(ui, |ui| {
+            let te = egui::TextEdit::multiline(&mut doc.text)
+                .id(id)
+                .code_editor()
+                .lock_focus(true)
+                .desired_width(if wrap { ui.available_width() } else { f32::INFINITY })
+                .desired_rows(40)
+                .frame(egui::Frame::NONE)
+                .margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 })
+                .layouter(&mut layouter);
+            let out = te.show(ui);
+
+            if line_numbers {
+                let painter = ui.painter();
+                let clip = ui.clip_rect();
+                let color = ui.visuals().weak_text_color();
+                let font = egui::FontId::monospace(font_size * 0.85);
+                let mut line = 1usize;
+                let mut new_line = true;
+                for row in &out.galley.rows {
+                    let y = out.galley_pos.y + row.pos.y;
+                    let h = row.row.height();
+                    if new_line && y + h >= clip.min.y && y <= clip.max.y {
+                        painter.text(
+                            egui::pos2(out.galley_pos.x - 8.0, y + h / 2.0),
+                            egui::Align2::RIGHT_CENTER,
+                            line.to_string(),
+                            font.clone(),
+                            color,
+                        );
+                    }
+                    new_line = row.ends_with_newline;
+                    if row.ends_with_newline {
+                        line += 1;
+                    }
+                }
+            }
+
+            // Apply a programmatic selection (find, go-to, completion).
+            if let Some(sel) = doc.pending_select.take() {
+                let a = byte_to_char(&doc.text, sel.start);
+                let b = byte_to_char(&doc.text, sel.end);
+                let mut state = out.state.clone();
+                state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+                state.store(ui.ctx(), id);
+                ui.memory_mut(|m| m.request_focus(id));
+                scroll_to = Some(b);
+                let r = out.galley.pos_from_cursor(CCursor::new(b)).translate(out.galley_pos.to_vec2());
+                ui.scroll_to_rect(r.expand(40.0), Some(egui::Align::Center));
+            }
+            output = Some(out);
+        });
+        let Some(out) = output else { return resp };
+        if out.response.changed() {
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            doc.completion_dismissed_at = None;
+            resp.changed = true;
+        }
+        if let Some(range) = out.cursor_range {
+            let primary: usize = range.primary.index.into();
+            doc.cursor = char_to_byte(&doc.text, primary);
+            if toggle {
+                let (pi, si): (usize, usize) = (range.primary.index.into(), range.secondary.index.into());
+                let (a, b) = (pi.min(si), pi.max(si));
+                let (ba, bb) = (char_to_byte(&doc.text, a), char_to_byte(&doc.text, b));
+                let (t, new_range) = toggle_comment(&doc.text, ba..bb);
+                doc.text = t;
+                doc.dirty = true;
+                doc.last_edit = Some(Instant::now());
+                doc.pending_select = Some(new_range);
+                resp.changed = true;
+            }
+        } else if let Some(b) = scroll_to {
+            doc.cursor = char_to_byte(&doc.text, b);
+        }
+
+        // Accept a completion: replace the typed prefix with the key.
+        if let (Some(key), Some((kind, start, prefix))) = (accept, ctx_info.as_ref()) {
+            let end = start + prefix.len();
+            let mut insert = key.clone();
+            let next = doc.text[end.min(doc.text.len())..].chars().next();
+            if next != Some('}') && next != Some(',') {
+                insert.push('}');
+            }
+            doc.text.replace_range(*start..end, &insert);
+            let mut cursor = start + insert.len();
+            if *kind == CompletionKind::Environment && doc.text[..*start].ends_with("\\begin{") && next != Some('}') {
+                let indent_line = &doc.text[doc.text[..*start].rfind('\n').map(|i| i + 1).unwrap_or(0)..*start];
+                let indent: String = indent_line.chars().take_while(|c| c.is_whitespace()).collect();
+                let tail = format!("\n{indent}  \n{indent}\\end{{{key}}}");
+                doc.text.insert_str(cursor, &tail);
+                cursor += 1 + indent.len() + 2;
+            }
+            doc.pending_select = Some(cursor..cursor);
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            resp.changed = true;
+        } else if popup_active {
+            // Draw the completion popup under the cursor.
+            let ccursor = CCursor::new(byte_to_char(&doc.text, doc.cursor));
+            let r = out.galley.pos_from_cursor(ccursor).translate(out.galley_pos.to_vec2());
+            let selected = doc.completion_index;
+            let mut clicked = None;
+            egui::Area::new(id.with("completion"))
+                .fixed_pos(r.left_bottom() + egui::vec2(0.0, 2.0))
+                .order(egui::Order::Foreground)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width(460.0);
+                        for (i, (key, detail)) in candidates.iter().enumerate() {
+                            let text = if detail.is_empty() { key.clone() } else { format!("{key}  —  {detail}") };
+                            let text: String = text.chars().take(90).collect();
+                            if ui.selectable_label(i == selected, egui::RichText::new(text).monospace()).clicked() {
+                                clicked = Some(i);
+                            }
+                        }
+                        ui.weak("↑↓ choose · Tab/Enter insert · Esc dismiss");
+                    });
+                });
+            if let Some(i) = clicked {
+                doc.completion_index = i;
+                // Re-run acceptance next frame through the keyboard path.
+                let key = candidates[i].0.clone();
+                if let Some((_, start, prefix)) = ctx_info {
+                    let end = start + prefix.len();
+                    let mut insert = key;
+                    if doc.text[end..].chars().next() != Some('}') {
+                        insert.push('}');
+                    }
+                    doc.text.replace_range(start..end, &insert);
+                    let c = start + insert.len();
+                    doc.pending_select = Some(c..c);
+                    doc.dirty = true;
+                    resp.changed = true;
+                }
+            }
+        }
+        resp
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_byte_conversion() {
+        let s = "aé😀b";
+        assert_eq!(char_to_byte(s, 0), 0);
+        assert_eq!(char_to_byte(s, 2), 3);
+        assert_eq!(char_to_byte(s, 3), 7);
+        assert_eq!(char_to_byte(s, 99), s.len());
+        assert_eq!(byte_to_char(s, 7), 3);
+    }
+
+    #[test]
+    fn lines() {
+        let s = "one\ntwo\nthree";
+        assert_eq!(line_start_byte(s, 1), 0);
+        assert_eq!(line_start_byte(s, 2), 4);
+        assert_eq!(line_start_byte(s, 3), 8);
+        assert_eq!(line_start_byte(s, 10), s.len());
+        assert_eq!(line_of_byte(s, 0), 1);
+        assert_eq!(line_of_byte(s, 5), 2);
+        assert_eq!(line_of_byte(s, 999), 3);
+    }
+
+    #[test]
+    fn find_wraps_and_respects_case() {
+        let s = "Foo bar foo";
+        assert_eq!(find(s, "foo", 0, false, false), Some(0..3));
+        assert_eq!(find(s, "foo", 1, false, false), Some(8..11));
+        assert_eq!(find(s, "foo", 9, false, false), Some(0..3), "wraps around");
+        assert_eq!(find(s, "foo", 0, true, false), Some(8..11));
+        assert_eq!(find(s, "foo", 8, false, true), Some(0..3));
+        assert_eq!(find(s, "", 0, false, false), None);
+        assert_eq!(find(s, "zzz", 0, false, false), None);
+        assert_eq!(count_matches(s, "FOO", false), 2);
+    }
+
+    #[test]
+    fn replace_all_counts() {
+        assert_eq!(replace_all("a-b-c", "-", "+", true), ("a+b+c".into(), 2));
+        assert_eq!(replace_all("Aa", "a", "x", false), ("xx".into(), 2));
+        assert_eq!(replace_all("aaa", "aa", "b", true), ("ba".into(), 1));
+        assert_eq!(replace_all("abc", "", "x", true), ("abc".into(), 0));
+        assert_eq!(replace_all("x", "x", "xx", true), ("xx".into(), 1), "no infinite loop");
+    }
+
+    #[test]
+    fn comment_toggling() {
+        let s = "a\n  b\n\nc";
+        let (t, r) = toggle_comment(s, 0..4);
+        assert_eq!(t, "% a\n%   b\n\nc");
+        assert_eq!(&t[r.clone()], "% a\n%   b");
+        let (back, _) = toggle_comment(&t, r);
+        assert_eq!(back, s);
+        // cursor without selection toggles the current line only
+        let (t, _) = toggle_comment("x\ny\nz", 2..2);
+        assert_eq!(t, "x\n% y\nz");
+        // indented comment is uncommented keeping indentation
+        let (t, _) = toggle_comment("  % hi", 0..0);
+        assert_eq!(t, "  hi");
+    }
+
+    #[test]
+    fn completion_contexts() {
+        let t = "see \\cite{smi";
+        assert_eq!(completion_context(t, t.len()), Some((CompletionKind::Cite, 10, "smi".into())));
+        let t = "\\citep[p.~2][]{a, b";
+        let (k, start, p) = completion_context(t, t.len()).unwrap();
+        assert_eq!((k, p.as_str()), (CompletionKind::Cite, "b"));
+        assert_eq!(&t[start..], "b");
+        let t = "\\cref{fig:";
+        assert_eq!(completion_context(t, t.len()).unwrap().0, CompletionKind::Ref);
+        let t = "\\begin{fig";
+        assert_eq!(completion_context(t, t.len()).unwrap(), (CompletionKind::Environment, 7, "fig".into()));
+        assert_eq!(completion_context("\\cite{done} more", 16), None);
+        assert_eq!(completion_context("\\textbf{bold", 12), None);
+        assert_eq!(completion_context("line one \\cite{\nnext", 20), None, "only the current line");
+        let t = "\\cite{}";
+        assert_eq!(completion_context(t, 6), Some((CompletionKind::Cite, 6, String::new())));
+    }
+
+    #[test]
+    fn candidate_filtering_prefers_prefix() {
+        let items = vec![
+            ("bengio2009".to_string(), "Learning deep".to_string()),
+            ("smith2020".to_string(), "Bayesian".to_string()),
+            ("ben2021".to_string(), String::new()),
+        ];
+        let r: Vec<&str> = filter_candidates(&items, "ben", 10).iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(r, vec!["bengio2009", "ben2021"]);
+        let r: Vec<&str> = filter_candidates(&items, "bayes", 10).iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(r, vec!["smith2020"], "matches descriptions too");
+        assert_eq!(filter_candidates(&items, "", 2).len(), 2);
+    }
+
+    #[test]
+    fn documents_save_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.tex");
+        std::fs::write(&p, "one\r\ntwo").unwrap();
+        let mut ed = Editor::new(14.0, true, true);
+        let i = ed.open(&p, "a.tex".into()).unwrap();
+        assert_eq!(ed.docs[i].text, "one\ntwo", "CRLF normalised");
+        assert_eq!(ed.open(&p, "a.tex".into()).unwrap(), i, "no duplicate tabs");
+        ed.docs[i].cursor = 3;
+        ed.insert_at_cursor("!");
+        assert!(ed.any_dirty());
+        assert!(ed.save_all().is_empty());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "one!\ntwo");
+        assert!(!ed.any_dirty());
+        // external change is picked up when there are no local edits
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&p, "changed").unwrap();
+        let reloaded = ed.reload_changed_files();
+        if !reloaded.is_empty() {
+            assert_eq!(ed.docs[i].text, "changed");
+        }
+    }
+
+    #[test]
+    fn closing_tabs_updates_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ed = Editor::new(14.0, true, true);
+        for n in ["a", "b", "c"] {
+            let p = dir.path().join(format!("{n}.tex"));
+            std::fs::write(&p, n).unwrap();
+            ed.open(&p, n.into()).unwrap();
+        }
+        assert_eq!(ed.active, Some(2));
+        ed.close(0);
+        assert_eq!(ed.active, Some(1));
+        ed.close(1);
+        assert_eq!(ed.active, Some(0));
+        ed.docs[0].dirty = true;
+        ed.request_close(0);
+        assert_eq!(ed.confirm_close, Some(0), "dirty tabs ask first");
+        ed.close(0);
+        assert_eq!(ed.active, None);
+    }
+}

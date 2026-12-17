@@ -39,6 +39,8 @@ pub struct ScanResult {
     pub nocite_all: bool,
     pub outline: Vec<OutlineItem>,
     pub todos: Vec<Todo>,
+    /// `\label{…}` definitions: (label, file, line).
+    pub labels: Vec<(String, PathBuf, usize)>,
     pub words: usize,
 }
 
@@ -253,6 +255,15 @@ fn todo_in_line(raw_line: &str, code: &str) -> Option<String> {
     None
 }
 
+/// `\label{…}` arguments in a comment-free line.
+pub fn labels_in_line(line: &str) -> Vec<String> {
+    commands(line)
+        .filter(|(name, _)| *name == "label")
+        .filter_map(|(_, end)| read_group(line, skip_spaces(line, end)).map(|(g, _)| g.trim().to_string()))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 /// Commands whose arguments are not prose and must not be counted.
 const NON_PROSE: &[&str] = &[
     "label", "ref", "eqref", "cref", "Cref", "autoref", "pageref", "cite", "citep", "citet", "parencite", "textcite",
@@ -364,6 +375,9 @@ pub fn scan_text(text: &str, file: &Path, res: &mut ScanResult) {
         if let Some(text) = todo_in_line(raw, code) {
             res.todos.push(Todo { text, file: file.to_path_buf(), line: line_no });
         }
+        for label in labels_in_line(code) {
+            res.labels.push((label, file.to_path_buf(), line_no));
+        }
     }
     res.words += count_words(body_only(text));
 }
@@ -447,6 +461,7 @@ fn scan_chunk(lines: &[&str], offset: usize, body_start: usize, file: &Path, res
         t.line += offset;
         t
     }));
+    res.labels.extend(partial.labels.into_iter().map(|(l, f, n)| (l, f, n + offset)));
     if count {
         // Only count the lines of this chunk that are in the body.
         let skip = body_start.saturating_sub(offset).min(lines.len());
@@ -532,6 +547,14 @@ mod tests {
         assert_eq!(r.citations["b"].len(), 1);
         assert_eq!(r.todos.len(), 1);
         assert!(r.words >= 4, "words: {}", r.words);
+    }
+
+    #[test]
+    fn labels_are_collected_with_lines() {
+        assert_eq!(labels_in_line(r"\section{A}\label{sec:a} \label{ x }"), vec!["sec:a", "x"]);
+        let mut r = ScanResult::default();
+        scan_text("text\n\\label{eq:1}", Path::new("m.tex"), &mut r);
+        assert_eq!(r.labels, vec![("eq:1".to_string(), PathBuf::from("m.tex"), 2)]);
     }
 
     #[test]
