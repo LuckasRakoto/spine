@@ -1,3 +1,3 @@
-fn main() {
-    println!("Hello, world!");
-}
+#![allow(dead_code)]
+mod bibtex;
+fn main() {}
