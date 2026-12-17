@@ -31,6 +31,103 @@ impl ReadStatus {
     }
 }
 
+/// Annotation colours offered by the reader (RGB).
+pub const ANNOTATION_COLORS: [(&str, [u8; 3]); 5] = [
+    ("Yellow", [255, 221, 0]),
+    ("Green", [80, 220, 100]),
+    ("Pink", [255, 105, 180]),
+    ("Blue", [80, 160, 255]),
+    ("Orange", [255, 150, 40]),
+];
+
+/// What an annotation looks like. All coordinates are PDF points measured
+/// from the top-left corner of the page, so they are independent of zoom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum AnnotationKind {
+    /// Translucent marker rectangle: `[x0, y0, x1, y1]`.
+    Highlight { rect: [f32; 4] },
+    /// Freehand pen stroke.
+    Ink { points: Vec<[f32; 2]>, width: f32 },
+    /// Post-it note anchored at a point.
+    Sticky { pos: [f32; 2] },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Annotation {
+    pub id: u64,
+    /// 0-based page index.
+    pub page: usize,
+    pub color: [u8; 3],
+    pub kind: AnnotationKind,
+    /// Text of a post-it, or a comment attached to a highlight / stroke.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub created: u64,
+}
+
+impl Annotation {
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            AnnotationKind::Highlight { .. } => "Highlight",
+            AnnotationKind::Ink { .. } => "Drawing",
+            AnnotationKind::Sticky { .. } => "Note",
+        }
+    }
+
+    /// Bounding box in page points `[x0, y0, x1, y1]`.
+    pub fn bounds(&self) -> [f32; 4] {
+        match &self.kind {
+            AnnotationKind::Highlight { rect } => normalize_rect(*rect),
+            AnnotationKind::Ink { points, width } => {
+                let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                for p in points {
+                    b[0] = b[0].min(p[0]);
+                    b[1] = b[1].min(p[1]);
+                    b[2] = b[2].max(p[0]);
+                    b[3] = b[3].max(p[1]);
+                }
+                if points.is_empty() {
+                    return [0.0; 4];
+                }
+                let w = width / 2.0;
+                [b[0] - w, b[1] - w, b[2] + w, b[3] + w]
+            }
+            AnnotationKind::Sticky { pos } => [pos[0], pos[1], pos[0] + STICKY_SIZE, pos[1] + STICKY_SIZE],
+        }
+    }
+
+    /// Whether a point (page coordinates) hits this annotation, with a tolerance.
+    pub fn hit(&self, x: f32, y: f32, tolerance: f32) -> bool {
+        match &self.kind {
+            AnnotationKind::Ink { points, width } => {
+                let t = tolerance + width / 2.0;
+                points.windows(2).any(|w| dist_to_segment([x, y], w[0], w[1]) <= t)
+                    || points.first().is_some_and(|p| ((p[0] - x).powi(2) + (p[1] - y).powi(2)).sqrt() <= t)
+            }
+            _ => {
+                let b = self.bounds();
+                x >= b[0] - tolerance && x <= b[2] + tolerance && y >= b[1] - tolerance && y <= b[3] + tolerance
+            }
+        }
+    }
+}
+
+/// Side length of a post-it icon, in page points.
+pub const STICKY_SIZE: f32 = 18.0;
+
+pub fn normalize_rect(r: [f32; 4]) -> [f32; 4] {
+    [r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3])]
+}
+
+fn dist_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) };
+    let (cx, cy) = (a[0] + t * dx, a[1] + t * dy);
+    ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Paper {
     pub id: u64,
@@ -50,9 +147,84 @@ pub struct Paper {
     /// Unix seconds.
     #[serde(default)]
     pub added: u64,
+    /// Free-form ideas: how this paper relates to the thesis, follow-ups…
+    #[serde(default)]
+    pub ideas: String,
+    /// Unix seconds of the last time the PDF was opened in the reader.
+    #[serde(default)]
+    pub last_opened: Option<u64>,
+    #[serde(default)]
+    pub open_count: u32,
+    /// Page the reader was on when last closed (0-based).
+    #[serde(default)]
+    pub last_page: usize,
+    /// Page count of the attached PDF, filled in when it is opened.
+    #[serde(default)]
+    pub page_count: Option<usize>,
+    /// Unix seconds of the last edit to notes, metadata or annotations.
+    #[serde(default)]
+    pub modified: u64,
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
+    #[serde(default)]
+    pub next_annotation_id: u64,
 }
 
 impl Paper {
+    pub fn add_annotation(&mut self, page: usize, color: [u8; 3], kind: AnnotationKind, text: String) -> u64 {
+        self.next_annotation_id = self.next_annotation_id.max(self.annotations.iter().map(|a| a.id + 1).max().unwrap_or(1));
+        let id = self.next_annotation_id;
+        self.next_annotation_id += 1;
+        self.annotations.push(Annotation { id, page, color, kind, text, created: now_unix() });
+        self.touch();
+        id
+    }
+
+    pub fn remove_annotation(&mut self, id: u64) -> Option<Annotation> {
+        let idx = self.annotations.iter().position(|a| a.id == id)?;
+        self.touch();
+        Some(self.annotations.remove(idx))
+    }
+
+    pub fn annotation_mut(&mut self, id: u64) -> Option<&mut Annotation> {
+        self.annotations.iter_mut().find(|a| a.id == id)
+    }
+
+    /// Topmost annotation on `page` under a point (last drawn wins).
+    pub fn annotation_at(&self, page: usize, x: f32, y: f32, tolerance: f32) -> Option<u64> {
+        self.annotations.iter().rev().find(|a| a.page == page && a.hit(x, y, tolerance)).map(|a| a.id)
+    }
+
+    /// Annotations sorted by page then vertical position (reading order).
+    pub fn annotations_in_reading_order(&self) -> Vec<&Annotation> {
+        let mut v: Vec<&Annotation> = self.annotations.iter().collect();
+        v.sort_by(|a, b| a.page.cmp(&b.page).then(a.bounds()[1].total_cmp(&b.bounds()[1])));
+        v
+    }
+
+    /// Record that the reader opened this paper's PDF.
+    pub fn record_open(&mut self, page_count: usize) {
+        self.last_opened = Some(now_unix());
+        self.open_count += 1;
+        self.page_count = Some(page_count);
+        if self.last_page >= page_count {
+            self.last_page = 0;
+        }
+    }
+
+    pub fn touch(&mut self) {
+        self.modified = now_unix();
+    }
+
+    /// Reading progress in `0.0..=1.0` based on the last page reached.
+    pub fn progress(&self) -> Option<f32> {
+        let n = self.page_count?;
+        if n == 0 {
+            return None;
+        }
+        Some(((self.last_page + 1) as f32 / n as f32).min(1.0))
+    }
+
     /// Whether the paper matches a free-text query (case-insensitive, all words must match).
     pub fn matches(&self, query: &str) -> bool {
         let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
@@ -144,6 +316,14 @@ impl Library {
             status: ReadStatus::default(),
             rating: 0,
             added: now_unix(),
+            ideas: String::new(),
+            last_opened: None,
+            open_count: 0,
+            last_page: 0,
+            page_count: None,
+            modified: now_unix(),
+            annotations: Vec::new(),
+            next_annotation_id: 1,
         });
         id
     }
@@ -362,6 +542,61 @@ mod tests {
         lib.get_mut(a).unwrap().tags = vec!["vision".into(), "ml".into()];
         lib.get_mut(b).unwrap().tags = vec!["ml".into()];
         assert_eq!(lib.all_tags(), vec!["ml", "vision"]);
+    }
+
+    #[test]
+    fn annotations_add_hit_remove() {
+        let mut lib = Library::default();
+        let id = lib.add(entry("a", "A"));
+        let p = lib.get_mut(id).unwrap();
+        let h = p.add_annotation(0, [255, 0, 0], AnnotationKind::Highlight { rect: [100.0, 50.0, 10.0, 40.0] }, String::new());
+        let ink = p.add_annotation(
+            0,
+            [0, 0, 255],
+            AnnotationKind::Ink { points: vec![[0.0, 200.0], [100.0, 200.0]], width: 2.0 },
+            String::new(),
+        );
+        let s = p.add_annotation(1, [255, 255, 0], AnnotationKind::Sticky { pos: [300.0, 300.0] }, "Check this".into());
+        assert_ne!(h, ink);
+        // highlight rect is normalised
+        assert_eq!(p.annotations[0].bounds(), [10.0, 40.0, 100.0, 50.0]);
+        assert_eq!(p.annotation_at(0, 50.0, 45.0, 0.0), Some(h));
+        assert_eq!(p.annotation_at(0, 50.0, 201.5, 1.0), Some(ink));
+        assert_eq!(p.annotation_at(0, 50.0, 210.0, 1.0), None);
+        assert_eq!(p.annotation_at(1, 305.0, 305.0, 0.0), Some(s));
+        assert_eq!(p.annotation_at(0, 305.0, 305.0, 0.0), None, "page must match");
+        let order: Vec<u64> = p.annotations_in_reading_order().iter().map(|a| a.id).collect();
+        assert_eq!(order, vec![h, ink, s]);
+        assert_eq!(p.remove_annotation(ink).unwrap().kind_label(), "Drawing");
+        // ids are never reused
+        let next = p.add_annotation(0, [0, 0, 0], AnnotationKind::Sticky { pos: [0.0, 0.0] }, String::new());
+        assert!(next > s);
+    }
+
+    #[test]
+    fn open_tracking_and_progress() {
+        let mut lib = Library::default();
+        let id = lib.add(entry("a", "A"));
+        let p = lib.get_mut(id).unwrap();
+        assert_eq!(p.progress(), None);
+        p.last_page = 50;
+        p.record_open(10);
+        assert_eq!(p.open_count, 1);
+        assert!(p.last_opened.is_some());
+        assert_eq!(p.last_page, 0, "out-of-range last page is reset");
+        p.last_page = 4;
+        assert_eq!(p.progress(), Some(0.5));
+    }
+
+    #[test]
+    fn old_library_files_without_new_fields_still_load() {
+        let json = r#"{"papers":[{"id":3,"entry":{"entry_type":"misc","key":"k","fields":{}}}],"next_id":4}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("library.json");
+        std::fs::write(&p, json).unwrap();
+        let lib = Library::load(&p).unwrap();
+        assert_eq!(lib.papers[0].annotations.len(), 0);
+        assert_eq!(lib.papers[0].open_count, 0);
     }
 
     #[test]
