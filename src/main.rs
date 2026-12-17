@@ -1,4 +1,10 @@
-#![allow(dead_code)]
+//! Thesis Studio — an offline desktop app to write, compile and organise a
+//! LaTeX thesis: editor, compiler, PDF preview, and a paper library with
+//! notes, annotations and automatic BibTeX.
+
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
+mod app;
 mod bibform;
 mod bibtex;
 mod compiler;
@@ -7,9 +13,25 @@ mod editor;
 mod fsutil;
 mod highlight;
 mod library;
+mod library_view;
 mod logparse;
 mod pdfview;
+mod settings_view;
 mod synctex;
 mod texscan;
 mod workspace;
-fn main() {}
+mod write_view;
+
+fn main() -> eframe::Result {
+    // Optional first argument: a thesis folder to open.
+    let open = std::env::args_os().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_dir());
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Thesis Studio")
+            .with_inner_size([1400.0, 900.0])
+            .with_min_inner_size([800.0, 500.0])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native("Thesis Studio", options, Box::new(move |cc| Ok(Box::new(app::ThesisApp::new(cc, open)))))
+}

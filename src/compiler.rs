@@ -455,7 +455,7 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
 
     let mut ok = true;
     let mut cancelled = false;
-    let mut run = |step: Step| -> Result<bool, ()> {
+    let run = |step: Step| -> Result<bool, ()> {
         out(format!("$ {} {}", step.program.display(), step.args.join(" ")));
         match run_step(&step, &req.root, cancel, &out) {
             RunResult::Exited(success) => Ok(success),

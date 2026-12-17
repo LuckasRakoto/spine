@@ -251,7 +251,7 @@ impl Document {
     }
 
     fn id(&self) -> egui::Id {
-        egui::Id::new(("editor-doc", &self.path))
+        egui::Id::unique(("editor-doc", &self.path))
     }
 
     /// Reload from disk if the file changed there and has no unsaved edits.

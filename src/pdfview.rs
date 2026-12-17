@@ -279,7 +279,7 @@ impl PdfViewer {
     pub fn new(ctx: &egui::Context, id: &str) -> Self {
         let (tx, rx) = spawn_worker(ctx.clone());
         Self {
-            id: egui::Id::new(id),
+            id: egui::Id::unique(id),
             tx,
             rx,
             generation: 0,
@@ -731,7 +731,7 @@ impl PdfViewer {
                 }
             }
         });
-        self.last_offset = out.state.offset();
+        self.last_offset = out.state.clamped_offset();
         resp
     }
 }

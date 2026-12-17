@@ -132,7 +132,7 @@ impl BibForm {
             FormMode::New => "Add paper",
             FormMode::Edit(_) => "Edit reference",
         };
-        let modal = egui::Modal::new(egui::Id::new("bib-form")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("bib-form")).show(ctx, |ui| {
             ui.set_width(640.0);
             ui.heading(title);
             ui.add_space(4.0);

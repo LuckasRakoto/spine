@@ -36,7 +36,7 @@ fn is_reference(cmd: &str) -> bool {
 pub fn tokenize(text: &str) -> Vec<(Range<usize>, Tok)> {
     let b = text.as_bytes();
     let mut out: Vec<(Range<usize>, Tok)> = Vec::new();
-    let mut push = |r: Range<usize>, t: Tok, out: &mut Vec<(Range<usize>, Tok)>| {
+    let push = |r: Range<usize>, t: Tok, out: &mut Vec<(Range<usize>, Tok)>| {
         if r.is_empty() {
             return;
         }

@@ -298,10 +298,6 @@ impl Library {
         self.papers.iter_mut().find(|p| p.id == id)
     }
 
-    pub fn by_key(&self, key: &str) -> Option<&Paper> {
-        self.papers.iter().find(|p| p.entry.key == key)
-    }
-
     /// Add a new paper and return its id.
     pub fn add(&mut self, entry: BibEntry) -> u64 {
         self.next_id = self.next_id.max(1);
@@ -465,7 +461,7 @@ mod tests {
         let a = lib.add(entry("a", "Alpha"));
         let b = lib.add(entry("b", "Beta"));
         assert_ne!(a, b);
-        assert_eq!(lib.by_key("b").unwrap().id, b);
+        assert_eq!(lib.get(b).unwrap().entry.key, "b");
         assert!(lib.key_exists("a"));
         assert!(lib.key_taken_by_other("a", Some(b)));
         assert!(!lib.key_taken_by_other("a", Some(a)));
