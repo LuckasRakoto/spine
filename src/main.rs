@@ -2,4 +2,5 @@
 mod bibtex;
 mod fsutil;
 mod library;
+mod texscan;
 fn main() {}
