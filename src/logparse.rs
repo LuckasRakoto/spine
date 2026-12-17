@@ -201,13 +201,11 @@ pub fn parse_log(log: &str) -> Vec<Diagnostic> {
 /// `Package natbib Warning: Citation ...` or `Class memoir Warning: ...`
 fn package_warning(line: &str) -> Option<(String, String)> {
     for prefix in ["Package ", "Class "] {
-        if let Some(rest) = line.strip_prefix(prefix) {
-            if let Some((name, msg)) = rest.split_once(" Warning: ") {
-                if !name.contains(' ') {
+        if let Some(rest) = line.strip_prefix(prefix)
+            && let Some((name, msg)) = rest.split_once(" Warning: ")
+                && !name.contains(' ') {
                     return Some((name.to_string(), msg.to_string()));
                 }
-            }
-        }
     }
     if let Some(rest) = line.strip_prefix("pdfTeX warning") {
         return Some(("pdfTeX".into(), rest.trim_start_matches([':', ' ']).to_string()));

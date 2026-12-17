@@ -60,11 +60,10 @@ impl AppConfig {
 fn portable_bases(exe_dir: &Path) -> Vec<PathBuf> {
     let mut v = vec![exe_dir.to_path_buf()];
     // macOS: <dir>/Thesis Studio.app/Contents/MacOS/thesis-studio
-    if exe_dir.ends_with("Contents/MacOS") {
-        if let Some(outside_app) = exe_dir.parent().and_then(Path::parent).and_then(Path::parent) {
+    if exe_dir.ends_with("Contents/MacOS")
+        && let Some(outside_app) = exe_dir.parent().and_then(Path::parent).and_then(Path::parent) {
             v.push(outside_app.to_path_buf());
         }
-    }
     v
 }
 
@@ -120,7 +119,7 @@ mod tests {
         c.push_recent(Path::new("/ws5"));
         assert_eq!(c.recent_workspaces.len(), 10);
         assert_eq!(c.recent_workspaces[0], PathBuf::from("/ws5"));
-        assert_eq!(c.recent_workspaces.iter().filter(|p| **p == PathBuf::from("/ws5")).count(), 1);
+        assert_eq!(c.recent_workspaces.iter().filter(|p| p.as_path() == Path::new("/ws5")).count(), 1);
         c.save(&p).unwrap();
         assert_eq!(AppConfig::load(&p), c);
         assert_eq!(AppConfig::load(&dir.path().join("none.json")), AppConfig::default());

@@ -153,11 +153,10 @@ impl BibEntry {
         }
         let mut out: Vec<(&str, &str)> = Vec::new();
         for name in &order {
-            if let Some((k, v)) = self.fields.get_key_value(*name) {
-                if !out.iter().any(|(n, _)| n == k) {
+            if let Some((k, v)) = self.fields.get_key_value(*name)
+                && !out.iter().any(|(n, _)| n == k) {
                     out.push((k.as_str(), v.as_str()));
                 }
-            }
         }
         for (k, v) in &self.fields {
             if !out.iter().any(|(n, _)| n == k) {
@@ -443,11 +442,10 @@ fn apply_accent(accent: char, base: char) -> char {
         ('k', "aeAE", "ąęĄĘ"),
     ];
     for (a, from, to) in table {
-        if *a == accent {
-            if let Some(pos) = from.chars().position(|c| c == base) {
+        if *a == accent
+            && let Some(pos) = from.chars().position(|c| c == base) {
                 return to.chars().nth(pos).unwrap_or(base);
             }
-        }
     }
     base
 }

@@ -58,11 +58,10 @@ impl Synctex {
         for line in text.lines() {
             if !in_content {
                 if let Some(rest) = line.strip_prefix("Input:") {
-                    if let Some((tag, path)) = rest.split_once(':') {
-                        if let Ok(tag) = tag.parse() {
+                    if let Some((tag, path)) = rest.split_once(':')
+                        && let Ok(tag) = tag.parse() {
                             st.inputs.insert(tag, crate::fsutil::normalize(Path::new(path)));
                         }
-                    }
                 } else if let Some(v) = line.strip_prefix("Unit:") {
                     unit = v.trim().parse().unwrap_or(1.0);
                 } else if let Some(v) = line.strip_prefix("Magnification:") {
@@ -78,11 +77,10 @@ impl Synctex {
             }
             // Inputs may also appear inside the content section.
             if let Some(rest) = line.strip_prefix("Input:") {
-                if let Some((tag, path)) = rest.split_once(':') {
-                    if let Ok(tag) = tag.parse() {
+                if let Some((tag, path)) = rest.split_once(':')
+                    && let Ok(tag) = tag.parse() {
                         st.inputs.insert(tag, crate::fsutil::normalize(Path::new(path)));
                     }
-                }
                 continue;
             }
             let Some(first) = line.chars().next() else { continue };

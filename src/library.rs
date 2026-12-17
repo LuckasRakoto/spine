@@ -337,7 +337,7 @@ impl Library {
     /// The `.bib` file content: all entries sorted by key.
     pub fn to_bibtex(&self) -> String {
         let mut entries: Vec<&BibEntry> = self.papers.iter().map(|p| &p.entry).collect();
-        entries.sort_by(|a, b| a.key.to_lowercase().cmp(&b.key.to_lowercase()));
+        entries.sort_by_key(|a| a.key.to_lowercase());
         let mut out = String::from(BIB_HEADER);
         for e in entries {
             out.push('\n');

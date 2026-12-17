@@ -206,11 +206,10 @@ impl WsState {
             }
             return;
         }
-        if !self.library.papers.is_empty() || existing.starts_with(crate::library::BIB_HEADER) {
-            if let Err(e) = self.library.export_bib(&bib) {
+        if (!self.library.papers.is_empty() || existing.starts_with(crate::library::BIB_HEADER))
+            && let Err(e) = self.library.export_bib(&bib) {
                 self.toasts.error(e);
             }
-        }
     }
 
     pub fn mark_library_dirty(&mut self) {
@@ -258,7 +257,7 @@ impl WsState {
                 (e.key.clone(), format!("{} {} — {}", e.display_authors(), e.get("year"), e.display_title()))
             })
             .collect();
-        cite.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        cite.sort_by_key(|a| a.0.to_lowercase());
         let labels = self
             .scan
             .labels
@@ -403,11 +402,10 @@ impl WsState {
                 }
             }
         }
-        if let Some(t) = self.library_dirty {
-            if now - t > Duration::from_millis(800) {
+        if let Some(t) = self.library_dirty
+            && now - t > Duration::from_millis(800) {
                 self.save_library_now();
             }
-        }
         let edited_recently = self.editor.docs.iter().any(|d| d.last_edit.is_some_and(|t| now - t < Duration::from_millis(700)));
         if let Some(t) = self.scan_requested {
             if now - t > Duration::from_millis(600) && !edited_recently {
@@ -485,11 +483,10 @@ impl WsState {
             if find_prev {
                 self.editor.find_next(true);
             }
-            if close_tab {
-                if let Some(i) = self.editor.active {
+            if close_tab
+                && let Some(i) = self.editor.active {
                     self.editor.request_close(i);
                 }
-            }
             if cite {
                 self.cite_picker = Some(String::new());
             }
@@ -584,11 +581,10 @@ impl WsState {
             ui.label(format!("“{name}” has unsaved changes."));
             ui.horizontal(|ui| {
                 if ui.button("Save").clicked() {
-                    if let Some(d) = self.editor.docs.get_mut(idx) {
-                        if let Err(e) = d.save() {
+                    if let Some(d) = self.editor.docs.get_mut(idx)
+                        && let Err(e) = d.save() {
                             self.toasts.error(e);
                         }
-                    }
                     self.editor.close(idx);
                     self.editor.confirm_close = None;
                 }
@@ -810,11 +806,10 @@ impl ThesisApp {
                 });
                 cols[1].group(|ui| {
                     ui.heading("Open");
-                    if ui.button("📂 Open existing thesis folder…").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    if ui.button("📂 Open existing thesis folder…").clicked()
+                        && let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             self.open_workspace(&ctx, &dir);
                         }
-                    }
                     ui.add_space(8.0);
                     ui.label("Recent");
                     let mut open = None;

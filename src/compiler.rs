@@ -40,6 +40,7 @@ impl Engine {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[allow(clippy::enum_variant_names)] // names mirror the TeX programs
 pub enum TexFlavor {
     #[default]
     PdfLatex,

@@ -40,12 +40,11 @@ pub fn tokenize(text: &str) -> Vec<(Range<usize>, Tok)> {
         if r.is_empty() {
             return;
         }
-        if let Some(last) = out.last_mut() {
-            if last.1 == t && last.0.end == r.start {
+        if let Some(last) = out.last_mut()
+            && last.1 == t && last.0.end == r.start {
                 last.0.end = r.end;
                 return;
             }
-        }
         out.push((r, t));
     };
     let mut i = 0;
@@ -101,8 +100,8 @@ pub fn tokenize(text: &str) -> Vec<(Range<usize>, Tok)> {
                 if name == "begin" || name == "end" {
                     env_arg_pending = true;
                     // detect math environments
-                    if let Some(rest) = text[j..].strip_prefix('{') {
-                        if let Some(close) = rest.find('}') {
+                    if let Some(rest) = text[j..].strip_prefix('{')
+                        && let Some(close) = rest.find('}') {
                             let env = &rest[..close];
                             if name == "begin" && MATH_ENVS.contains(&env) && math_env.is_none() {
                                 math_env = Some(env.to_string());
@@ -110,7 +109,6 @@ pub fn tokenize(text: &str) -> Vec<(Range<usize>, Tok)> {
                                 math_env = None;
                             }
                         }
-                    }
                 }
                 push(start..j, tok, &mut out);
                 i = j;

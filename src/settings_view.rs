@@ -62,11 +62,10 @@ impl WsState {
                     ui.horizontal(|ui| {
                         let shown = c.custom_bin_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "auto-detect".into());
                         ui.monospace(shown);
-                        if ui.small_button("Choose…").clicked() {
-                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                        if ui.small_button("Choose…").clicked()
+                            && let Some(d) = rfd::FileDialog::new().pick_folder() {
                                 c.custom_bin_dir = Some(d);
                             }
-                        }
                         if c.custom_bin_dir.is_some() && ui.small_button("Reset").clicked() {
                             c.custom_bin_dir = None;
                         }

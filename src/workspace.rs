@@ -106,11 +106,10 @@ impl Workspace {
             Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: {e}", settings_path.display()))?,
             Err(_) => WorkspaceSettings::default(),
         };
-        if !root.join(&settings.main_file).is_file() {
-            if let Some(main) = guess_main_file(&root) {
+        if !root.join(&settings.main_file).is_file()
+            && let Some(main) = guess_main_file(&root) {
                 settings.main_file = main;
             }
-        }
         Ok(Self { root, settings })
     }
 
@@ -172,7 +171,7 @@ fn list_dir(dir: &Path, root: &Path, skip: &[PathBuf], depth: usize) -> Vec<File
     for e in rd.flatten() {
         let path = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || skip.iter().any(|s| *s == path) {
+        if name.starts_with('.') || skip.contains(&path) {
             continue;
         }
         let rel = crate::fsutil::relative_to(&path, root).unwrap_or_else(|| name.clone());

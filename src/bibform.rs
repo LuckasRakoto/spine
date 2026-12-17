@@ -330,11 +330,10 @@ impl BibForm {
                         ui.weak(if self.mode == FormMode::New { "none" } else { "keep current" });
                     }
                 }
-                if ui.button("📎 Choose PDF…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                if ui.button("📎 Choose PDF…").clicked()
+                    && let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         self.pdf_source = Some(p);
                     }
-                }
             });
             ui.end_row();
         });

@@ -427,11 +427,10 @@ impl PdfViewer {
                     }
                 }
             }
-            if let Some(path) = &self.path {
-                if ui.small_button("↗").on_hover_text("Open in the system PDF viewer").clicked() {
+            if let Some(path) = &self.path
+                && ui.small_button("↗").on_hover_text("Open in the system PDF viewer").clicked() {
                     let _ = crate::fsutil::open_external(path);
                 }
-            }
         });
         let _ = viewport_width;
     }
@@ -575,8 +574,8 @@ impl PdfViewer {
             let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
             let tol = 4.0 / zoom;
 
-            if response.clicked() {
-                if let Some(pos) = pointer {
+            if response.clicked()
+                && let Some(pos) = pointer {
                     if let Some((page, x, y)) = page_under(pos) {
                         if modifiers.command || modifiers.ctrl {
                             resp.sync_click = Some((page, x, y));
@@ -610,10 +609,9 @@ impl PdfViewer {
                         self.editing = None;
                     }
                 }
-            }
 
-            if response.drag_started() {
-                if let Some((page, x, y)) = pointer.and_then(page_under) {
+            if response.drag_started()
+                && let Some((page, x, y)) = pointer.and_then(page_under) {
                     self.drag = match self.tool {
                         Tool::Highlight if annotating => Some(Drag::Highlight { page, start: Pos2::new(x, y), current: Pos2::new(x, y) }),
                         Tool::Pen if annotating => Some(Drag::Ink { page, points: vec![[x, y]] }),
@@ -621,7 +619,6 @@ impl PdfViewer {
                         _ => None,
                     };
                 }
-            }
             if response.dragged() {
                 if let Some(pos) = pointer {
                     match &mut self.drag {
@@ -636,14 +633,12 @@ impl PdfViewer {
                         _ => {}
                     }
                 }
-                if self.tool == Tool::Eraser {
-                    if let (Some(p), Some((page, x, y))) = (paper.as_deref_mut(), pointer.and_then(page_under)) {
-                        if let Some(id) = p.annotation_at(page, x, y, tol) {
+                if self.tool == Tool::Eraser
+                    && let (Some(p), Some((page, x, y))) = (paper.as_deref_mut(), pointer.and_then(page_under))
+                        && let Some(id) = p.annotation_at(page, x, y, tol) {
                             p.remove_annotation(id);
                             resp.annotations_changed = true;
                         }
-                    }
-                }
             }
             // Live preview of the stroke / box being drawn.
             match &self.drag {
@@ -685,17 +680,13 @@ impl PdfViewer {
 
             // Hover tooltips for notes / commented highlights.
             let mut tooltip: Option<String> = None;
-            if let (Some(p), Some(pos)) = (paper.as_deref(), response.hover_pos()) {
-                if self.drag.is_none() && self.editing.is_none() {
-                    if let Some((page, x, y)) = page_under(pos) {
-                        if let Some(a) = p.annotation_at(page, x, y, tol).and_then(|id| p.annotations.iter().find(|a| a.id == id)) {
-                            if !a.text.is_empty() {
+            if let (Some(p), Some(pos)) = (paper.as_deref(), response.hover_pos())
+                && self.drag.is_none() && self.editing.is_none()
+                    && let Some((page, x, y)) = page_under(pos)
+                        && let Some(a) = p.annotation_at(page, x, y, tol).and_then(|id| p.annotations.iter().find(|a| a.id == id))
+                            && !a.text.is_empty() {
                                 tooltip = Some(a.text.clone());
                             }
-                        }
-                    }
-                }
-            }
             let cursor = match self.tool {
                 Tool::Browse if response.hovered() => egui::CursorIcon::Default,
                 Tool::Highlight | Tool::Pen => egui::CursorIcon::Crosshair,
@@ -711,7 +702,7 @@ impl PdfViewer {
             }
 
             // Popup editor for the selected annotation, anchored to it.
-            if let (Some(id), Some(p)) = (self.editing, paper.as_deref_mut()) {
+            if let (Some(id), Some(p)) = (self.editing, paper) {
                 if let Some(a) = p.annotations.iter().find(|a| a.id == id) {
                     let page = a.page;
                     if page < self.sizes.len() {

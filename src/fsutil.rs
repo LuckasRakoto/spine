@@ -6,11 +6,10 @@ use std::path::{Component, Path, PathBuf};
 /// Write a file atomically: write to a temporary sibling then rename over the
 /// target, so a crash never leaves a half-written library or document.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
-    }
     let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     tmp_name.push(".tmp~");
     let tmp = path.with_file_name(tmp_name);

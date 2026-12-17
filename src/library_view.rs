@@ -142,11 +142,10 @@ impl WsState {
             if ui.button("➕ Add paper").on_hover_text("Shift+⌘N").clicked() {
                 self.form = Some(BibForm::new_paper());
             }
-            if ui.button("Import .bib…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("BibTeX", &["bib"]).pick_file() {
+            if ui.button("Import .bib…").clicked()
+                && let Some(p) = rfd::FileDialog::new().add_filter("BibTeX", &["bib"]).pick_file() {
                     self.import_bib_file(&p);
                 }
-            }
         });
         ui.add(egui::TextEdit::singleline(&mut self.lib_ui.query).hint_text("🔍 Search title, author, notes, tags…").desired_width(f32::INFINITY));
         ui.horizontal_wrapped(|ui| {
@@ -294,11 +293,10 @@ impl WsState {
                 self.lib_ui.confirm_delete = Some(id);
             }
         });
-        if edit {
-            if let Some(p) = self.library.get(id) {
+        if edit
+            && let Some(p) = self.library.get(id) {
                 self.form = Some(BibForm::edit(p));
             }
-        }
         if insert {
             self.editor.insert_at_cursor(&format!("\\cite{{{key}}}"));
             self.view = View::Write;
@@ -507,8 +505,8 @@ impl WsState {
             }
             self.mark_library_dirty();
         }
-        if attach {
-            if let Some(src) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+        if attach
+            && let Some(src) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                 let key = self.library.get(id).map(|p| p.entry.key.clone()).unwrap_or_default();
                 match library::import_pdf(&self.ws.root, &self.ws.papers_dir(), &key, &src) {
                     Ok(rel) => {
@@ -522,7 +520,6 @@ impl WsState {
                     Err(e) => self.toasts.error(e),
                 }
             }
-        }
         if open_reader {
             self.lib_ui.tab = PaperTab::Reader;
         }
@@ -576,11 +573,10 @@ impl WsState {
             });
         }
         egui::CentralPanel::default().show(ui, |ui| {
-            if self.lib_ui.hide_reader_notes {
-                if ui.small_button("⏴ Show notes").clicked() {
+            if self.lib_ui.hide_reader_notes
+                && ui.small_button("⏴ Show notes").clicked() {
                     self.lib_ui.hide_reader_notes = false;
                 }
-            }
             let r = self.reader.show(ui, self.library.get_mut(id));
             let mut dirty = r.annotations_changed;
             if let Some(p) = self.library.get_mut(id) {

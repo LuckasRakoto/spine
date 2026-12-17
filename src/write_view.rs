@@ -279,18 +279,16 @@ impl WsState {
                                 ui.weak(loc);
                                 r
                             });
-                            if r.inner.clicked() {
-                                if let Some(f) = &d.file {
+                            if r.inner.clicked()
+                                && let Some(f) = &d.file {
                                     goto = Some((self.resolve_source(f), d.line));
                                 }
-                            }
                         }
                     });
-                    if let Some((f, l)) = goto {
-                        if f.is_file() {
+                    if let Some((f, l)) = goto
+                        && f.is_file() {
                             self.open_file(&f, l);
                         }
-                    }
                 }
                 BottomTab::Log => {
                     let row_h = ui.text_style_height(&egui::TextStyle::Monospace);

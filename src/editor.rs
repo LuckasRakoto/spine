@@ -79,11 +79,8 @@ pub fn replace_all(text: &str, query: &str, replacement: &str, case_sensitive: b
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
     let mut pos = 0;
+    // Searching from offset 0 of the remaining slice never wraps around.
     while let Some(r) = find(&text[pos..], query, 0, case_sensitive, false) {
-        // `find` wraps; only accept matches at or after pos.
-        if r.start + pos < pos {
-            break;
-        }
         out.push_str(&text[pos..pos + r.start]);
         out.push_str(replacement);
         pos += r.end;
@@ -176,6 +173,31 @@ pub fn completion_context(text: &str, cursor: usize) -> Option<(CompletionKind, 
     let trimmed = raw.trim_start();
     let start = line_start + brace + 1 + key_start_in_inside + (raw.len() - trimmed.len());
     Some((kind, start, trimmed.to_string()))
+}
+
+/// Replace the typed `prefix` (starting at byte `start`) with `key`, closing
+/// the brace if needed; `\begin{env}` also gets a matching `\end{env}`.
+/// Returns the new text and the cursor position.
+pub fn apply_completion(text: &str, kind: CompletionKind, start: usize, prefix: &str, key: &str) -> (String, usize) {
+    let end = (start + prefix.len()).min(text.len());
+    let next = text[end..].chars().next();
+    let mut insert = key.to_string();
+    let close = next != Some('}') && next != Some(',');
+    if close {
+        insert.push('}');
+    }
+    let mut out = String::with_capacity(text.len() + insert.len() + 16);
+    out.push_str(&text[..start]);
+    out.push_str(&insert);
+    let mut cursor = start + insert.len();
+    if kind == CompletionKind::Environment && text[..start].ends_with("\\begin{") && close {
+        let line_start = text[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let indent: String = text[line_start..start].chars().take_while(|c| c.is_whitespace()).collect();
+        out.push_str(&format!("\n{indent}  \n{indent}\\end{{{key}}}"));
+        cursor += 1 + indent.len() + 2;
+    }
+    out.push_str(&text[end..]);
+    (out, cursor)
 }
 
 pub const COMMON_ENVIRONMENTS: &[&str] = &[
@@ -676,33 +698,11 @@ impl Editor {
             doc.cursor = char_to_byte(&doc.text, b);
         }
 
-        // Accept a completion: replace the typed prefix with the key.
-        if let (Some(key), Some((kind, start, prefix))) = (accept, ctx_info.as_ref()) {
-            let end = start + prefix.len();
-            let mut insert = key.clone();
-            let next = doc.text[end.min(doc.text.len())..].chars().next();
-            if next != Some('}') && next != Some(',') {
-                insert.push('}');
-            }
-            doc.text.replace_range(*start..end, &insert);
-            let mut cursor = start + insert.len();
-            if *kind == CompletionKind::Environment && doc.text[..*start].ends_with("\\begin{") && next != Some('}') {
-                let indent_line = &doc.text[doc.text[..*start].rfind('\n').map(|i| i + 1).unwrap_or(0)..*start];
-                let indent: String = indent_line.chars().take_while(|c| c.is_whitespace()).collect();
-                let tail = format!("\n{indent}  \n{indent}\\end{{{key}}}");
-                doc.text.insert_str(cursor, &tail);
-                cursor += 1 + indent.len() + 2;
-            }
-            doc.pending_select = Some(cursor..cursor);
-            doc.dirty = true;
-            doc.last_edit = Some(Instant::now());
-            resp.changed = true;
-        } else if popup_active {
-            // Draw the completion popup under the cursor.
+        // Draw the completion popup under the cursor; a click accepts too.
+        if accept.is_none() && popup_active {
             let ccursor = CCursor::new(byte_to_char(&doc.text, doc.cursor));
             let r = out.galley.pos_from_cursor(ccursor).translate(out.galley_pos.to_vec2());
             let selected = doc.completion_index;
-            let mut clicked = None;
             egui::Area::new(id.with("completion"))
                 .fixed_pos(r.left_bottom() + egui::vec2(0.0, 2.0))
                 .order(egui::Order::Foreground)
@@ -713,29 +713,20 @@ impl Editor {
                             let text = if detail.is_empty() { key.clone() } else { format!("{key}  —  {detail}") };
                             let text: String = text.chars().take(90).collect();
                             if ui.selectable_label(i == selected, egui::RichText::new(text).monospace()).clicked() {
-                                clicked = Some(i);
+                                accept = Some(key.clone());
                             }
                         }
                         ui.weak("Up/Down choose · Tab/Enter insert · Esc dismiss");
                     });
                 });
-            if let Some(i) = clicked {
-                doc.completion_index = i;
-                // Re-run acceptance next frame through the keyboard path.
-                let key = candidates[i].0.clone();
-                if let Some((_, start, prefix)) = ctx_info {
-                    let end = start + prefix.len();
-                    let mut insert = key;
-                    if doc.text[end..].chars().next() != Some('}') {
-                        insert.push('}');
-                    }
-                    doc.text.replace_range(start..end, &insert);
-                    let c = start + insert.len();
-                    doc.pending_select = Some(c..c);
-                    doc.dirty = true;
-                    resp.changed = true;
-                }
-            }
+        }
+        if let (Some(key), Some((kind, start, prefix))) = (accept, ctx_info) {
+            let (text, cursor) = apply_completion(&doc.text, kind, start, &prefix, &key);
+            doc.text = text;
+            doc.pending_select = Some(cursor..cursor);
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            resp.changed = true;
         }
         resp
     }
@@ -822,6 +813,25 @@ mod tests {
         assert_eq!(completion_context("line one \\cite{\nnext", 20), None, "only the current line");
         let t = "\\cite{}";
         assert_eq!(completion_context(t, 6), Some((CompletionKind::Cite, 6, String::new())));
+    }
+
+    #[test]
+    fn applying_completions() {
+        let t = "see \\cite{va";
+        let (out, c) = apply_completion(t, CompletionKind::Cite, 10, "va", "vaswani2017");
+        assert_eq!(out, "see \\cite{vaswani2017}");
+        assert_eq!(c, out.len());
+        // existing closing brace is reused
+        let (out, _) = apply_completion("\\cite{a, b}", CompletionKind::Cite, 9, "b", "bengio");
+        assert_eq!(out, "\\cite{a, bengio}");
+        // environments get an \end and the cursor lands on the empty body line
+        let t = "  \\begin{fig";
+        let (out, c) = apply_completion(t, CompletionKind::Environment, 9, "fig", "figure");
+        assert_eq!(out, "  \\begin{figure}\n    \n  \\end{figure}");
+        assert_eq!(&out[..c], "  \\begin{figure}\n    ");
+        // \end{ completion doesn't add another \end
+        let (out, _) = apply_completion("\\end{fig", CompletionKind::Environment, 5, "fig", "figure");
+        assert_eq!(out, "\\end{figure}");
     }
 
     #[test]
