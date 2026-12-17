@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+mod bibform;
 mod bibtex;
 mod compiler;
 mod config;

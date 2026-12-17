@@ -423,6 +423,30 @@ pub fn pdf_file_name(key: &str) -> String {
     format!("{base}.pdf")
 }
 
+/// Copy a PDF into the papers folder (named after the citation key) and
+/// return its path relative to the workspace root. A file already inside the
+/// papers folder is used in place.
+pub fn import_pdf(root: &Path, papers_dir: &Path, key: &str, src: &Path) -> Result<String, String> {
+    let rel = |p: &Path| crate::fsutil::relative_to(p, root).ok_or_else(|| format!("{} is outside the workspace", p.display()));
+    let src_norm = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
+    let papers_norm = papers_dir.canonicalize().unwrap_or_else(|_| papers_dir.to_path_buf());
+    let root_norm = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if src_norm.starts_with(&papers_norm) {
+        return crate::fsutil::relative_to(&src_norm, &root_norm).ok_or_else(|| "bad path".to_string());
+    }
+    std::fs::create_dir_all(papers_dir).map_err(|e| format!("{}: {e}", papers_dir.display()))?;
+    let name = pdf_file_name(key);
+    let stem = name.trim_end_matches(".pdf").to_string();
+    let mut dest = papers_dir.join(&name);
+    let mut n = 2;
+    while dest.exists() {
+        dest = papers_dir.join(format!("{stem}-{n}.pdf"));
+        n += 1;
+    }
+    std::fs::copy(src, &dest).map_err(|e| format!("copying {}: {e}", src.display()))?;
+    rel(&dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,6 +628,22 @@ mod tests {
         assert_eq!(format_date(0), "1970-01-01");
         assert_eq!(format_date(951_782_400), "2000-02-29");
         assert_eq!(format_date(1_798_675_200), "2026-12-31");
+    }
+
+    #[test]
+    fn importing_pdfs_copies_into_papers_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let papers = root.join("papers");
+        let outside = root.join("download.pdf");
+        std::fs::write(&outside, b"%PDF-1.4 a").unwrap();
+        let rel = import_pdf(root, &papers, "smith2020", &outside).unwrap();
+        assert_eq!(rel, "papers/smith2020.pdf");
+        assert!(outside.exists(), "source is copied, not moved");
+        let rel2 = import_pdf(root, &papers, "smith2020", &outside).unwrap();
+        assert_eq!(rel2, "papers/smith2020-2.pdf", "never overwrites");
+        let in_place = import_pdf(root, &papers, "other", &papers.join("smith2020.pdf")).unwrap();
+        assert_eq!(in_place, "papers/smith2020.pdf", "files already in papers/ are reused");
     }
 
     #[test]
