@@ -1,155 +1,245 @@
-//! Settings: workspace files, compiler, editor and appearance.
+//! Settings: personalization, editor, thesis files, compiler and shortcuts,
+//! as sections chosen from a list on the left.
 
 use crate::app::WsState;
 use crate::compiler::{self, Engine, TexFlavor, Toolchain};
 use crate::config::AppConfig;
+use crate::theme::{self, ThemeChoice};
+
+/// Sections of the settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    Personalization,
+    Editor,
+    Thesis,
+    Compiler,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 5] =
+        [SettingsTab::Personalization, SettingsTab::Editor, SettingsTab::Thesis, SettingsTab::Compiler, SettingsTab::Shortcuts];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Personalization => "Personalization",
+            SettingsTab::Editor => "Editor",
+            SettingsTab::Thesis => "Thesis",
+            SettingsTab::Compiler => "Compiler",
+            SettingsTab::Shortcuts => "Shortcuts",
+        }
+    }
+}
+
+fn section_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.label(egui::RichText::new(title).size(20.0).strong());
+    ui.label(egui::RichText::new(subtitle).color(theme::current(ui).muted));
+    ui.add_space(12.0);
+}
+
+/// A clickable miniature of a theme; `System` shows both halves.
+fn theme_card(ui: &mut egui::Ui, choice: ThemeChoice, selected: bool) -> egui::Response {
+    let size = egui::vec2(132.0, 104.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let cur = theme::current(ui);
+    let painter = ui.painter();
+    let preview = egui::Rect::from_min_size(rect.min, egui::vec2(size.x, 76.0));
+    let draw = |clip: egui::Rect, dark: bool| {
+        let p = theme::palette(dark);
+        let painter = painter.with_clip_rect(clip);
+        painter.rect_filled(preview, 8.0, p.panel);
+        let side = egui::Rect::from_min_size(preview.min, egui::vec2(18.0, preview.height()));
+        painter.rect_filled(side, egui::CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 }, p.sidebar);
+        painter.rect_filled(egui::Rect::from_min_size(side.min + egui::vec2(4.0, 8.0), egui::vec2(10.0, 10.0)), 3.0, p.accent_soft);
+        let x = side.right() + 8.0;
+        for (i, w) in [70.0, 52.0, 62.0, 40.0].iter().enumerate() {
+            let y = preview.top() + 12.0 + i as f32 * 12.0;
+            painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(*w, 5.0)), 2.5, if i == 0 { p.text } else { p.muted.gamma_multiply(0.7) });
+        }
+        painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, preview.bottom() - 16.0), egui::vec2(34.0, 9.0)), 4.0, p.accent);
+    };
+    match choice {
+        ThemeChoice::Light => draw(preview, false),
+        ThemeChoice::Dark => draw(preview, true),
+        ThemeChoice::System => {
+            let mid = preview.center().x;
+            draw(egui::Rect::from_min_max(preview.min, egui::pos2(mid, preview.max.y)), false);
+            draw(egui::Rect::from_min_max(egui::pos2(mid, preview.min.y), preview.max), true);
+        }
+    }
+    let stroke = if selected {
+        egui::Stroke::new(2.0, cur.accent)
+    } else if resp.hovered() {
+        egui::Stroke::new(1.0, cur.muted)
+    } else {
+        egui::Stroke::new(1.0, cur.border)
+    };
+    painter.rect_stroke(preview, 8.0, stroke, egui::StrokeKind::Outside);
+    let label_color = if selected { cur.accent } else { cur.text };
+    painter.text(
+        egui::pos2(rect.center().x, preview.bottom() + 16.0),
+        egui::Align2::CENTER_CENTER,
+        choice.label(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        label_color,
+    );
+    resp.accessible_name(format!("{} theme", choice.label()))
+}
 
 impl WsState {
     pub fn settings_view(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
-        egui::CentralPanel::default().show(ui, |ui| {
+        let p = theme::current(ui);
+        egui::Panel::left("settings-nav")
+            .resizable(false)
+            .exact_size(190.0)
+            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 12, right: 12, top: 18, bottom: 12 }))
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new("Settings").size(13.0).strong().color(p.muted));
+                ui.add_space(6.0);
+                for tab in SettingsTab::ALL {
+                    let selected = self.settings_tab == tab;
+                    let text = egui::RichText::new(tab.label()).color(if selected { p.accent } else { p.text });
+                    let b = egui::Button::new(text)
+                        .fill(if selected { p.accent_soft } else { egui::Color32::TRANSPARENT })
+                        .frame_when_inactive(selected)
+                        .min_size(egui::vec2(ui.available_width(), 30.0));
+                    if ui.add(b).clicked() {
+                        self.settings_tab = tab;
+                    }
+                }
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 32, right: 24, top: 22, bottom: 16 }))
+            .show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(720.0);
                 let before = self.ws.settings.clone();
+                match self.settings_tab {
+                    SettingsTab::Personalization => personalization(ui, cfg),
+                    SettingsTab::Editor => editor_settings(ui, cfg),
+                    SettingsTab::Thesis => {
+        section_title(ui, "Thesis", "Files of the thesis that is open.");
+        egui::Grid::new("ws-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.label("Folder");
+            ui.horizontal(|ui| {
+                ui.monospace(self.ws.root.display().to_string());
+                if ui.small_button("Show in Finder").clicked() {
+                    let _ = crate::fsutil::open_external(&self.ws.root);
+                }
+            });
+            ui.end_row();
+            ui.label("Main file");
+            let tex_files: Vec<String> = collect_tex(&self.file_tree);
+            egui::ComboBox::from_id_salt("main-file").selected_text(&self.ws.settings.main_file).show_ui(ui, |ui| {
+                for f in tex_files {
+                    ui.selectable_value(&mut self.ws.settings.main_file, f.clone(), f);
+                }
+            });
+            ui.end_row();
+            ui.label("Bibliography file");
+            ui.text_edit_singleline(&mut self.ws.settings.bib_file).on_hover_text("Generated from the library. Use \\bibliography{name-without-.bib} or \\addbibresource{name.bib}.");
+            ui.end_row();
+            ui.label("Papers folder");
+            ui.text_edit_singleline(&mut self.ws.settings.papers_dir);
+            ui.end_row();
+        });
 
-                ui.heading("Thesis");
-                egui::Grid::new("ws-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Folder");
-                    ui.horizontal(|ui| {
-                        ui.monospace(self.ws.root.display().to_string());
-                        if ui.small_button("📂").clicked() {
-                            let _ = crate::fsutil::open_external(&self.ws.root);
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Main file");
-                    let tex_files: Vec<String> = collect_tex(&self.file_tree);
-                    egui::ComboBox::from_id_salt("main-file").selected_text(&self.ws.settings.main_file).show_ui(ui, |ui| {
-                        for f in tex_files {
-                            ui.selectable_value(&mut self.ws.settings.main_file, f.clone(), f);
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Bibliography file");
-                    ui.text_edit_singleline(&mut self.ws.settings.bib_file).on_hover_text("Generated from the library. Use \\bibliography{name-without-.bib} or \\addbibresource{name.bib}.");
-                    ui.end_row();
-                    ui.label("Papers folder");
-                    ui.text_edit_singleline(&mut self.ws.settings.papers_dir);
-                    ui.end_row();
-                });
+                    }
+                    SettingsTab::Compiler => {
+        section_title(ui, "Compiler", "How the PDF is built. Everything runs locally.");
+        egui::Grid::new("compile-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            let c = &mut self.ws.settings.compile;
+            ui.label("Pipeline");
+            egui::ComboBox::from_id_salt("engine").selected_text(c.engine.label()).show_ui(ui, |ui| {
+                for e in Engine::ALL {
+                    ui.selectable_value(&mut c.engine, e, e.label());
+                }
+            });
+            ui.end_row();
+            ui.label("TeX engine");
+            egui::ComboBox::from_id_salt("flavor").selected_text(c.flavor.program()).show_ui(ui, |ui| {
+                for f in TexFlavor::ALL {
+                    ui.selectable_value(&mut c.flavor, f, f.program());
+                }
+            });
+            ui.end_row();
+            ui.label("Output folder");
+            ui.text_edit_singleline(&mut c.out_dir);
+            ui.end_row();
+            ui.label("TeX binaries folder");
+            ui.horizontal(|ui| {
+                let shown = c.custom_bin_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "auto-detect".into());
+                ui.monospace(shown);
+                if ui.small_button("Choose…").clicked()
+                    && let Some(d) = rfd::FileDialog::new().pick_folder() {
+                        c.custom_bin_dir = Some(d);
+                    }
+                if c.custom_bin_dir.is_some() && ui.small_button("Reset").clicked() {
+                    c.custom_bin_dir = None;
+                }
+            });
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut c.shell_escape, "Allow shell escape (needed by minted, some tikz externalisation)");
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut c.tectonic_offline, "Tectonic: only use cached packages (never go online)");
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut self.ws.settings.compile_on_save, "Compile when saving (⌘S)");
+            ui.end_row();
+            ui.label("Autosave");
+            ui.add(egui::Slider::new(&mut self.ws.settings.autosave_secs, 0..=300).suffix(" s").text("0 = off"));
+            ui.end_row();
+        });
+        match compiler::resolve(&self.ws.settings.compile, &self.toolchain) {
+            Ok(p) => ui.colored_label(crate::theme::current(ui).success, format!("✔ Will use {}", p.describe())),
+            Err(e) => ui.colored_label(ui.visuals().error_fg_color, e),
+        };
+        ui.horizontal(|ui| {
+            if ui.button("⟳ Re-detect TeX").clicked() {
+                self.toolchain = Toolchain::discover(self.ws.settings.compile.custom_bin_dir.as_deref());
+            }
+            if ui.button("♻ Clean build files").clicked() {
+                match compiler::clean(&self.ws.root, &self.ws.settings.compile) {
+                    Ok(()) => self.toasts.info("Build folder removed"),
+                    Err(e) => self.toasts.error(e.to_string()),
+                }
+            }
+        });
+        ui.collapsing("Where TeX is searched", |ui| {
+            ui.weak("Put a portable TeX distribution (e.g. TinyTeX) in a folder named `tex` next to the app to carry everything on a USB stick.");
+            for d in self.toolchain.dirs.iter().filter(|d| d.is_dir()).take(30) {
+                ui.monospace(d.display().to_string());
+            }
+        });
 
-                ui.add_space(12.0);
-                ui.heading("Compiler");
-                egui::Grid::new("compile-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    let c = &mut self.ws.settings.compile;
-                    ui.label("Pipeline");
-                    egui::ComboBox::from_id_salt("engine").selected_text(c.engine.label()).show_ui(ui, |ui| {
-                        for e in Engine::ALL {
-                            ui.selectable_value(&mut c.engine, e, e.label());
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("TeX engine");
-                    egui::ComboBox::from_id_salt("flavor").selected_text(c.flavor.program()).show_ui(ui, |ui| {
-                        for f in TexFlavor::ALL {
-                            ui.selectable_value(&mut c.flavor, f, f.program());
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Output folder");
-                    ui.text_edit_singleline(&mut c.out_dir);
-                    ui.end_row();
-                    ui.label("TeX binaries folder");
-                    ui.horizontal(|ui| {
-                        let shown = c.custom_bin_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "auto-detect".into());
-                        ui.monospace(shown);
-                        if ui.small_button("Choose…").clicked()
-                            && let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                c.custom_bin_dir = Some(d);
-                            }
-                        if c.custom_bin_dir.is_some() && ui.small_button("Reset").clicked() {
-                            c.custom_bin_dir = None;
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut c.shell_escape, "Allow shell escape (needed by minted, some tikz externalisation)");
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut c.tectonic_offline, "Tectonic: only use cached packages (never go online)");
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut self.ws.settings.compile_on_save, "Compile when saving (⌘S)");
-                    ui.end_row();
-                    ui.label("Autosave");
-                    ui.add(egui::Slider::new(&mut self.ws.settings.autosave_secs, 0..=300).suffix(" s").text("0 = off"));
-                    ui.end_row();
-                });
-                match compiler::resolve(&self.ws.settings.compile, &self.toolchain) {
-                    Ok(p) => ui.colored_label(egui::Color32::from_rgb(90, 190, 110), format!("✔ Will use {}", p.describe())),
-                    Err(e) => ui.colored_label(ui.visuals().error_fg_color, e),
-                };
-                ui.horizontal(|ui| {
-                    if ui.button("⟳ Re-detect TeX").clicked() {
-                        self.toolchain = Toolchain::discover(self.ws.settings.compile.custom_bin_dir.as_deref());
                     }
-                    if ui.button("♻ Clean build files").clicked() {
-                        match compiler::clean(&self.ws.root, &self.ws.settings.compile) {
-                            Ok(()) => self.toasts.info("Build folder removed"),
-                            Err(e) => self.toasts.error(e.to_string()),
-                        }
-                    }
-                });
-                ui.collapsing("Where TeX is searched", |ui| {
-                    ui.weak("Put a portable TeX distribution (e.g. TinyTeX) in a folder named `tex` next to the app to carry everything on a USB stick.");
-                    for d in self.toolchain.dirs.iter().filter(|d| d.is_dir()).take(30) {
-                        ui.monospace(d.display().to_string());
-                    }
-                });
+                    SettingsTab::Shortcuts => {
+        section_title(ui, "Keyboard shortcuts", "On Windows and Linux, ⌘ means Ctrl.");
+        egui::Grid::new("shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+            for (k, v) in [
+                ("⌘S", "Save all"),
+                ("⌘B / ⌘Enter", "Compile"),
+                ("⌘J", "Show cursor position in PDF"),
+                ("⌘-click in PDF", "Jump to source"),
+                ("⌘F, ⌘G, Shift+⌘G", "Find, next, previous"),
+                ("⌘/", "Toggle comment"),
+                ("Shift+⌘C", "Insert citation"),
+                ("Shift+⌘N", "Add paper"),
+                ("⌘1 / ⌘2", "Write / Library"),
+                ("⌘W", "Close tab"),
+                ("⌘ + scroll / pinch", "Zoom PDF"),
+            ] {
+                ui.monospace(k);
+                ui.label(v);
+                ui.end_row();
+            }
+        });
 
-                ui.add_space(12.0);
-                ui.heading("Editor & appearance");
-                egui::Grid::new("app-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Theme");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut cfg.dark_mode, true, "🌙 Dark");
-                        ui.selectable_value(&mut cfg.dark_mode, false, "☀ Light");
-                    });
-                    ui.end_row();
-                    ui.label("Editor font size");
-                    ui.add(egui::Slider::new(&mut cfg.editor_font_size, 9.0..=28.0));
-                    ui.end_row();
-                    ui.label("Interface zoom");
-                    ui.add(egui::Slider::new(&mut cfg.ui_zoom, 0.7..=2.0));
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut cfg.word_wrap, "Wrap long lines");
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut cfg.show_line_numbers, "Show line numbers");
-                    ui.end_row();
-                });
-
-                ui.add_space(12.0);
-                ui.heading("Keyboard shortcuts");
-                egui::Grid::new("shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                    for (k, v) in [
-                        ("⌘S", "Save all"),
-                        ("⌘B / ⌘Enter", "Compile"),
-                        ("⌘J", "Show cursor position in PDF"),
-                        ("⌘-click in PDF", "Jump to source"),
-                        ("⌘F, ⌘G, Shift+⌘G", "Find, next, previous"),
-                        ("⌘/", "Toggle comment"),
-                        ("Shift+⌘C", "Insert citation"),
-                        ("Shift+⌘N", "Add paper"),
-                        ("⌘1 / ⌘2", "Write / Library"),
-                        ("⌘W", "Close tab"),
-                        ("⌘ + scroll / pinch", "Zoom PDF"),
-                    ] {
-                        ui.monospace(k);
-                        ui.label(v);
-                        ui.end_row();
                     }
-                });
+                }
 
                 if self.ws.settings != before {
                     if let Err(e) = self.ws.save_settings() {
@@ -166,6 +256,51 @@ impl WsState {
             });
         });
     }
+}
+
+fn personalization(ui: &mut egui::Ui, cfg: &mut AppConfig) {
+    section_title(ui, "Personalization", "Make the app look the way you like.");
+    ui.label(egui::RichText::new("Theme").strong());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        for choice in ThemeChoice::ALL {
+            if theme_card(ui, choice, cfg.theme == choice).clicked() {
+                cfg.theme = choice;
+            }
+        }
+    });
+    ui.label(egui::RichText::new("System follows your computer's light/dark setting.").small().color(theme::current(ui).muted));
+    ui.add_space(18.0);
+    egui::Grid::new("personal-settings").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+        ui.label("Interface size");
+        ui.horizontal(|ui| {
+            for (label, z) in [("Small", 0.9_f32), ("Default", 1.0), ("Large", 1.15), ("Larger", 1.3)] {
+                if ui.selectable_label((cfg.ui_zoom - z).abs() < 0.01, label).clicked() {
+                    cfg.ui_zoom = z;
+                }
+            }
+        });
+        ui.end_row();
+        ui.label("");
+        ui.add(egui::Slider::new(&mut cfg.ui_zoom, 0.7..=2.0).fixed_decimals(2).text("custom"));
+        ui.end_row();
+    });
+}
+
+fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
+    section_title(ui, "Editor", "Writing comfort in the LaTeX editor.");
+    egui::Grid::new("editor-settings").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+        ui.label("Font size");
+        ui.add(egui::Slider::new(&mut cfg.editor_font_size, 9.0..=28.0).fixed_decimals(0));
+        ui.end_row();
+        ui.label("");
+        ui.checkbox(&mut cfg.word_wrap, "Wrap long lines");
+        ui.end_row();
+        ui.label("");
+        ui.checkbox(&mut cfg.show_line_numbers, "Show line numbers");
+        ui.end_row();
+    });
 }
 
 fn collect_tex(nodes: &[crate::workspace::FileNode]) -> Vec<String> {

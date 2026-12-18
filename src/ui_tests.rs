@@ -69,7 +69,13 @@ fn demo_workspace(dir: &Path) -> PathBuf {
 }
 
 fn harness(dir: &Path, root: PathBuf) -> Harness<'static, ThesisApp> {
+    harness_with_theme(dir, root, crate::theme::ThemeChoice::Dark)
+}
+
+fn harness_with_theme(dir: &Path, root: PathBuf, theme: crate::theme::ThemeChoice) -> Harness<'static, ThesisApp> {
     let cfg = dir.join("config.json");
+    let config = crate::config::AppConfig { theme, ..Default::default() };
+    config.save(&cfg).unwrap();
     Harness::builder()
         .with_size(egui::vec2(1500.0, 950.0))
         .build_eframe(move |cc| ThesisApp::with_config(cc, cfg, Some(root)))
@@ -90,7 +96,7 @@ fn step_until(h: &mut Harness<'static, ThesisApp>, timeout: Duration, done: impl
 }
 
 fn compile_and_wait(h: &mut Harness<'static, ThesisApp>) -> bool {
-    h.get_by_label("▶ Compile").click();
+    h.get_by_label("Compile").click();
     h.step();
     step_until(h, Duration::from_secs(120), |a| a.ws.as_ref().is_some_and(|w| w.job.is_none() && w.last_outcome.is_some()))
 }
@@ -125,7 +131,7 @@ fn ui_smoke_test() {
     }
 
     // Library: list, overview, missing-key banner, add-paper form.
-    h.get_by_label_contains("Library (2)").click();
+    h.get_by_label("Library").click();
     h.run_steps(2);
     assert_eq!(h.state().ws.as_ref().unwrap().view, View::Library);
     h.get_by_label_contains("not in the library").click();
@@ -154,9 +160,13 @@ fn ui_smoke_test() {
     }
 
     // Settings view renders and shows the detected pipeline or an explanation.
-    h.get_by_label("⚙ Settings").click();
+    h.get_by_label("Settings").click();
     h.run_steps(2);
-    h.get_by_label_contains("Keyboard shortcuts");
+    h.get_by_label("Light theme").click();
+    h.run_steps(2);
+    assert_eq!(h.state().config.theme, crate::theme::ThemeChoice::Light);
+    assert_eq!(h.ctx.theme(), egui::Theme::Light, "light visuals applied");
+
 }
 
 #[test]
@@ -183,7 +193,7 @@ fn ui_screenshots() {
     step_until(&mut h, Duration::from_secs(1), |_| false);
     save(&mut h, "1-write");
 
-    h.get_by_label_contains("Library (").click();
+    h.get_by_label("Library").click();
     let id = h.state().ws.as_ref().unwrap().library.papers[0].id;
     h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(id);
     step_until(&mut h, Duration::from_millis(500), |_| false);
@@ -200,9 +210,20 @@ fn ui_screenshots() {
     save(&mut h, "4-add-paper");
     h.state_mut().ws.as_mut().unwrap().form = None;
 
-    h.get_by_label("⚙ Settings").click();
+    h.get_by_label("Settings").click();
     step_until(&mut h, Duration::from_millis(300), |_| false);
     save(&mut h, "5-settings");
+
+    // The same screens in light mode.
+    h.get_by_label("Light mode").click();
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "6-settings-light");
+    h.get_by_label("Library").click();
+    step_until(&mut h, Duration::from_millis(500), |_| false);
+    save(&mut h, "7-library-light");
+    h.get_by_label("Write").click();
+    step_until(&mut h, Duration::from_millis(500), |_| false);
+    save(&mut h, "8-write-light");
 }
 
 /// Every non-ASCII character in UI strings must be drawable by the bundled

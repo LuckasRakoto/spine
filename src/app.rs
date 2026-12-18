@@ -5,6 +5,7 @@ use crate::bibform::BibForm;
 use crate::compiler::{self, CompileEvent, CompileJob, CompileOutcome, Toolchain};
 use crate::config::{self, AppConfig};
 use crate::editor::{Completions, Editor};
+use crate::icons::{self, Icon};
 use crate::library::Library;
 use crate::library_view::LibraryUi;
 use crate::logparse::Severity;
@@ -107,6 +108,8 @@ pub struct WsState {
     pub bottom_tab: BottomTab,
     pub show_bottom: bool,
     pub show_preview: bool,
+    pub show_files: bool,
+    pub settings_tab: crate::settings_view::SettingsTab,
     pub preview: PdfViewer,
     pub synctex: Option<Synctex>,
     pub scan: ScanResult,
@@ -148,8 +151,10 @@ impl WsState {
             compile_log: Vec::new(),
             last_outcome: None,
             bottom_tab: BottomTab::Problems,
-            show_bottom: true,
+            show_bottom: false,
             show_preview: true,
+            show_files: true,
+            settings_tab: Default::default(),
             preview: PdfViewer::new(ctx, "thesis-preview"),
             synctex: None,
             scan: ScanResult::default(),
@@ -496,36 +501,78 @@ impl WsState {
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui, action: &mut Option<AppAction>) {
-        egui::Panel::top("top-bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(format!("📖 {}", self.ws.name()));
-                ui.separator();
-                ui.selectable_value(&mut self.view, View::Write, "✏ Write").on_hover_text("⌘1");
-                ui.selectable_value(&mut self.view, View::Library, format!("📚 Library ({})", self.library.papers.len())).on_hover_text("⌘2");
-                ui.selectable_value(&mut self.view, View::Settings, "⚙ Settings");
-                ui.separator();
-                if self.job.is_some() {
-                    if ui.button("⏹ Stop").clicked() {
-                        self.cancel_compile();
+    /// The single navigation bar on the left: views at the top, theme,
+    /// settings and "switch thesis" at the bottom. Every icon has a tooltip.
+    fn sidebar(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig, action: &mut Option<AppAction>) {
+        let p = crate::theme::current(ui);
+        let frame = egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(8, 10));
+        egui::Panel::left("sidebar").resizable(false).exact_size(56.0).frame(frame).show_separator_line(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.vertical_centered(|ui| {
+                let write = icons::sidebar_button(
+                    ui,
+                    Icon::Write,
+                    self.view == View::Write,
+                    "Write",
+                    "Editor, outline and PDF preview · ⌘1\nClick again to show or hide the files panel",
+                );
+                if write.clicked() {
+                    if self.view == View::Write {
+                        self.show_files = !self.show_files;
                     }
+                    self.view = View::Write;
+                }
+                let library = icons::sidebar_button(
+                    ui,
+                    Icon::Library,
+                    self.view == View::Library,
+                    "Library",
+                    &format!("{} papers, notes and annotations · ⌘2", self.library.papers.len()),
+                );
+                if library.clicked() {
+                    self.view = View::Library;
+                }
+            });
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                if icons::sidebar_button(ui, Icon::Folder, false, "Switch thesis", &format!("Close “{}” and open another", self.ws.name())).clicked() {
+                    *action = Some(AppAction::CloseWorkspace);
+                }
+                if icons::sidebar_button(ui, Icon::Settings, self.view == View::Settings, "Settings", "Personalization, thesis and compiler").clicked() {
+                    self.view = View::Settings;
+                }
+                let dark = ui.visuals().dark_mode;
+                let (icon, title) = if dark { (Icon::Sun, "Light mode") } else { (Icon::Moon, "Dark mode") };
+                if icons::sidebar_button(ui, icon, false, title, "Switch the colour theme").clicked() {
+                    cfg.theme = crate::theme::ThemeChoice::toggled(ui.ctx().theme());
+                }
+            });
+        });
+    }
+
+    /// Slim status line at the bottom of the window.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let p = crate::theme::current(ui);
+        let frame = egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(12, 3));
+        egui::Panel::bottom("status-bar").resizable(false).exact_size(24.0).frame(frame).show_separator_line(false).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                let small = |t: String| egui::RichText::new(t).small().color(p.muted);
+                ui.label(small(self.ws.name()));
+                if self.job.is_some() {
                     ui.spinner();
                     let secs = self.job.as_ref().map(|j| j.started.elapsed().as_secs()).unwrap_or(0);
-                    ui.weak(format!("Compiling… {secs}s"));
-                } else if ui.button("▶ Compile").on_hover_text("Save all and compile (⌘B)").clicked() {
-                    self.compile(ui.ctx());
-                }
-                if let Some(o) = &self.last_outcome {
-                    let color = if o.success { egui::Color32::from_rgb(90, 190, 110) } else { ui.visuals().warn_fg_color };
-                    ui.colored_label(color, &o.summary);
+                    ui.label(small(format!("Compiling… {secs}s")));
+                } else if let Some(o) = &self.last_outcome {
+                    let color = if o.success { p.success } else { p.warning };
+                    ui.label(egui::RichText::new(&o.summary).small().color(color));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("✖").on_hover_text("Close workspace").clicked() {
-                        *action = Some(AppAction::CloseWorkspace);
+                    ui.label(small(format!("{} words", self.scan.words)));
+                    ui.label(small(format!("{} cited", self.scan.citations.len())));
+                    if self.view == View::Write {
+                        if let Some(doc) = self.editor.active_doc() {
+                            ui.label(small(format!("Ln {}", doc.cursor_line())));
+                        }
                     }
-                    ui.weak(format!("{} words", self.scan.words));
-                    let cited = self.scan.citations.len();
-                    ui.weak(format!("{cited} cited ·"));
                 });
             });
         });
@@ -641,7 +688,8 @@ impl WsState {
         self.shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
         let mut action = None;
-        self.top_bar(ui, &mut action);
+        self.sidebar(ui, cfg, &mut action);
+        self.status_bar(ui);
         match self.view {
             View::Write => self.write_view(ui, cfg),
             View::Library => self.library_view(ui),
@@ -717,7 +765,7 @@ pub struct ThesisApp {
     toasts: Toasts,
     close_dialog: bool,
     allow_close: bool,
-    applied_style: Option<(bool, u32)>,
+    applied_style: Option<(crate::theme::ThemeChoice, u32)>,
 }
 
 impl ThesisApp {
@@ -776,60 +824,110 @@ impl ThesisApp {
     }
 
     fn apply_style(&mut self, ctx: &egui::Context) {
-        let key = (self.config.dark_mode, self.config.ui_zoom.to_bits());
+        let key = (self.config.theme, self.config.ui_zoom.to_bits());
         if self.applied_style == Some(key) {
             return;
         }
-        ctx.set_visuals(if self.config.dark_mode { egui::Visuals::dark() } else { egui::Visuals::light() });
-        ctx.set_zoom_factor(self.config.ui_zoom.clamp(0.6, 2.5));
+        crate::theme::apply(ctx, self.config.theme, self.config.ui_zoom);
         self.applied_style = Some(key);
     }
 
     fn welcome_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let p = crate::theme::current(ui);
+        // Theme toggle in the corner, so light mode is reachable before a thesis is open.
+        egui::Panel::left("welcome-sidebar")
+            .resizable(false)
+            .exact_size(56.0)
+            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(8, 10)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    let dark = ui.visuals().dark_mode;
+                    let (icon, title) = if dark { (Icon::Sun, "Light mode") } else { (Icon::Moon, "Dark mode") };
+                    if icons::sidebar_button(ui, icon, false, title, "Switch the colour theme").clicked() {
+                        self.config.theme = crate::theme::ThemeChoice::toggled(ui.ctx().theme());
+                    }
+                });
+            });
         egui::CentralPanel::default().show(ui, |ui| {
+            let width = 640.0_f32.min(ui.available_width() - 32.0);
+            ui.add_space((ui.available_height() * 0.12).min(90.0));
             ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
-                ui.heading(egui::RichText::new("📖 Thesis Studio").size(32.0));
-                ui.label("Write, compile and organise your thesis — fully offline.");
-                ui.add_space(24.0);
+                ui.set_max_width(width);
+                ui.label(egui::RichText::new("Thesis Studio").size(30.0).strong().color(p.text));
+                ui.label(egui::RichText::new("Write, compile and organise your thesis. Fully offline.").color(p.muted));
+                ui.add_space(28.0);
             });
-            ui.columns(2, |cols| {
-                cols[0].group(|ui| {
-                    ui.heading("New thesis");
-                    ui.add(egui::TextEdit::singleline(&mut self.welcome.title).hint_text("Thesis title"));
-                    ui.add(egui::TextEdit::singleline(&mut self.welcome.author).hint_text("Your name"));
-                    if ui.button("📁 Create in folder…").clicked() {
-                        self.create_workspace(&ctx);
-                    }
-                    ui.weak("Creates main.tex, chapters/, references.bib and a papers/ folder.");
-                });
-                cols[1].group(|ui| {
-                    ui.heading("Open");
-                    if ui.button("📂 Open existing thesis folder…").clicked()
-                        && let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            self.open_workspace(&ctx, &dir);
+            let card = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::same(18))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        add(ui)
+                    });
+            };
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(width);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    card(ui, &mut |ui| {
+                        ui.label(egui::RichText::new("New thesis").size(16.0).strong());
+                        ui.add_space(4.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.welcome.title).hint_text("Thesis title").desired_width(f32::INFINITY));
+                        ui.add(egui::TextEdit::singleline(&mut self.welcome.author).hint_text("Your name").desired_width(f32::INFINITY));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if icons::accent_button(ui, Icon::Folder, "Create in folder…").clicked() {
+                                self.create_workspace(&ctx);
+                            }
+                            ui.label(egui::RichText::new("main.tex, chapters, references.bib and papers/").small().color(p.muted));
+                        });
+                    });
+                    ui.add_space(12.0);
+                    card(ui, &mut |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Open").size(16.0).strong());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("Open folder…").clicked()
+                                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                                {
+                                    self.open_workspace(&ctx, &dir);
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let mut open = None;
+                        for path in &self.config.recent_workspaces {
+                            let exists = path.is_dir();
+                            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            let parent = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                            let job = {
+                                let mut job = egui::text::LayoutJob::default();
+                                let body = egui::TextStyle::Body.resolve(ui.style());
+                                let small = egui::TextStyle::Small.resolve(ui.style());
+                                job.append(&name, 0.0, egui::TextFormat::simple(body, if exists { p.text } else { p.muted }));
+                                job.append(&format!("   {parent}"), 0.0, egui::TextFormat::simple(small, p.muted));
+                                job
+                            };
+                            let r = ui.add_enabled(exists, egui::Button::new(job).frame_when_inactive(false).min_size(egui::vec2(ui.available_width(), 28.0)));
+                            if r.clicked() {
+                                open = Some(path.clone());
+                            }
                         }
-                    ui.add_space(8.0);
-                    ui.label("Recent");
-                    let mut open = None;
-                    for p in &self.config.recent_workspaces {
-                        let exists = p.is_dir();
-                        let label = p.display().to_string();
-                        if ui.add_enabled(exists, egui::Button::new(label).frame(false)).clicked() {
-                            open = Some(p.clone());
+                        if self.config.recent_workspaces.is_empty() {
+                            ui.label(egui::RichText::new("No recent theses yet").color(p.muted));
                         }
-                    }
-                    if self.config.recent_workspaces.is_empty() {
-                        ui.weak("Nothing yet");
-                    }
-                    if let Some(p) = open {
-                        self.open_workspace(&ctx, &p);
-                    }
+                        if let Some(path) = open {
+                            self.open_workspace(&ctx, &path);
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new(format!("Preferences are stored in {}", self.config_path.display())).small().color(p.muted));
                 });
             });
-            ui.add_space(16.0);
-            ui.weak(format!("Preferences: {}", self.config_path.display()));
         });
     }
 

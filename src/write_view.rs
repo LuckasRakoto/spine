@@ -5,6 +5,7 @@ use crate::app::{BottomTab, LeftTab, WsState};
 use crate::config::AppConfig;
 use crate::logparse::Severity;
 use crate::workspace::FileNode;
+use crate::icons::{self, Icon};
 use egui::RichText;
 
 enum TreeAction {
@@ -16,27 +17,21 @@ enum TreeAction {
 fn tree_ui(ui: &mut egui::Ui, nodes: &[FileNode], main: &str, active: Option<&str>, action: &mut Option<TreeAction>) {
     for n in nodes {
         if n.is_dir {
-            egui::CollapsingHeader::new(format!("📁 {}", n.name)).id_salt(&n.rel).default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(&n.name).id_salt(&n.rel).default_open(true).show(ui, |ui| {
                 tree_ui(ui, &n.children, main, active, action);
             });
         } else {
-            let icon = match n.name.rsplit('.').next() {
-                Some("tex") => "📄",
-                Some("bib") => "📚",
-                Some("sty" | "cls") => "🎨",
-                _ => "🗋",
-            };
-            let mut text = RichText::new(format!("{icon} {}", n.name));
+            let mut text = RichText::new(&n.name);
             if n.rel == main {
                 text = text.strong();
             }
-            let r = ui.selectable_label(active == Some(n.rel.as_str()), text);
-            let r = if n.rel == main { r.on_hover_text("Main file (compiled)") } else { r };
+            let r = icons::list_row(ui, Icon::File, text, active == Some(n.rel.as_str()));
+            let r = if n.rel == main { r.on_hover_text("Main file (this is what gets compiled)") } else { r };
             if r.clicked() {
                 *action = Some(TreeAction::Open(n.rel.clone()));
             }
             r.context_menu(|ui| {
-                if n.rel.ends_with(".tex") && ui.button("★ Set as main file").clicked() {
+                if n.rel.ends_with(".tex") && ui.button("Set as main file").clicked() {
                     *action = Some(TreeAction::SetMain(n.rel.clone()));
                     ui.close();
                 }
@@ -51,7 +46,9 @@ fn tree_ui(ui: &mut egui::Ui, nodes: &[FileNode], main: &str, active: Option<&st
 
 impl WsState {
     pub fn write_view(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
-        self.left_panel(ui);
+        if self.show_files {
+            self.left_panel(ui);
+        }
         if self.show_bottom {
             self.bottom_panel(ui);
         }
@@ -69,25 +66,33 @@ impl WsState {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("“ Cite").on_hover_text("Insert a citation from the library (Shift+⌘C)").clicked() {
+                if self.job.is_some() {
+                    if icons::accent_button(ui, Icon::Stop, "Stop").on_hover_text("Cancel the running compile").clicked() {
+                        self.cancel_compile();
+                    }
+                } else if icons::accent_button(ui, Icon::Play, "Compile").on_hover_text("Save all and compile (⌘B)").clicked() {
+                    self.compile(ui.ctx());
+                }
+                ui.add_space(4.0);
+                let flat = |ui: &mut egui::Ui, text: &str, hint: &str| ui.add(egui::Button::new(text).frame_when_inactive(false)).on_hover_text(hint);
+                if flat(ui, "Cite", "Insert a citation from the library (Shift+⌘C)").clicked() {
                     self.cite_picker = Some(String::new());
                 }
-                if ui.button("➡ Show in PDF").on_hover_text("Jump to the cursor position in the PDF (⌘J)").clicked() {
+                if flat(ui, "Show in PDF", "Jump to the cursor position in the PDF (⌘J)").clicked() {
                     self.sync_to_pdf();
                 }
-                if ui.button("🔍 Find").on_hover_text("⌘F").clicked() {
+                if flat(ui, "Find", "Find and replace (⌘F)").clicked() {
                     self.editor.open_find();
                 }
-                ui.separator();
-                ui.toggle_value(&mut self.show_preview, "PDF");
-                ui.toggle_value(&mut self.show_bottom, "Problems");
-                ui.toggle_value(&mut cfg.word_wrap, "Wrap");
-                if let Some(doc) = self.editor.active_doc() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.weak(format!("Ln {}  ·  {} words in file", doc.cursor_line(), crate::texscan::count_words(&doc.text)));
-                    });
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.toggle_value(&mut self.show_preview, "PDF").on_hover_text("Show or hide the PDF preview");
+                    let n = self.last_outcome.as_ref().map(|o| o.diagnostics.len()).unwrap_or(0);
+                    let label = if n > 0 { format!("Problems {n}") } else { "Problems".to_string() };
+                    ui.toggle_value(&mut self.show_bottom, label).on_hover_text("Errors, warnings and the compile log");
+                    ui.toggle_value(&mut cfg.word_wrap, "Wrap").on_hover_text("Wrap long lines");
+                });
             });
+            ui.add_space(2.0);
             let dark = ui.visuals().dark_mode;
             let r = self.editor.show(ui, dark, &self.completions);
             if r.changed {
@@ -114,13 +119,13 @@ impl WsState {
 
     fn files_tab(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("➕ New file").clicked() {
+            if icons::icon_button(ui, Icon::Plus, "New file").clicked() {
                 self.new_file_name = Some("chapters/new-chapter.tex".into());
             }
-            if ui.button("⟳").on_hover_text("Refresh").clicked() {
+            if icons::icon_button(ui, Icon::Refresh, "Refresh").clicked() {
                 self.refresh_tree();
             }
-            if ui.button("📂").on_hover_text("Open the thesis folder").clicked() {
+            if icons::icon_button(ui, Icon::Folder, "Show the thesis folder in Finder").clicked() {
                 let _ = crate::fsutil::open_external(&self.ws.root);
             }
         });

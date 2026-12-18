@@ -16,7 +16,7 @@ pub const PORTABLE_MARKER: &str = "portable.txt";
 pub struct AppConfig {
     pub recent_workspaces: Vec<PathBuf>,
     pub last_workspace: Option<PathBuf>,
-    pub dark_mode: bool,
+    pub theme: crate::theme::ThemeChoice,
     pub editor_font_size: f32,
     pub ui_zoom: f32,
     pub word_wrap: bool,
@@ -28,7 +28,7 @@ impl Default for AppConfig {
         Self {
             recent_workspaces: Vec::new(),
             last_workspace: None,
-            dark_mode: true,
+            theme: crate::theme::ThemeChoice::System,
             editor_font_size: 14.0,
             ui_zoom: 1.0,
             word_wrap: true,

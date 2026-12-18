@@ -12,6 +12,7 @@ mod config;
 mod editor;
 mod fsutil;
 mod highlight;
+mod icons;
 mod library;
 mod library_view;
 mod logparse;
@@ -19,6 +20,7 @@ mod pdfview;
 mod settings_view;
 mod synctex;
 mod texscan;
+mod theme;
 #[cfg(test)]
 mod ui_tests;
 mod workspace;
