@@ -22,6 +22,15 @@ and no services: everything lives in your thesis folder.
   the list of annotations, and every place the paper is cited in the thesis.
 - **Thesis overview**: outline, TODO list (`% TODO …` and `\todo{…}`), word
   count, and citations missing from the library.
+- **Source control** (git, VS Code style): commit with a message, stage or
+  discard single files, see coloured diffs of changes and of any past commit,
+  revert a commit or roll back to one, and push/pull to a remote (GitHub, a
+  server, or a bare repository on a USB stick). Rolling back keeps the
+  previous state on a `backup/before-rollback-…` branch and stashes
+  uncommitted work, so nothing is lost. Uses the system `git`, or a portable
+  one in a `git/` folder next to the app.
+- **Light, dark or system theme**, a single icon sidebar with tooltips, and a
+  **guided tour** on first launch (replay it from Settings > Help).
 
 ## Running
 
@@ -52,7 +61,8 @@ put a portable TeX distribution such as TinyTeX in `tex/` (see
 `tex/README.txt`); it is used before any system TeX. Copy the folder and your
 thesis folder to a USB stick and both work anywhere, offline.
 
-The app has no network code at all. PDF rendering uses
+Apart from push, pull and fetch in source control (which run only when you
+click them), the app never uses the network. PDF rendering uses
 [hayro](https://github.com/LaurenzV/hayro) (pure Rust) and the fonts are
 bundled into the binary.
 
@@ -92,7 +102,8 @@ On Windows and Linux, `⌘` means `Ctrl`.
 | `⌘/` | Toggle comment |
 | `Shift+⌘C` | Insert a citation from the library |
 | `Shift+⌘N` | Add a paper |
-| `⌘1` / `⌘2` | Write / Library view |
+| `⌘1` / `⌘2` / `⌘3` | Write / Library / Source control |
+| `⌘Enter` in the commit message | Commit |
 | `⌘W` | Close tab |
 | `⌘`+scroll or pinch | Zoom the PDF |
 
