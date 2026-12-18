@@ -196,6 +196,8 @@ pub struct WsState {
     pub ai_overview_job: Option<(u64, crate::ai::Job<crate::library::AiOverview>)>,
     /// "Check for updates" in Settings > Help.
     pub update_ui: crate::update::UpdateUi,
+    /// "Install the spine command" in Settings > Help.
+    pub cli_ui: crate::cli::CliUi,
 }
 
 impl WsState {
@@ -267,6 +269,7 @@ impl WsState {
             ai_ui: Default::default(),
             ai_overview_job: None,
             update_ui: Default::default(),
+            cli_ui: Default::default(),
             ws,
         };
         s.editor.snippets = snippets;
@@ -1151,9 +1154,20 @@ impl ThesisApp {
             allow_close: false,
             applied_style: None,
         };
-        let target = open.or_else(|| app.config.last_workspace.clone().filter(|p| p.is_dir()));
-        if let Some(p) = target {
-            app.open_workspace(&cc.egui_ctx, &p);
+        let cwd = std::env::current_dir().unwrap_or_default();
+        match open.map(|p| crate::cli::resolve(&p, &cwd)) {
+            Some(Ok(launch)) => {
+                app.open_workspace(&cc.egui_ctx, &launch.folder);
+                if let (Some(file), Some(ws)) = (launch.file, &mut app.ws) {
+                    ws.open_file(&file, None);
+                }
+            }
+            Some(Err(e)) => app.toasts.error(e),
+            None => {
+                if let Some(p) = app.config.last_workspace.clone().filter(|p| p.is_dir()) {
+                    app.open_workspace(&cc.egui_ctx, &p);
+                }
+            }
         }
         app
     }

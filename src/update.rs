@@ -258,13 +258,13 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn hide_console(cmd: &mut std::process::Command) {
+pub(crate) fn hide_console(cmd: &mut std::process::Command) {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 }
 
 #[cfg(not(windows))]
-fn hide_console(_: &mut std::process::Command) {}
+pub(crate) fn hide_console(_: &mut std::process::Command) {}
 
 /// The previous version, kept until the next start in case the swap fails.
 fn backup_of(target: &Target) -> PathBuf {

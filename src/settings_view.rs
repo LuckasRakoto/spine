@@ -159,6 +159,8 @@ impl WsState {
                         ui.add_space(16.0);
                         self.updates_section(ui);
                         ui.add_space(16.0);
+                        self.command_section(ui);
+                        ui.add_space(16.0);
                         ui.label(egui::RichText::new("Good to know").strong());
                         for tip in [
                             "Everything works offline. Only Push, Pull and Fetch in source control, and the AI buttons, use the network.",
@@ -912,6 +914,73 @@ impl WsState {
         }
         if let Some(e) = &self.update_ui.install_error {
             ui.colored_label(p.error, e);
+        }
+    }
+}
+
+impl WsState {
+    /// Install or remove the `spine` shell command.
+    fn command_section(&mut self, ui: &mut egui::Ui) {
+        use crate::cli::Status;
+        let p = theme::current(ui);
+        self.cli_ui.poll();
+        ui.label(egui::RichText::new("Command line").strong());
+        ui.label(egui::RichText::new("Open a thesis from a terminal: spine . opens the current folder, spine chapters/intro.tex opens that file in its thesis.").color(p.muted));
+        ui.add_space(6.0);
+        let busy = self.cli_ui.job.is_some();
+        let mut run = None;
+        match self.cli_ui.status.clone() {
+            None => {}
+            Some(Err(e)) => {
+                ui.label(egui::RichText::new(e).small().color(p.muted));
+            }
+            Some(Ok(status)) => {
+                match &status {
+                    Status::NotInstalled => {}
+                    Status::Installed(at) => {
+                        ui.label(format!("Installed: {}", at.display()));
+                    }
+                    Status::Outdated(at) => {
+                        ui.label(format!("Installed at {}, for an older copy of Spine.", at.display()));
+                    }
+                    Status::Foreign(at) => {
+                        ui.colored_label(p.warning, format!("A different spine command is already at {}. Spine won't replace it.", at.display()));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    let label = match status {
+                        Status::Installed(_) => None,
+                        Status::Outdated(_) => Some("Update the spine command"),
+                        _ => Some("Install the spine command"),
+                    };
+                    if let Some(label) = label
+                        && ui
+                            .add_enabled(!busy && !matches!(status, Status::Foreign(_)), egui::Button::new(label))
+                            .on_hover_text(if cfg!(target_os = "macos") { "If it has to go in /usr/local/bin, macOS asks for an administrator password." } else { "" })
+                            .clicked()
+                    {
+                        run = Some(true);
+                    }
+                    if matches!(status, Status::Installed(_) | Status::Outdated(_)) && ui.add_enabled(!busy, egui::Button::new("Remove")).clicked() {
+                        run = Some(false);
+                    }
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+            }
+        }
+        if let Some(install) = run {
+            self.cli_ui.run(ui.ctx(), install);
+        }
+        match &self.cli_ui.message {
+            Some(Ok(m)) => {
+                ui.label(m);
+            }
+            Some(Err(e)) => {
+                ui.colored_label(p.error, e);
+            }
+            None => {}
         }
     }
 }

@@ -8,6 +8,7 @@ mod ai;
 mod app;
 mod bibform;
 mod bibtex;
+mod cli;
 mod compiler;
 mod config;
 mod editor;
@@ -40,8 +41,8 @@ mod workspace;
 mod write_view;
 
 fn main() -> eframe::Result {
-    // Optional first argument: a thesis folder to open.
-    let open = std::env::args_os().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_dir());
+    // Optional first argument: a folder or file to open (the spine command).
+    let open = cli::arg();
     // The version an update replaced, if any.
     update::clean_up();
     let options = eframe::NativeOptions {
