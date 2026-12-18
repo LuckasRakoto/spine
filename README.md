@@ -29,6 +29,9 @@ and no services: everything lives in your thesis folder.
   previous state on a `backup/before-rollback-…` branch and stashes
   uncommitted work, so nothing is lost. Uses the system `git`, or a portable
   one in a `git/` folder next to the app.
+- **Whiteboards**: sticky notes, text, shapes, arrows, free drawing and cards
+  for library papers, with undo/redo, zoom and pan. A board can be started
+  from the thesis outline. Saved in `.thesis/whiteboards.json`.
 - **Light, dark or system theme**, a single icon sidebar with tooltips, and a
   **guided tour** on first launch (replay it from Settings > Help).
 
@@ -79,6 +82,7 @@ my-thesis/
   build/                   compiler output (PDF, logs, SyncTeX)
   .thesis/settings.json    workspace settings
   .thesis/library.json     papers, notes, ideas, annotations
+  .thesis/whiteboards.json whiteboards
 ```
 
 If you open a folder whose `.bib` was written by hand and the library is
@@ -102,7 +106,7 @@ On Windows and Linux, `⌘` means `Ctrl`.
 | `⌘/` | Toggle comment |
 | `Shift+⌘C` | Insert a citation from the library |
 | `Shift+⌘N` | Add a paper |
-| `⌘1` / `⌘2` / `⌘3` | Write / Library / Source control |
+| `⌘1` / `⌘2` / `⌘3` / `⌘4` | Write / Library / Source control / Whiteboard |
 | `⌘Enter` in the commit message | Commit |
 | `⌘W` | Close tab |
 | `⌘`+scroll or pinch | Zoom the PDF |

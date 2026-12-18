@@ -419,3 +419,193 @@ fn guided_tour_walkthrough() {
     h.run_steps(2);
     assert!(h.state().ws.as_ref().unwrap().tour.is_none());
 }
+
+/// Whiteboard: create a board, draw, add and edit a note, move it, undo,
+/// pin a paper and jump to it, and check the board is saved.
+#[test]
+fn whiteboard_ui_flow() {
+    use crate::whiteboard::ItemKind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    // Short frames, so two clicks can form a double-click.
+    let cfg = dir.path().join("config.json");
+    crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, tour_seen: true, ..Default::default() }.save(&cfg).unwrap();
+    let open = root.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1500.0, 950.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_eframe(move |cc| ThesisApp::with_config(cc, cfg, Some(open)));
+    h.run_steps(3);
+    fn ws<'a>(h: &'a Harness<'static, ThesisApp>) -> &'a crate::app::WsState {
+        h.state().ws.as_ref().unwrap()
+    }
+    let count = |h: &Harness<'static, ThesisApp>, f: fn(&ItemKind) -> bool| crate::whiteboard_view::board_of(ws(h)).items.iter().filter(|i| f(&i.kind)).count();
+
+    h.get_by_label("Whiteboard").click();
+    h.run_steps(2);
+    assert_eq!(ws(&h).view, View::Whiteboard);
+    h.get_by_label("Blank board").click();
+    h.run_steps(3);
+    assert_eq!(ws(&h).boards.boards.len(), 1);
+
+    // Draw a stroke with the pen.
+    h.get_by_label("Pen").click();
+    h.run_steps(1);
+    let canvas = h.get_by_label("Whiteboard canvas").rect();
+    let at = |x: f32, y: f32| canvas.min + egui::vec2(x, y);
+    h.hover_at(at(100.0, 100.0));
+    h.run_steps(1);
+    h.drag_at(at(100.0, 100.0));
+    h.run_steps(1);
+    for i in 1..=10 {
+        h.hover_at(at(100.0 + i as f32 * 15.0, 100.0 + (i % 3) as f32 * 10.0));
+        h.run_steps(1);
+    }
+    h.drop_at(at(250.0, 110.0));
+    h.run_steps(2);
+    assert_eq!(count(&h, |k| matches!(k, ItemKind::Stroke { .. })), 1, "one stroke drawn");
+
+    // Place a sticky note and type into it.
+    h.get_by_label("Sticky note").click();
+    h.run_steps(1);
+    h.hover_at(at(400.0, 300.0));
+    h.run_steps(1);
+    h.drag_at(at(400.0, 300.0));
+    h.run_steps(1);
+    h.drop_at(at(400.0, 300.0));
+    h.run_steps(3);
+    assert!(ws(&h).board_ui.editing.is_some(), "new note is in edit mode");
+    h.event(egui::Event::Text("Research question".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(ws(&h).board_ui.editing.is_none());
+    let note = crate::whiteboard_view::board_of(ws(&h)).items.iter().find(|i| matches!(i.kind, ItemKind::Note { .. })).cloned().expect("note");
+    assert!(matches!(&note.kind, ItemKind::Note { text, .. } if text == "Research question"));
+    let before = note.bounds();
+
+    // Drag the note with the select tool, then undo the move.
+    assert_eq!(ws(&h).board_ui.tool, crate::whiteboard_view::BoardTool::Select);
+    h.hover_at(at(400.0, 300.0));
+    h.run_steps(1);
+    h.drag_at(at(400.0, 300.0));
+    h.run_steps(1);
+    for i in 1..=5 {
+        h.hover_at(at(400.0 + i as f32 * 20.0, 300.0));
+        h.run_steps(1);
+    }
+    h.drop_at(at(500.0, 300.0));
+    h.run_steps(2);
+    let moved = crate::whiteboard_view::board_of(ws(&h)).get(note.id).unwrap().bounds();
+    assert!(moved.min[0] > before.min[0] + 50.0, "note moved: {before:?} -> {moved:?}");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(crate::whiteboard_view::board_of(ws(&h)).get(note.id).unwrap().bounds(), before, "undo restores the position");
+
+    // Pin a paper from the library, then double-click it to open it.
+    let paper = ws(&h).library.papers[0].clone();
+    h.get_by_label("Paper").click();
+    h.run_steps(2);
+    h.get_by_label_contains(&paper.entry.display_title()).click();
+    h.run_steps(3);
+    let card = crate::whiteboard_view::board_of(ws(&h)).items.iter().find(|i| matches!(i.kind, ItemKind::Paper { .. })).cloned().expect("paper card");
+    assert!(matches!(card.kind, ItemKind::Paper { paper_id, .. } if paper_id == paper.id));
+    let c = card.bounds().center();
+    let b = crate::whiteboard_view::board_of(ws(&h));
+    let screen = canvas.min + egui::vec2(b.pan[0] + c[0] * b.zoom, b.pan[1] + c[1] * b.zoom);
+    h.hover_at(screen);
+    // let the earlier picker click age, or this would count as a triple-click
+    h.run_steps(40);
+    for pressed in [true, false, true, false] {
+        h.event(egui::Event::PointerButton { pos: screen, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(2);
+    assert_eq!(ws(&h).view, View::Library, "double-clicking a paper card opens it");
+    assert_eq!(ws(&h).lib_ui.selected, Some(paper.id));
+
+    // Saved to .thesis/whiteboards.json after a short delay.
+    let path = root.join(".thesis/whiteboards.json");
+    assert!(step_until(&mut h, Duration::from_secs(3), |_| path.is_file()), "whiteboards saved");
+    let saved = crate::whiteboard::Whiteboards::load(&path).unwrap();
+    assert_eq!(saved.boards[0].items.len(), 3);
+
+    // A board generated from the thesis outline has a note per chapter.
+    h.state_mut().ws.as_mut().unwrap().board_from_outline();
+    h.run_steps(1);
+    let chapters = ws(&h).scan.outline.iter().filter(|o| o.level == ws(&h).scan.outline.iter().map(|o| o.level).min().unwrap()).count();
+    assert!(chapters > 0);
+    assert_eq!(count(&h, |k| matches!(k, ItemKind::Note { .. })), chapters);
+}
+
+#[test]
+#[ignore = "needs a GPU; writes target/ui-screenshots/whiteboard-*.png"]
+fn whiteboard_screenshots() {
+    use crate::whiteboard::{BRect, ItemKind};
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-screenshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.scan.outline.is_empty()));
+    h.get_by_label("Whiteboard").click();
+    h.run_steps(2);
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.board_from_outline();
+        let paper = w.library.papers[0].id;
+        let b = w.boards.active_mut().unwrap();
+        b.add([70, 120, 235], ItemKind::Ellipse { rect: BRect::from_points([60.0, 260.0], [300.0, 380.0]), width: 2.0 });
+        b.add(crate::whiteboard_view::INK, ItemKind::Text { pos: [100.0, 300.0], text: "Core argument".into(), size: 22.0 });
+        b.add([230, 70, 70], ItemKind::Arrow { from: [300.0, 320.0], to: [420.0, 420.0], width: 2.0 });
+        b.add(crate::whiteboard_view::INK, ItemKind::Paper { rect: BRect::from_min_size([420.0, 400.0], [240.0, 116.0]), paper_id: paper });
+        b.add([60, 180, 100], ItemKind::Stroke { points: (0..40).map(|i| [700.0 + i as f32 * 6.0, 420.0 + (i as f32 * 0.4).sin() * 20.0]).collect(), width: 4.0 });
+        b.add([160, 90, 220], ItemKind::Rect { rect: BRect::from_points([690.0, 380.0], [960.0, 470.0]), width: 2.0 });
+        let id = b.items[0].id;
+        w.board_ui.selected = vec![id];
+    }
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    h.render().unwrap().save(out.join("whiteboard-dark.png")).unwrap();
+    h.get_by_label("Light mode").click();
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    h.render().unwrap().save(out.join("whiteboard-light.png")).unwrap();
+}
+
+/// Rolling back with git restores the whiteboards too, instead of the
+/// boards in memory overwriting the restored file.
+#[test]
+fn git_rollback_restores_whiteboards() {
+    let Some(bin) = crate::git::find_git() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    let g = crate::git::Git::init(bin, &root).unwrap();
+    g.set_identity("T", "t@example.invalid").unwrap();
+    g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    // Commit with no boards, then create one and commit again.
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.save_library_now();
+    }
+    g.commit("no boards", true).unwrap();
+    let first = g.log(1).unwrap()[0].hash.clone();
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.boards.boards.push(crate::whiteboard::Board::new(1, "Chapter plan"));
+        w.boards_changed();
+        w.save_library_now();
+        assert!(w.ws.meta_dir().join("whiteboards.json").is_file());
+    }
+    g.commit("add a board", true).unwrap();
+    let ctx = h.ctx.clone();
+    let w = h.state_mut().ws.as_mut().unwrap();
+    w.git = crate::git::GitState::new(&root);
+    w.git.run_op(&ctx, "Roll back", move |g| g.rollback(&first).map(|_| String::new()));
+    assert!(step_until(&mut h, Duration::from_secs(20), |a| a.ws.as_ref().is_some_and(|w| w.git.busy.is_empty() && w.boards.boards.is_empty())));
+    // and saving again keeps the restored (empty) state on disk
+    h.state_mut().ws.as_mut().unwrap().save_library_now();
+    let (boards, _) = crate::app::WsState::load_boards(&h.state().ws.as_ref().unwrap().ws);
+    assert!(boards.boards.is_empty());
+}

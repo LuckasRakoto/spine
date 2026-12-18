@@ -37,6 +37,10 @@ pub enum Icon {
     Close,
     /// Box with an arrow: open outside the app.
     External,
+    /// Easel with a sketch: whiteboards.
+    Whiteboard,
+    /// Mirror image of Undo.
+    Redo,
 }
 
 struct Pen<'a> {
@@ -244,6 +248,26 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             pts.push((0.5, 0.60));
             pen.line(&pts);
             painter.circle_filled(pen.p(0.5, 0.73), pen.s(0.045), color);
+        }
+        Icon::Redo => {
+            pen.line(&[(0.70, 0.18), (0.84, 0.34), (0.70, 0.50)]);
+            let arc: Vec<(f32, f32)> = (0..=12)
+                .map(|i| {
+                    let a = -PI / 2.0 + PI * i as f32 / 12.0;
+                    (0.44 - 0.26 * a.cos(), 0.60 + 0.26 * a.sin())
+                })
+                .collect();
+            let mut pts = vec![(0.84, 0.34)];
+            pts.extend(arc);
+            pts.push((0.66, 0.86));
+            pen.line(&pts);
+        }
+        Icon::Whiteboard => {
+            pen.closed(&[(0.10, 0.14), (0.90, 0.14), (0.90, 0.66), (0.10, 0.66)]);
+            pen.line(&[(0.38, 0.66), (0.26, 0.90)]);
+            pen.line(&[(0.62, 0.66), (0.74, 0.90)]);
+            pen.line(&[(0.50, 0.06), (0.50, 0.14)]);
+            pen.line(&[(0.22, 0.50), (0.38, 0.32), (0.52, 0.44), (0.72, 0.26)]);
         }
         Icon::External => {
             pen.line(&[(0.44, 0.20), (0.20, 0.20), (0.20, 0.80), (0.80, 0.80), (0.80, 0.56)]);

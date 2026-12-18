@@ -73,6 +73,7 @@ impl Toasts {
 pub enum View {
     Write,
     Library,
+    Whiteboard,
     Git,
     Settings,
 }
@@ -131,6 +132,8 @@ pub struct WsState {
     pub cite_picker: Option<String>,
     pub git: crate::git::GitState,
     pub git_ui: crate::git_view::GitUi,
+    pub boards: crate::whiteboard::Whiteboards,
+    pub board_ui: crate::whiteboard_view::BoardUi,
     pub anchors: crate::tour::Anchors,
     pub tour: Option<crate::tour::Tour>,
 }
@@ -146,6 +149,10 @@ impl WsState {
             }
         };
         let toolchain = Toolchain::discover(ws.settings.compile.custom_bin_dir.as_deref());
+        let (boards, boards_error) = WsState::load_boards(&ws);
+        if let Some(e) = &boards_error {
+            toasts.error(format!("Could not read the whiteboards — they will not be modified until fixed: {e}"));
+        }
         let mut s = Self {
             view: View::Write,
             editor: Editor::new(cfg.editor_font_size, cfg.word_wrap, cfg.show_line_numbers),
@@ -180,6 +187,8 @@ impl WsState {
             cite_picker: None,
             git: crate::git::GitState::new(&ws.root),
             git_ui: Default::default(),
+            boards,
+            board_ui: crate::whiteboard_view::BoardUi::with_lock(boards_error),
             anchors: Default::default(),
             tour: None,
             ws,
@@ -234,6 +243,7 @@ impl WsState {
 
     /// Save the library JSON and regenerate the .bib file.
     pub fn save_library_now(&mut self) {
+        self.save_boards_now();
         self.library_dirty = None;
         if self.library_locked.is_some() {
             return;
@@ -407,6 +417,7 @@ impl WsState {
     fn tick(&mut self, ctx: &egui::Context) {
         self.poll_compile();
         self.poll_git(ctx);
+        self.tick_boards(ctx);
         let now = Instant::now();
         // Autosave editor buffers.
         let secs = self.ws.settings.autosave_secs;
@@ -566,6 +577,17 @@ impl WsState {
                 if git.clicked() {
                     self.view = View::Git;
                     self.git.refresh(ui.ctx());
+                }
+                let boards = self.boards.boards.len();
+                let board_desc = if boards == 0 {
+                    "Sketch ideas with notes, arrows and papers · ⌘4".to_string()
+                } else {
+                    format!("{boards} board(s) for notes, arrows and papers · ⌘4")
+                };
+                let board = icons::sidebar_button(ui, Icon::Whiteboard, self.view == View::Whiteboard, "Whiteboard", &board_desc);
+                self.anchor(Anchor::SidebarWhiteboard, board.rect);
+                if board.clicked() {
+                    self.view = View::Whiteboard;
                 }
             });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -777,6 +799,7 @@ impl WsState {
         match self.view {
             View::Write => self.write_view(ui, cfg),
             View::Library => self.library_view(ui),
+            View::Whiteboard => self.whiteboard_view(ui),
             View::Git => self.git_view(ui),
             View::Settings => self.settings_view(ui, cfg),
         }

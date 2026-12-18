@@ -26,6 +26,8 @@ mod theme;
 mod tour;
 #[cfg(test)]
 mod ui_tests;
+mod whiteboard;
+mod whiteboard_view;
 mod workspace;
 mod write_view;
 

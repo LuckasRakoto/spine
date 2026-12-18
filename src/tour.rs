@@ -14,6 +14,7 @@ pub enum Anchor {
     SidebarWrite,
     SidebarLibrary,
     SidebarGit,
+    SidebarWhiteboard,
     SidebarTheme,
     SidebarSettings,
     Files,
@@ -97,7 +98,13 @@ pub const STEPS: &[Step] = &[
         body: "Save snapshots (commits) of your thesis, see exactly what changed, roll back to any earlier version and push to a remote as a backup (⌘3).",
     },
     Step {
-        view: Some(View::Git),
+        view: Some(View::Whiteboard),
+        anchor: Some(Anchor::SidebarWhiteboard),
+        title: "Whiteboard",
+        body: "Plan chapters and connect ideas with sticky notes, arrows, shapes and cards for papers from your library (⌘4). Start one from your outline.",
+    },
+    Step {
+        view: Some(View::Whiteboard),
         anchor: Some(Anchor::SidebarTheme),
         title: "Light or dark",
         body: "Switch between light and dark here. More personalization is in Settings.",
@@ -298,7 +305,7 @@ mod tests {
             assert!(s.view.is_some());
         }
         // every main area is covered
-        for a in [Anchor::SidebarWrite, Anchor::SidebarLibrary, Anchor::SidebarGit, Anchor::SidebarSettings, Anchor::AddPaper, Anchor::Editor] {
+        for a in [Anchor::SidebarWrite, Anchor::SidebarLibrary, Anchor::SidebarGit, Anchor::SidebarWhiteboard, Anchor::SidebarSettings, Anchor::AddPaper, Anchor::Editor] {
             assert!(STEPS.iter().any(|s| s.anchor == Some(a)), "{a:?} not in the tour");
         }
     }

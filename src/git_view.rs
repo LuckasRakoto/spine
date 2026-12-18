@@ -276,6 +276,15 @@ impl WsState {
             }
             Err(e) => self.toasts.error(format!("Could not reload the library: {e}")),
         }
+        // Whiteboards live in the repository too: take the version git wrote,
+        // so the stale copy in memory doesn't overwrite it on the next save.
+        // Undo history and selection refer to the old boards, so reset them.
+        let (boards, error) = WsState::load_boards(&self.ws);
+        if let Some(e) = &error {
+            self.toasts.error(format!("Could not reload the whiteboards: {e}"));
+        }
+        self.boards = boards;
+        self.board_ui = crate::whiteboard_view::BoardUi::with_lock(error);
         for d in &mut self.editor.docs {
             let _ = d.reload_if_changed();
         }
