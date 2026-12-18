@@ -29,6 +29,10 @@ and no services: everything lives in your thesis folder.
   previous state on a `backup/before-rollback-…` branch and stashes
   uncommitted work, so nothing is lost. Uses the system `git`, or a portable
   one in a `git/` folder next to the app.
+  Line endings are kept as LF on every computer (Spine adds a
+  `.gitattributes` when the repository has none), and files whose only change
+  is CRLF against LF are not listed, so switching between Windows and macOS
+  doesn't mark unchanged files as modified.
 - **Whiteboards**: sticky notes, text, shapes, arrows, free drawing and cards
   for library papers, with undo/redo, zoom and pan. A board can be started
   from the thesis outline. Saved in `.spine/whiteboards.json`.
