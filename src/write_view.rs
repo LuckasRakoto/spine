@@ -85,6 +85,26 @@ impl WsState {
                 if flat(ui, "Find", &crate::keymap::fill(ui.ctx(), "Find and replace ({key:find})")).clicked() {
                     self.editor.open_find();
                 }
+                let snip = flat(ui, "Snippets", "Insert a snippet of this thesis. Or type its trigger and press Tab.");
+                egui::Popup::menu(&snip).show(|ui| {
+                    ui.set_min_width(260.0);
+                    if self.editor.snippets.is_empty() {
+                        ui.weak("No snippets in this thesis yet.");
+                    }
+                    let list = self.editor.snippets.clone();
+                    for sn in list.iter().filter(|s| !s.trigger.is_empty()) {
+                        let label = if sn.description.is_empty() { sn.trigger.clone() } else { sn.description.clone() };
+                        if ui.add(egui::Button::new(label).shortcut_text(sn.trigger.as_str())).clicked() {
+                            self.editor.insert_snippet(sn);
+                            self.request_scan();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Manage snippets…").clicked() {
+                        self.view = crate::app::View::Settings;
+                        self.settings_tab = crate::settings_view::SettingsTab::Snippets;
+                    }
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.toggle_value(&mut self.show_preview, "PDF").on_hover_text("Show or hide the PDF preview");
                     let n = self.last_outcome.as_ref().map(|o| o.diagnostics.len()).unwrap_or(0);

@@ -409,6 +409,13 @@ impl Vim {
         self.awaiting = None;
     }
 
+    /// Switch to insert mode from outside (e.g. after inserting a snippet,
+    /// so its stops can be typed into).
+    pub fn start_insert(&mut self) {
+        self.mode = Mode::Insert;
+        self.reset_pending();
+    }
+
     fn enter_insert(&mut self, effects: &mut Vec<Effect>) {
         self.mode = Mode::Insert;
         self.reset_pending();

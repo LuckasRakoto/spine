@@ -184,6 +184,11 @@ pub struct WsState {
     pub compile_on_save: bool,
     /// A save arrived during a compile: compile again afterwards.
     pub compile_queued: bool,
+    /// Mirrors the preference (seconds, 0 = off).
+    pub autosave_secs: u32,
+    /// Set when snippets.json couldn't be read: editing is off so it isn't
+    /// overwritten.
+    pub snippets_locked: Option<String>,
 }
 
 impl WsState {
@@ -198,6 +203,13 @@ impl WsState {
         };
         let toolchain = Toolchain::discover(ws.settings.compile.custom_bin_dir.as_deref());
         let (boards, boards_error) = WsState::load_boards(&ws);
+        let (snippets, snippets_locked) = match crate::snippets::load(&ws.root) {
+            Ok(s) => (s, None),
+            Err(e) => {
+                toasts.error(format!("Could not read the snippets: {e}"));
+                (Vec::new(), Some(e))
+            }
+        };
         if let Some(e) = &boards_error {
             toasts.error(format!("Could not read the whiteboards — they will not be modified until fixed: {e}"));
         }
@@ -242,8 +254,11 @@ impl WsState {
             tour: None,
             compile_on_save: cfg.compile_on_save,
             compile_queued: false,
+            autosave_secs: cfg.autosave_secs,
+            snippets_locked,
             ws,
         };
+        s.editor.snippets = snippets;
         s.sync_bib_on_open();
         let main = s.ws.main_path();
         if main.is_file() {
@@ -493,7 +508,7 @@ impl WsState {
         self.tick_boards(ctx);
         let now = Instant::now();
         // Autosave editor buffers.
-        let secs = self.ws.settings.autosave_secs;
+        let secs = self.autosave_secs;
         if secs > 0 {
             let due = self.editor.docs.iter().any(|d| d.dirty && d.last_edit.is_some_and(|t| now - t > Duration::from_secs(secs as u64)));
             if due {
@@ -957,6 +972,7 @@ impl WsState {
         let mut action = None;
         self.anchors.clear();
         self.compile_on_save = cfg.compile_on_save;
+        self.autosave_secs = cfg.autosave_secs;
         self.editor.set_vim(cfg.vim_mode);
         self.sidebar(ui, cfg, &mut action);
         self.status_bar(ui);

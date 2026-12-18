@@ -916,3 +916,71 @@ fn rebinding_shortcuts() {
     h.run_steps(3);
     assert!(!crate::keymap::capturing(&h.ctx));
 }
+
+/// Snippets: add the examples in Settings (saved in the thesis folder),
+/// then type a trigger + Tab in the editor and fill the stops with Tab.
+#[test]
+fn snippets_from_settings_to_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    h.get_by_label("Snippets").click();
+    h.run_steps(2);
+    h.get_by_label("Add examples").click();
+    h.run_steps(2);
+    let saved = crate::snippets::load(&root).unwrap();
+    assert_eq!(saved, crate::snippets::examples(), "saved in the thesis");
+    assert!(crate::snippets::path(&root).starts_with(root.join(crate::workspace::META_DIR)));
+    // a new, empty snippet shows what's missing
+    h.get_by_label("New snippet").click();
+    h.run_steps(2);
+    h.get_by_label("needs a trigger");
+    h.get_by_label("Snippet 1 trigger").click();
+    h.run_steps(1);
+    h.get_by_label("Snippet 1 trigger").type_text("bf");
+    h.run_steps(1);
+    h.get_by_label("Snippet 1 body").click();
+    h.run_steps(1);
+    h.get_by_label("Snippet 1 body").type_text("\\textbf{$1}$0");
+    h.run_steps(2);
+    assert_eq!(crate::snippets::load(&root).unwrap()[0].trigger, "bf");
+
+    h.get_by_label("Write").click();
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").click();
+    h.run_steps(2);
+    let before = editor_text(&h);
+    h.get_by_label("Editor: main.tex").type_text("\neq");
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    let text = editor_text(&h);
+    assert!(text.contains("\\begin{equation}\n  E = mc^2\n  \\label{eq:name}\n\\end{equation}\n"), "{text}");
+    // the first stop (E = mc^2) is selected: typing replaces it
+    h.get_by_label("Editor: main.tex").type_text("a+b");
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("sum");
+    h.run_steps(2);
+    let text = editor_text(&h);
+    assert!(text.contains("  a+b\n  \\label{eq:sum}\n\\end{equation}"), "{text}");
+    // Tab to $0 ends the snippet; then the menu inserts one too.
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().snippet.is_none());
+    // undo takes the whole thing back in a few steps, never past the original
+    for _ in 0..6 {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(1);
+    }
+    assert_eq!(editor_text(&h), before);
+    h.get_by_label("Snippets").click();
+    h.run_steps(2);
+    h.get_by_label_contains("Bulleted list").click();
+    h.run_steps(2);
+    assert!(editor_text(&h).contains("\\begin{itemize}"));
+}

@@ -16,6 +16,7 @@ mod git_view;
 mod highlight;
 mod history;
 mod keymap;
+mod snippets;
 mod icons;
 mod library;
 mod library_view;

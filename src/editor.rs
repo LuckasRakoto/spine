@@ -241,6 +241,8 @@ pub struct Document {
     pub cursor: usize,
     completion_index: usize,
     completion_dismissed_at: Option<usize>,
+    /// A snippet whose tab stops are being filled in.
+    pub snippet: Option<crate::snippets::Session>,
     /// Undo/redo for this file.
     pub history: crate::history::History,
 }
@@ -260,6 +262,7 @@ impl Document {
             cursor: 0,
             completion_index: 0,
             completion_dismissed_at: None,
+            snippet: None,
             history: crate::history::History::new(&text.replace("\r\n", "\n")),
         })
     }
@@ -359,6 +362,8 @@ pub struct Editor {
     focused_last_frame: bool,
     /// Caret position (char index) we last gave the text box for vim.
     vim_caret: Option<usize>,
+    /// The thesis's snippets (Settings > Snippets).
+    pub snippets: Vec<crate::snippets::Snippet>,
 }
 
 impl Editor {
@@ -375,6 +380,7 @@ impl Editor {
             confirm_close_pending: None,
             focused_last_frame: false,
             vim_caret: None,
+            snippets: Vec::new(),
             env_items: COMMON_ENVIRONMENTS.iter().map(|e| (e.to_string(), String::new())).collect(),
         }
     }
@@ -385,6 +391,23 @@ impl Editor {
             (true, false) => self.vim = Some(crate::vim::Vim::new()),
             (false, true) => self.vim = None,
             _ => {}
+        }
+    }
+
+    /// Insert `snippet` at the cursor of the active file.
+    pub fn insert_snippet(&mut self, snippet: &crate::snippets::Snippet) {
+        let Some(doc) = self.active.and_then(|i| self.docs.get_mut(i)) else { return };
+        let at = doc.cursor.min(doc.text.len());
+        let (text, sel, session) = crate::snippets::insert(&doc.text, at..at, snippet);
+        doc.text = text;
+        doc.pending_select = Some(sel);
+        doc.cursor = doc.pending_select.as_ref().map(|r| r.end).unwrap_or(at);
+        doc.dirty = true;
+        doc.last_edit = Some(Instant::now());
+        track(doc, Instant::now());
+        doc.snippet = session;
+        if let Some(v) = self.vim.as_mut() {
+            v.start_insert();
         }
     }
 
@@ -606,7 +629,7 @@ impl Editor {
         let now = Instant::now();
         // Changes made outside the editor (citation picker, replace all)
         // become their own undo step.
-        doc.history.record(&doc.text, doc.cursor, now);
+        track(doc, now);
         let has_focus = ui.memory(|m| m.has_focus(id));
 
         // Undo / redo with our own history (egui's undo can't see changes
@@ -646,7 +669,7 @@ impl Editor {
                     doc.cursor = buf.cursor;
                     if doc.text != old {
                         changed = true;
-                        doc.history.record(&doc.text, doc.cursor, now);
+                        track(doc, now);
                     }
                     for e in effects {
                         match e {
@@ -676,12 +699,28 @@ impl Editor {
         let vim_mode = self.vim.as_ref().map(|v| (v.mode, v.selection(&doc.text, doc.cursor).is_some()));
         let insert_like = vim_mode.is_none_or(|(m, _)| m == crate::vim::Mode::Insert);
 
+        // A snippet session ends when the cursor leaves its stops or vim
+        // leaves insert mode; otherwise Tab / Shift+Tab move between stops.
+        if let Some(sn) = &doc.snippet
+            && (!insert_like || !sn.stops.iter().any(|r| r.start <= doc.cursor && doc.cursor <= r.end))
+        {
+            doc.snippet = None;
+        }
+
         // Comment toggling (⌘/) works on the selection.
         let toggle = has_focus && crate::keymap::pressed(ui.ctx(), crate::keymap::Command::ToggleComment);
 
         // Completion popup state (computed from last frame's cursor).
         let ctx_info = if latex { completion_context(&doc.text, doc.cursor) } else { None };
-        let candidates: Vec<(String, String)> = match &ctx_info {
+        // Otherwise, a snippet trigger before the cursor (at a word's end).
+        let snippet_ctx = if ctx_info.is_none() && !self.snippets.is_empty() {
+            crate::snippets::trigger_before(&doc.text, doc.cursor)
+                .filter(|_| !doc.text[doc.cursor.min(doc.text.len())..].chars().next().is_some_and(|c| c.is_alphanumeric()))
+                .map(|(start, w)| (start, w.to_string()))
+        } else {
+            None
+        };
+        let mut candidates: Vec<(String, String)> = match &ctx_info {
             Some((kind, start, prefix)) if doc.completion_dismissed_at != Some(*start) => {
                 let items: &[(String, String)] = match kind {
                     CompletionKind::Cite => &completions.cite,
@@ -692,6 +731,49 @@ impl Editor {
             }
             _ => Vec::new(),
         };
+        if let Some((start, word)) = &snippet_ctx
+            && doc.completion_dismissed_at != Some(*start)
+            && (word.chars().count() >= 2 || self.snippets.iter().any(|s| s.trigger == *word))
+        {
+            let mut seen = std::collections::HashSet::new();
+            let mut list: Vec<(String, String)> = self
+                .snippets
+                .iter()
+                .filter(|s| !s.trigger.is_empty() && s.trigger.starts_with(word.as_str()) && seen.insert(s.trigger.clone()))
+                .map(|s| (s.trigger.clone(), if s.description.is_empty() { "snippet".to_string() } else { format!("snippet · {}", s.description) }))
+                .collect();
+            list.sort_by_key(|(t, _)| (t != word, t.len()));
+            list.truncate(8);
+            candidates = list;
+        }
+        let snippet_popup = snippet_ctx.is_some() && !candidates.is_empty();
+        // Tab-stop navigation (when no popup wants Tab).
+        if has_focus && candidates.is_empty() && doc.snippet.is_some() {
+            let (next, prev, esc) = ui.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::NONE, Key::Tab),
+                    i.consume_key(Modifiers::SHIFT, Key::Tab),
+                    self.vim.is_none() && i.consume_key(Modifiers::NONE, Key::Escape),
+                )
+            });
+            if let Some(sn) = &mut doc.snippet {
+                if esc {
+                    doc.snippet = None;
+                } else if next || prev {
+                    if next {
+                        sn.current += 1;
+                    } else {
+                        sn.current = sn.current.saturating_sub(1);
+                    }
+                    let r = sn.stops[sn.current.min(sn.stops.len() - 1)].clone();
+                    doc.pending_select = Some(r.clone());
+                    doc.cursor = r.end;
+                    if sn.current + 1 >= sn.stops.len() {
+                        doc.snippet = None; // reached $0
+                    }
+                }
+            }
+        }
         let popup_active = !candidates.is_empty() && has_focus && insert_like;
         let mut accept: Option<String> = None;
         if popup_active {
@@ -704,7 +786,9 @@ impl Editor {
                 if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                     doc.completion_index = (doc.completion_index + n - 1) % n;
                 }
-                if i.consume_key(Modifiers::NONE, Key::Tab) || i.consume_key(Modifiers::NONE, Key::Enter) {
+                // Snippets expand on Tab only, so Enter after a word still
+                // starts a new line.
+                if i.consume_key(Modifiers::NONE, Key::Tab) || (!snippet_popup && i.consume_key(Modifiers::NONE, Key::Enter)) {
                     accept = Some(candidates[doc.completion_index].0.clone());
                 }
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -789,6 +873,21 @@ impl Editor {
                 let r = out.galley.pos_from_cursor(CCursor::new(b)).translate(out.galley_pos.to_vec2());
                 ui.scroll_to_rect(r.expand(40.0), None);
             }
+            // Outline the stops of a snippet being filled in.
+            if let Some(sn) = &doc.snippet {
+                let stroke = egui::Stroke::new(1.0, ui.visuals().selection.stroke.color.gamma_multiply(0.7));
+                for (i, r) in sn.stops.iter().enumerate() {
+                    if i == sn.stops.len() - 1 && r.is_empty() {
+                        continue; // $0 isn't drawn
+                    }
+                    let a = out.galley.pos_from_cursor(CCursor::new(byte_to_char(&doc.text, r.start.min(doc.text.len())))).translate(out.galley_pos.to_vec2());
+                    let b = out.galley.pos_from_cursor(CCursor::new(byte_to_char(&doc.text, r.end.min(doc.text.len())))).translate(out.galley_pos.to_vec2());
+                    if (a.min.y - b.min.y).abs() < 1.0 {
+                        let rect = egui::Rect::from_min_max(a.min, egui::pos2(b.max.x.max(a.min.x + 2.0), b.max.y)).expand2(egui::vec2(1.0, 0.0));
+                        ui.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Outside);
+                    }
+                }
+            }
             // Vim normal / visual mode: a block cursor on the character.
             if let Some((mode, _)) = vim_mode
                 && mode != crate::vim::Mode::Insert
@@ -854,11 +953,25 @@ impl Editor {
                                 accept = Some(key.clone());
                             }
                         }
-                        ui.weak("Up/Down choose · Tab/Enter insert · Esc dismiss");
+                        ui.weak(if snippet_popup { "Up/Down choose · Tab insert · Esc dismiss" } else { "Up/Down choose · Tab/Enter insert · Esc dismiss" });
                     });
                 });
         }
-        if let (Some(key), Some((kind, start, prefix))) = (accept, ctx_info) {
+        if let Some(key) = &accept
+            && let Some((start, word)) = &snippet_ctx
+            && let Some(sn) = self.snippets.iter().find(|s| s.trigger == *key)
+        {
+            let end = (*start + word.len()).min(doc.text.len());
+            let (text, sel, session) = crate::snippets::insert(&doc.text, *start..end, sn);
+            doc.text = text;
+            doc.cursor = sel.end;
+            doc.pending_select = Some(sel);
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            resp.changed = true;
+            track(doc, Instant::now());
+            doc.snippet = session;
+        } else if let (Some(key), Some((kind, start, prefix))) = (accept, ctx_info) {
             let (text, cursor) = apply_completion(&doc.text, kind, start, &prefix, &key);
             doc.text = text;
             doc.pending_select = Some(cursor..cursor);
@@ -866,7 +979,7 @@ impl Editor {
             doc.last_edit = Some(Instant::now());
             resp.changed = true;
         }
-        doc.history.record(&doc.text, doc.cursor, Instant::now());
+        track(doc, Instant::now());
         self.focused_last_frame = ui.memory(|m| m.has_focus(id));
         if let Some(i) = self.confirm_close_pending.take() {
             self.request_close(i);
@@ -875,9 +988,21 @@ impl Editor {
     }
 }
 
+/// Record the latest change in the undo history and keep an active
+/// snippet's tab stops in place (or end it if the change broke it).
+fn track(doc: &mut Document, now: Instant) {
+    if let Some(change) = doc.history.record(&doc.text, doc.cursor, now)
+        && let Some(s) = &mut doc.snippet
+        && !s.adjust(change.0, change.1, change.2)
+    {
+        doc.snippet = None;
+    }
+}
+
 /// Apply undo (or redo) to `doc`.
 fn undo_redo(doc: &mut Document, undo: bool, resp: &mut EditorResponse) {
     let cursor = if undo { doc.history.undo(&mut doc.text) } else { doc.history.redo(&mut doc.text) };
+    doc.snippet = None;
     if let Some(c) = cursor {
         doc.cursor = c;
         doc.pending_select = Some(c..c);

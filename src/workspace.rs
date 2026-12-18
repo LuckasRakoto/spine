@@ -27,8 +27,6 @@ pub struct WorkspaceSettings {
     /// Folder for attached paper PDFs relative to the root.
     pub papers_dir: String,
     pub compile: CompileSettings,
-    /// Save modified files automatically after this many seconds (0 = off).
-    pub autosave_secs: u32,
 }
 
 impl Default for WorkspaceSettings {
@@ -38,7 +36,6 @@ impl Default for WorkspaceSettings {
             bib_file: "references.bib".into(),
             papers_dir: "papers".into(),
             compile: CompileSettings::default(),
-            autosave_secs: 30,
         }
     }
 }
@@ -342,10 +339,10 @@ mod tests {
         let ws = Workspace::open(dir.path()).unwrap();
         assert_eq!(ws.settings.main_file, "thesis.tex");
         let mut ws = ws;
-        ws.settings.autosave_secs = 5;
+        ws.settings.papers_dir = "pdfs".into();
         ws.save_settings().unwrap();
         let again = Workspace::open(dir.path()).unwrap();
-        assert_eq!(again.settings.autosave_secs, 5);
+        assert_eq!(again.settings.papers_dir, "pdfs");
         assert!(Workspace::open(&dir.path().join("missing")).is_err());
     }
 

@@ -85,11 +85,13 @@ impl History {
     }
 
     /// Record whatever changed since last time. `cursor` is the cursor now.
-    pub fn record(&mut self, text: &str, cursor: usize, now: Instant) {
+    /// Returns the change as (byte, removed length, inserted length).
+    pub fn record(&mut self, text: &str, cursor: usize, now: Instant) -> Option<(usize, usize, usize)> {
         let Some(mut edit) = diff(&self.shadow, text) else {
             self.shadow_cursor = cursor;
-            return;
+            return None;
         };
+        let change = (edit.at, edit.removed.len(), edit.inserted.len());
         edit.cursor_before = self.shadow_cursor;
         edit.cursor_after = cursor;
         self.redo.clear();
@@ -127,6 +129,7 @@ impl History {
         self.break_group = false;
         self.shadow = text.to_string();
         self.shadow_cursor = cursor;
+        Some(change)
     }
 
     /// Undo the last step in `text`; returns the cursor to restore.

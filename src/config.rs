@@ -23,6 +23,8 @@ pub struct AppConfig {
     pub vim_mode: bool,
     /// ⌘S (and :w) also compiles.
     pub compile_on_save: bool,
+    /// Save edited files after this many seconds without typing (0 = off).
+    pub autosave_secs: u32,
     pub editor_font_size: f32,
     pub ui_zoom: f32,
     pub word_wrap: bool,
@@ -41,6 +43,7 @@ impl Default for AppConfig {
             tour_seen: false,
             vim_mode: false,
             compile_on_save: true,
+            autosave_secs: 30,
             editor_font_size: 14.0,
             ui_zoom: 1.0,
             word_wrap: true,

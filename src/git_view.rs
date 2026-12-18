@@ -285,6 +285,16 @@ impl WsState {
         }
         self.boards = boards;
         self.board_ui = crate::whiteboard_view::BoardUi::with_lock(error);
+        match crate::snippets::load(&self.ws.root) {
+            Ok(s) => {
+                self.editor.snippets = s;
+                self.snippets_locked = None;
+            }
+            Err(e) => {
+                self.toasts.error(format!("Could not reload the snippets: {e}"));
+                self.snippets_locked = Some(e);
+            }
+        }
         for d in &mut self.editor.docs {
             let _ = d.reload_if_changed();
         }
