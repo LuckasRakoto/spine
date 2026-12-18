@@ -206,7 +206,13 @@ impl WsState {
             ui.text_edit_singleline(&mut self.ws.settings.bib_file).on_hover_text("Generated from the library. Use \\bibliography{name-without-.bib} or \\addbibresource{name.bib}.");
             ui.end_row();
             ui.label("Papers folder");
-            ui.text_edit_singleline(&mut self.ws.settings.papers_dir);
+            ui.vertical(|ui| {
+                ui.text_edit_singleline(&mut self.ws.settings.papers_dir)
+                    .on_hover_text("Attached PDFs are copied here, separate from the .tex files.");
+                if let Some(why) = self.ws.papers_dir_problem() {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("This folder {why}. Using papers/ instead."));
+                }
+            });
             ui.end_row();
         });
 
@@ -648,8 +654,7 @@ impl WsState {
         let problems = snippets::problems(&self.editor.snippets);
         let mut delete = None;
         let n = self.editor.snippets.len();
-        for i in 0..n {
-            let sn = &mut self.editor.snippets[i];
+        for (i, sn) in self.editor.snippets.iter_mut().enumerate() {
             egui::Frame::new().fill(p.surface).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(6.0).inner_margin(10).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {

@@ -89,8 +89,33 @@ impl Workspace {
     pub fn bib_path(&self) -> PathBuf {
         self.root.join(&self.settings.bib_file)
     }
+    /// Where attached PDFs go. Always a dedicated sub-folder: a setting that
+    /// would put them in the root (next to the .tex files), outside the
+    /// workspace, or in the build or `.spine` folders falls back to `papers/`.
     pub fn papers_dir(&self) -> PathBuf {
+        if self.papers_dir_problem().is_some() {
+            return self.root.join(WorkspaceSettings::default().papers_dir);
+        }
         self.root.join(&self.settings.papers_dir)
+    }
+
+    /// Why the configured papers folder can't be used, if it can't.
+    pub fn papers_dir_problem(&self) -> Option<&'static str> {
+        use crate::fsutil::normalize;
+        let root = normalize(&self.root);
+        let dir = normalize(&self.root.join(self.settings.papers_dir.trim()));
+        let out = normalize(&self.out_dir());
+        if dir == root {
+            Some("must be a sub-folder, so PDFs don't mix with the .tex files")
+        } else if !dir.starts_with(&root) {
+            Some("must be inside the thesis folder")
+        } else if dir.starts_with(&out) || out.starts_with(&dir) {
+            Some("can't overlap the build folder")
+        } else if dir.starts_with(normalize(&self.meta_dir())) {
+            Some("can't be inside .spine")
+        } else {
+            None
+        }
     }
     pub fn main_path(&self) -> PathBuf {
         self.root.join(&self.settings.main_file)
@@ -371,6 +396,24 @@ mod tests {
         let again = Workspace::open(dir.path()).unwrap();
         assert_eq!(again.settings.papers_dir, "pdfs");
         assert!(Workspace::open(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn papers_folder_never_mixes_with_sources_or_build() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.tex"), "\\documentclass{report}").unwrap();
+        let mut ws = Workspace::open(dir.path()).unwrap();
+        let fallback = ws.root.join("papers");
+        for bad in ["", ".", "  ", "./", "..", "../elsewhere", "build", "build/pdfs", ".spine", "chapters/.."] {
+            ws.settings.papers_dir = bad.into();
+            assert!(ws.papers_dir_problem().is_some(), "{bad:?} should be refused");
+            assert_eq!(ws.papers_dir(), fallback, "{bad:?} falls back to papers/");
+        }
+        for good in ["papers", "pdfs", "refs/pdfs"] {
+            ws.settings.papers_dir = good.into();
+            assert_eq!(ws.papers_dir_problem(), None, "{good:?}");
+            assert_eq!(ws.papers_dir(), ws.root.join(good));
+        }
     }
 
     #[test]
