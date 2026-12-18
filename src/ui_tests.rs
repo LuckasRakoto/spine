@@ -1347,6 +1347,31 @@ fn source_control_diff_opens_with_the_mouse() {
 }
 
 #[test]
+fn source_control_panel_keeps_room_for_the_diff() {
+    let Some(bin) = crate::git::find_git() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let g = crate::git::Git::init(bin, &root).unwrap();
+    g.set_identity("A. Student", "student@example.invalid").unwrap();
+    g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    g.commit("Set up the thesis", true).unwrap();
+    g.add_remote("origin", "https://codeberg.org/someone/a-rather-long-repository-name-for-a-thesis.git").unwrap();
+    std::fs::write(root.join("chapters/results.tex"), "\\chapter{Results}\nAccuracy improves by 3 points.\n").unwrap();
+    // A larger interface, as on a Windows laptop at 150 %.
+    let config = crate::config::AppConfig { theme: crate::theme::ThemeChoice::Light, tour_seen: true, ui_zoom: 1.3, ..Default::default() };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    h.get_by_label("Source control").click();
+    step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.git.change_count() == 1 && !w.git.remotes.is_empty()));
+    h.run_steps(200);
+    let hint = h.get_by_label("Select a changed file or a commit to see what changed.").rect();
+    assert!(hint.width() > 300.0, "the diff area keeps its room: {hint:?}");
+    // The panel stays at its usual width (340 + the sidebar), not merely
+    // under the 60 % cap: nothing in it asks for more room than it has.
+    assert!(hint.left() < 56.0 + 340.0 + 30.0, "the panel didn't grow: diff area starts at {}", hint.left());
+}
+
+#[test]
 fn settings_from_the_welcome_screen() {
     let dir = tempfile::tempdir().unwrap();
     let root = demo_workspace(dir.path());

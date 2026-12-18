@@ -82,8 +82,12 @@ fn now_secs() -> u64 {
 fn section(ui: &mut egui::Ui, title: &str, count: Option<usize>, open: &mut bool, buttons: impl FnOnce(&mut egui::Ui)) {
     let p = theme::current(ui);
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width() - 60.0, 22.0), Sense::click());
+    // Buttons first, from the right; the title takes what is left. (A fixed
+    // share for the buttons made the row wider than the panel when they
+    // needed more, and the panel grew every frame until it filled the window.)
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        buttons(ui);
+        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
         let tri = Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), vec2(8.0, 8.0));
         let pts = if *open {
             vec![tri.left_top(), tri.right_top(), pos2(tri.center().x, tri.bottom())]
@@ -105,9 +109,7 @@ fn section(ui: &mut egui::Ui, title: &str, count: Option<usize>, open: &mut bool
         if r.clicked() {
             *open = !*open;
         }
-        let r = r.accessible_name(title);
-        let _ = r;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
+        let _ = r.accessible_name(title);
     });
 }
 
@@ -377,10 +379,13 @@ impl WsState {
         self.git_ui.init_defaults();
         let ctx = ui.ctx().clone();
         let p = theme::current(ui);
+        // Never more than 60 % of the window: the diff needs the rest.
+        let most = (ui.available_width() * 0.6).max(260.0);
         egui::Panel::left("git-panel")
             .resizable(true)
             .default_size(340.0)
             .min_size(260.0)
+            .max_size(most)
             .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 8 }))
             .show(ui, |ui| self.git_panel(ui, &ctx));
         egui::CentralPanel::default().show(ui, |ui| self.git_diff_area(ui));
@@ -688,14 +693,17 @@ impl WsState {
         }
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.git_ui.new_remote_name).hint_text("name").desired_width(70.0));
-            ui.add(egui::TextEdit::singleline(&mut self.git_ui.new_remote_url).hint_text("https://… or git@host:me/thesis.git").desired_width(ui.available_width() - 50.0));
-            let ok = git::is_valid_remote_name(self.git_ui.new_remote_name.trim()) && git::is_plausible_remote_url(&self.git_ui.new_remote_url);
-            if ui.add_enabled(ok, egui::Button::new("Add")).clicked() {
-                let (n, u) = (self.git_ui.new_remote_name.trim().to_string(), self.git_ui.new_remote_url.trim().to_string());
-                self.git_ui.new_remote_name.clear();
-                self.git_ui.new_remote_url.clear();
-                self.git.run_op(ctx, "Add remote", move |g| g.add_remote(&n, &u).map(|_| format!("Added remote {n}")));
-            }
+            // Add on the right, the address in what is left (never wider).
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ok = git::is_valid_remote_name(self.git_ui.new_remote_name.trim()) && git::is_plausible_remote_url(&self.git_ui.new_remote_url);
+                if ui.add_enabled(ok, egui::Button::new("Add")).clicked() {
+                    let (n, u) = (self.git_ui.new_remote_name.trim().to_string(), self.git_ui.new_remote_url.trim().to_string());
+                    self.git_ui.new_remote_name.clear();
+                    self.git_ui.new_remote_url.clear();
+                    self.git.run_op(ctx, "Add remote", move |g| g.add_remote(&n, &u).map(|_| format!("Added remote {n}")));
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.git_ui.new_remote_url).hint_text("https://… or git@host:me/thesis.git").desired_width(f32::INFINITY));
+            });
         });
         ui.label(RichText::new("Push, pull and fetch are the only actions that use the network. Sign-in uses your git credentials or SSH key.").small().color(p.muted));
     }

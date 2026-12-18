@@ -580,13 +580,17 @@ impl WsState {
                             open_annotation = Some((a.page, a.id, a.bounds()[1]));
                         }
                         ui.weak(a.kind_label());
-                        let r = ui.add(egui::TextEdit::singleline(&mut a.text).hint_text("comment").desired_width(ui.available_width() - 30.0));
-                        if r.changed() {
-                            changed = true;
-                        }
-                        if ui.small_button("🗑").clicked() {
-                            delete = Some(aid);
-                        }
+                        // The button first, from the right; the comment in what is
+                        // left, so the row is never wider than the panel.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("🗑").clicked() {
+                                delete = Some(aid);
+                            }
+                            let r = ui.add(egui::TextEdit::singleline(&mut a.text).hint_text("comment").desired_width(f32::INFINITY));
+                            if r.changed() {
+                                changed = true;
+                            }
+                        });
                     });
                 }
                 if let Some(aid) = delete {
