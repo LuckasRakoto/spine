@@ -2,11 +2,11 @@
 //! many models, some of them free. Nothing is sent until the user presses an
 //! AI button; requests run on a background thread.
 
+pub use crate::job::Job;
 use crate::library::AiOverview;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 pub const API: &str = "https://openrouter.ai/api/v1";
@@ -48,31 +48,6 @@ impl AiSettings {
         match self.model.trim() {
             "" => DEFAULT_MODEL,
             m => m,
-        }
-    }
-}
-
-/// A background request: poll it each frame until the result arrives.
-pub struct Job<T> {
-    rx: Receiver<Result<T, String>>,
-}
-
-impl<T: Send + 'static> Job<T> {
-    pub fn spawn(ctx: &egui::Context, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
-        let (tx, rx) = channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(work());
-            ctx.request_repaint();
-        });
-        Self { rx }
-    }
-
-    pub fn poll(&self) -> Option<Result<T, String>> {
-        match self.rx.try_recv() {
-            Ok(r) => Some(r),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("The request stopped unexpectedly.".into())),
         }
     }
 }

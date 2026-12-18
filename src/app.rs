@@ -194,6 +194,8 @@ pub struct WsState {
     pub ai_ui: crate::ai::AiUi,
     /// The AI overview being written, and for which paper (one at a time).
     pub ai_overview_job: Option<(u64, crate::ai::Job<crate::library::AiOverview>)>,
+    /// "Check for updates" in Settings > Help.
+    pub update_ui: crate::update::UpdateUi,
 }
 
 impl WsState {
@@ -264,6 +266,7 @@ impl WsState {
             ai: cfg.ai.clone(),
             ai_ui: Default::default(),
             ai_overview_job: None,
+            update_ui: Default::default(),
             ws,
         };
         s.editor.snippets = snippets;
@@ -336,6 +339,7 @@ impl WsState {
 
     fn poll_ai(&mut self) {
         self.ai_ui.poll();
+        self.update_ui.poll();
         let Some((id, job)) = &self.ai_overview_job else { return };
         let id = *id;
         let Some(result) = job.poll() else { return };
@@ -1050,7 +1054,23 @@ impl WsState {
         self.close_tab_dialog(&ctx);
         self.toasts.show(&ctx);
         self.run_tour(&ctx, cfg);
+        self.finish_update(&ctx);
         action
+    }
+
+    /// An update was installed: save everything, start the new version and
+    /// quit. If saving fails, stay open so nothing is lost.
+    fn finish_update(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.update_ui.ready.take() else { return };
+        if !self.save_all() {
+            self.update_ui.install_error = Some("The update is installed, but some files couldn't be saved. Save them, then quit and reopen Spine.".into());
+            return;
+        }
+        self.save_library_now();
+        match crate::update::relaunch(&target) {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => self.update_ui.install_error = Some(format!("The update is installed: quit and reopen Spine to use it. ({e})")),
+        }
     }
 
     fn save_form(&mut self, form: BibForm) {

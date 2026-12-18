@@ -49,6 +49,8 @@ jobs:
             os: ubuntu-22.04
     env:
       ARCHIVE: Spine-${{ needs.version.outputs.version }}-${{ matrix.name }}
+      # Built into the app so it can fetch updates from the update server.
+      SPINE_UPDATE_TOKEN: ${{ secrets.SPINE_UPDATE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -133,3 +135,72 @@ jobs:
           gh release create "$GITHUB_REF_NAME" artifacts/* \
             --title "Spine ${{ needs.version.outputs.version }}" \
             --generate-notes $pre
+
+  # Copies the release to the update server (spine.luckas.online), where the
+  # app's "Check for updates" and the install scripts find it. The manifest
+  # is signed: the app installs nothing whose signature doesn't check out.
+  updates:
+    name: Publish to the update server
+    needs: [version, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Write the manifest
+        run: |
+          mkdir -p "upload/$VERSION"
+          cp artifacts/* "upload/$VERSION/"
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+          version = os.environ["VERSION"]
+          folder = f"upload/{version}"
+          assets = {}
+          for name in sorted(os.listdir(folder)):
+              for key in ("macos-universal", "windows-x64", "linux-x64"):
+                  if f"-{key}." in name:
+                      data = open(f"{folder}/{name}", "rb").read()
+                      assets[key] = {"file": f"{version}/{name}", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+          missing = {"macos-universal", "windows-x64", "linux-x64"} - assets.keys()
+          if missing:
+              raise SystemExit(f"missing builds: {sorted(missing)}")
+          manifest = {
+              "version": version,
+              "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "notes": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{os.environ['GITHUB_REF_NAME']}",
+              "assets": assets,
+          }
+          json.dump(manifest, open("upload/latest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Sign the manifest
+        env:
+          SPINE_SIGNING_KEY: ${{ secrets.SPINE_SIGNING_KEY }}
+        run: |
+          cargo run --quiet --release --locked --manifest-path scripts/sign-update/Cargo.toml -- sign upload/latest.json
+          cargo run --quiet --release --locked --manifest-path scripts/sign-update/Cargo.toml -- verify upload/latest.json assets/update-key.pub
+
+      - name: Upload
+        env:
+          DEPLOY_KEY: ${{ secrets.SPINE_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SPINE_DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.SPINE_DEPLOY_TARGET }}
+        run: |
+          mkdir -p ~/.ssh
+          install -m 600 /dev/null ~/.ssh/spine_deploy
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/spine_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/spine_known_hosts
+          ssh_cmd="ssh -i $HOME/.ssh/spine_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/spine_known_hosts"
+          # The version's files first, the manifest pointing at them last.
+          rsync -a -e "$ssh_cmd" "upload/$VERSION" "$TARGET:./"
+          rsync -a -e "$ssh_cmd" upload/latest.json upload/latest.json.minisig "$TARGET:./"

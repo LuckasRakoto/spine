@@ -19,6 +19,7 @@ mod history;
 mod keymap;
 mod snippets;
 mod icons;
+mod job;
 mod library;
 mod library_view;
 mod logparse;
@@ -31,6 +32,7 @@ mod theme;
 mod tour;
 #[cfg(test)]
 mod ui_tests;
+mod update;
 mod vim;
 mod whiteboard;
 mod whiteboard_view;
@@ -40,6 +42,8 @@ mod write_view;
 fn main() -> eframe::Result {
     // Optional first argument: a thesis folder to open.
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_dir());
+    // The version an update replaced, if any.
+    update::clean_up();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Spine")

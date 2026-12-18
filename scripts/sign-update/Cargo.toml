@@ -1,0 +1,9 @@
+[package]
+name = "sign-update"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Signs Spine's update manifest (and makes the key pair)"
+
+[dependencies]
+minisign = "0.11.0"

@@ -1,4 +1,5 @@
 /target
+/scripts/sign-update/target
 /dist
 /.claude
 /.DS_Store

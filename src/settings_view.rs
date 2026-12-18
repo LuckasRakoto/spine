@@ -157,6 +157,8 @@ impl WsState {
                             self.start_tour();
                         }
                         ui.add_space(16.0);
+                        self.updates_section(ui);
+                        ui.add_space(16.0);
                         ui.label(egui::RichText::new("Good to know").strong());
                         for tip in [
                             "Everything works offline. Only Push, Pull and Fetch in source control, and the AI buttons, use the network.",
@@ -851,5 +853,65 @@ impl WsState {
             .small()
             .color(p.muted),
         );
+    }
+}
+
+impl WsState {
+    /// Version, "Check for updates" and "Update and restart".
+    fn updates_section(&mut self, ui: &mut egui::Ui) {
+        use crate::update;
+        let p = theme::current(ui);
+        ui.label(egui::RichText::new("Updates").strong());
+        ui.label(egui::RichText::new(format!("You have Spine {}.", update::CURRENT)).color(p.muted));
+        if !update::available() {
+            ui.label(
+                egui::RichText::new(format!("This build can't update itself. Install Spine from {} to get updates.", update::SERVER))
+                    .small()
+                    .color(p.muted),
+            );
+            return;
+        }
+        ui.add_space(6.0);
+        let busy = self.update_ui.checking.is_some() || self.update_ui.installing.is_some();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!busy, egui::Button::new("Check for updates")).clicked() {
+                self.update_ui.check(ui.ctx());
+            }
+            if self.update_ui.checking.is_some() {
+                ui.spinner();
+            }
+        });
+        let found = self.update_ui.found.clone();
+        match found {
+            None => {}
+            Some(Err(e)) => {
+                ui.colored_label(p.error, e);
+            }
+            Some(Ok(None)) => {
+                ui.label("Spine is up to date.");
+            }
+            Some(Ok(Some(u))) => {
+                let date = u.date.get(..10).unwrap_or_default();
+                ui.label(format!("Spine {} is available{}.", u.version, if date.is_empty() { String::new() } else { format!(" (released {date})") }));
+                if self.update_ui.installing.is_some() {
+                    let done = self.update_ui.progress.load(std::sync::atomic::Ordering::Relaxed) as f32;
+                    let total = u.asset.size.max(1) as f32;
+                    ui.add(
+                        egui::ProgressBar::new((done / total).min(1.0))
+                            .desired_width(300.0)
+                            .text(format!("Downloading… {:.0} of {:.0} MB", done / 1e6, total / 1e6)),
+                    );
+                } else if ui
+                    .add(egui::Button::new("Update and restart"))
+                    .on_hover_text("Saves your work, installs the new version in place and starts it.")
+                    .clicked()
+                {
+                    self.update_ui.install(ui.ctx(), u);
+                }
+            }
+        }
+        if let Some(e) = &self.update_ui.install_error {
+            ui.colored_label(p.error, e);
+        }
     }
 }
