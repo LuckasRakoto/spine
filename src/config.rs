@@ -57,7 +57,7 @@ impl AppConfig {
 }
 
 /// Folders that may hold the portable marker for an executable in `exe_dir`.
-fn portable_bases(exe_dir: &Path) -> Vec<PathBuf> {
+pub fn portable_bases(exe_dir: &Path) -> Vec<PathBuf> {
     let mut v = vec![exe_dir.to_path_buf()];
     // macOS: <dir>/Thesis Studio.app/Contents/MacOS/thesis-studio
     if exe_dir.ends_with("Contents/MacOS")

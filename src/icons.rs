@@ -341,13 +341,27 @@ pub fn list_row(ui: &mut egui::Ui, icon: Icon, text: egui::RichText, selected: b
 /// A filled accent button with an icon and a label.
 pub fn accent_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> Response {
     let p = theme::current(ui);
-    let text = egui::RichText::new(format!("     {label}")).color(p.on_accent);
-    let r = ui.add(egui::Button::new(text).fill(p.accent).corner_radius(6.0));
-    let icon_rect = Rect::from_center_size(pos2(r.rect.left() + 16.0, r.rect.center().y), Vec2::splat(12.0));
-    paint(ui.painter(), icon_rect, icon, p.on_accent);
-    r.accessible_name(label)
+    labeled_button(ui, icon, label, Some(p.accent), p.on_accent)
 }
 
+/// A regular (unfilled) button with an icon and a label.
+pub fn secondary_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> Response {
+    let p = theme::current(ui);
+    labeled_button(ui, icon, label, None, p.text)
+}
+
+fn labeled_button(ui: &mut egui::Ui, icon: Icon, label: &str, fill: Option<Color32>, fg: Color32) -> Response {
+    let text = egui::RichText::new(format!("     {label}")).color(fg);
+    let mut b = egui::Button::new(text).corner_radius(6.0);
+    if let Some(fill) = fill {
+        b = b.fill(fill);
+    }
+    let r = ui.add(b);
+    let icon_rect = Rect::from_center_size(pos2(r.rect.left() + 16.0, r.rect.center().y), Vec2::splat(12.0));
+    let fg = if ui.is_enabled() { fg } else { fg.gamma_multiply(0.5) };
+    paint(ui.painter(), icon_rect, icon, fg);
+    r.accessible_name(label)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

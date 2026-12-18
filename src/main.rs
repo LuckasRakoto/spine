@@ -11,6 +11,8 @@ mod compiler;
 mod config;
 mod editor;
 mod fsutil;
+mod git;
+mod git_view;
 mod highlight;
 mod icons;
 mod library;

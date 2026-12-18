@@ -72,6 +72,7 @@ impl Toasts {
 pub enum View {
     Write,
     Library,
+    Git,
     Settings,
 }
 
@@ -127,6 +128,8 @@ pub struct WsState {
     pub toasts: Toasts,
     pub new_file_name: Option<String>,
     pub cite_picker: Option<String>,
+    pub git: crate::git::GitState,
+    pub git_ui: crate::git_view::GitUi,
 }
 
 impl WsState {
@@ -172,6 +175,8 @@ impl WsState {
             toasts,
             new_file_name: None,
             cite_picker: None,
+            git: crate::git::GitState::new(&ws.root),
+            git_ui: Default::default(),
             ws,
         };
         s.sync_bib_on_open();
@@ -396,6 +401,7 @@ impl WsState {
     /// Background housekeeping, called once per frame.
     fn tick(&mut self, ctx: &egui::Context) {
         self.poll_compile();
+        self.poll_git(ctx);
         let now = Instant::now();
         // Autosave editor buffers.
         let secs = self.ws.settings.autosave_secs;
@@ -433,17 +439,20 @@ impl WsState {
         if self.completions_stale {
             self.rebuild_completions();
         }
-        let busy = self.job.is_some() || self.library_dirty.is_some() || self.scan_requested.is_some() || self.editor.any_dirty();
+        let busy = self.job.is_some() || !self.git.busy.is_empty() || self.library_dirty.is_some() || self.scan_requested.is_some() || self.editor.any_dirty();
         ctx.request_repaint_after(if busy { Duration::from_millis(250) } else { Duration::from_secs(2) });
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let sc = |m: Modifiers, k: Key| KeyboardShortcut::new(m, k);
         let shift_cmd = Modifiers::COMMAND | Modifiers::SHIFT;
-        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper) = ctx.input_mut(|i| {
+        // In source control ⌘Enter commits (handled by the message box).
+        let cmd_enter_compiles = self.view != View::Git;
+        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git) = ctx.input_mut(|i| {
             (
                 i.consume_shortcut(&sc(Modifiers::COMMAND, Key::S)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::B)) || i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Enter)),
+                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::B))
+                    || (cmd_enter_compiles && i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Enter))),
                 i.consume_shortcut(&sc(Modifiers::COMMAND, Key::F)),
                 i.consume_shortcut(&sc(Modifiers::COMMAND, Key::G)),
                 i.consume_shortcut(&sc(shift_cmd, Key::G)),
@@ -453,8 +462,12 @@ impl WsState {
                 i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Num2)),
                 i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Num1)),
                 i.consume_shortcut(&sc(shift_cmd, Key::N)),
+                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Num3)),
             )
         });
+        if git {
+            self.view = View::Git;
+        }
         if write {
             self.view = View::Write;
         }
@@ -532,6 +545,20 @@ impl WsState {
                 if library.clicked() {
                     self.view = View::Library;
                 }
+                let changes = self.git.change_count();
+                let desc = if self.git.repo.is_none() {
+                    "Turn on version history · ⌘3".to_string()
+                } else if changes > 0 {
+                    format!("{changes} uncommitted change(s) · commit, roll back, push · ⌘3")
+                } else {
+                    "Commit, roll back and sync with a remote · ⌘3".to_string()
+                };
+                let git = icons::sidebar_button(ui, Icon::Git, self.view == View::Git, "Source control", &desc);
+                icons::badge(ui, git.rect, changes);
+                if git.clicked() {
+                    self.view = View::Git;
+                    self.git.refresh(ui.ctx());
+                }
             });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                 if icons::sidebar_button(ui, Icon::Folder, false, "Switch thesis", &format!("Close “{}” and open another", self.ws.name())).clicked() {
@@ -568,10 +595,10 @@ impl WsState {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(small(format!("{} words", self.scan.words)));
                     ui.label(small(format!("{} cited", self.scan.citations.len())));
-                    if self.view == View::Write {
-                        if let Some(doc) = self.editor.active_doc() {
-                            ui.label(small(format!("Ln {}", doc.cursor_line())));
-                        }
+                    if self.view == View::Write
+                        && let Some(doc) = self.editor.active_doc()
+                    {
+                        ui.label(small(format!("Ln {}", doc.cursor_line())));
                     }
                 });
             });
@@ -693,6 +720,7 @@ impl WsState {
         match self.view {
             View::Write => self.write_view(ui, cfg),
             View::Library => self.library_view(ui),
+            View::Git => self.git_view(ui),
             View::Settings => self.settings_view(ui, cfg),
         }
         if let Some(mut form) = self.form.take() {

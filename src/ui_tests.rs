@@ -257,3 +257,80 @@ fn all_ui_glyphs_are_in_bundled_fonts() {
     out.textures_delta.clear();
     assert!(missing.is_empty(), "glyphs missing from bundled fonts: {missing:?}");
 }
+
+/// Source control: initialise, commit, see a diff, push to a local
+/// "USB" remote and roll back, all through the UI.
+#[test]
+fn git_ui_flow() {
+    if crate::git::find_git().is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    fn ws<'a>(h: &'a Harness<'static, ThesisApp>) -> &'a crate::app::WsState {
+        h.state().ws.as_ref().unwrap()
+    }
+    let wait = |h: &mut Harness<'static, ThesisApp>, what: &str, f: &dyn Fn(&crate::app::WsState) -> bool| {
+        assert!(step_until(h, Duration::from_secs(20), |a| a.ws.as_ref().is_some_and(f)), "timed out waiting for {what}");
+    };
+
+    h.get_by_label("Source control").click();
+    h.run_steps(2);
+    assert_eq!(ws(&h).view, View::Git);
+    h.get_by_label("Initialize repository").click();
+    wait(&mut h, "repository", &|w| w.git.repo.is_some() && w.git.status.is_some());
+    let repo = ws(&h).git.repo.clone().unwrap();
+    repo.set_identity("UI Test", "ui@example.invalid").unwrap();
+    repo.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().ws.as_mut().unwrap().git.refresh(&ctx);
+    wait(&mut h, "changes", &|w| w.git.change_count() > 3 && w.git.identity.0.is_some());
+
+    // First commit: message + "Commit all".
+    h.get_by_label("Commit message").click();
+    h.get_by_label("Commit message").type_text("Start the thesis");
+    h.run_steps(2);
+    h.get_by_label("Commit all").click();
+    wait(&mut h, "first commit", &|w| w.git.log.len() == 1 && w.git.change_count() == 0);
+    assert_eq!(ws(&h).git.log[0].subject, "Start the thesis");
+    assert!(ws(&h).git_ui.message.is_empty());
+
+    // Edit a chapter on disk: it shows up, and clicking it shows the diff.
+    let intro = root.join("chapters/introduction.tex");
+    let original = std::fs::read_to_string(&intro).unwrap();
+    std::fs::write(&intro, format!("{original}A brand new sentence.\n")).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().ws.as_mut().unwrap().git.refresh(&ctx);
+    wait(&mut h, "modified file", &|w| w.git.change_count() == 1);
+    h.get_by_label("chapters/introduction.tex").click();
+    wait(&mut h, "diff", &|w| w.git_ui.diff.as_ref().is_some_and(|(_, d)| d.as_ref().is_ok_and(|d| d.contains("+A brand new sentence."))));
+
+    h.get_by_label("Commit message").click();
+    h.get_by_label("Commit message").type_text("Add a sentence");
+    h.run_steps(2);
+    h.get_by_label("Commit all").click();
+    wait(&mut h, "second commit", &|w| w.git.log.len() == 2);
+
+    // Add a local bare repository as a remote and push to it.
+    let bare = std::fs::canonicalize(dir.path()).unwrap().join("usb-backup.git");
+    repo.run(&["init", "-q", "--bare", bare.to_str().unwrap()]).unwrap();
+    h.state_mut().ws.as_mut().unwrap().git_ui.new_remote_url = bare.display().to_string();
+    h.run_steps(2);
+    h.get_by_label("Add").click();
+    wait(&mut h, "remote", &|w| w.git.remotes.len() == 1);
+    assert_eq!(ws(&h).git.remotes[0].name, "origin");
+    h.get_by_label("Push").click();
+    wait(&mut h, "push", &|w| w.git.status.as_ref().is_some_and(|s| s.upstream.is_some() && s.ahead == 0));
+
+    // Roll back to the first commit through the confirmation dialog.
+    let first = ws(&h).git.log[1].clone();
+    h.state_mut().ws.as_mut().unwrap().git_ui.confirm = Some(crate::git_view::GitConfirm::Rollback { hash: first.hash, subject: first.subject });
+    h.run_steps(2);
+    h.get_by_label("Roll back").click();
+    wait(&mut h, "rollback", &|w| w.git.log.len() == 1 && w.git.busy.is_empty());
+    assert_eq!(std::fs::read_to_string(&intro).unwrap(), original);
+    let branches = repo.run(&["branch", "--list", "backup/*"]).unwrap();
+    assert!(branches.contains("backup/before-rollback-"), "backup branch kept: {branches}");
+}
