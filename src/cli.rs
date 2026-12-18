@@ -540,8 +540,10 @@ mod tests {
         // A stand-in for spine.exe, a real program like it (a batch file
         // would be re-parsed by cmd): examples/record_args.rs, which cargo
         // builds before the tests run. Copied to a path with a space.
-        let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-        let built = deps.parent().unwrap().join("examples").join("record_args.exe");
+        // Where cargo puts examples depends on its build layout: look up
+        // from the test program.
+        let exe = std::env::current_exe().unwrap();
+        let built = exe.ancestors().map(|a| a.join("examples").join("record_args.exe")).find(|p| p.is_file()).unwrap_or_default();
         let fake = tmp.path().join("fake spine.exe");
         std::fs::copy(&built, &fake).unwrap_or_else(|e| panic!("{}: {e}", built.display()));
         let cmd = write_script(&tmp.path().join("bin"), "spine.cmd", &script(Os::Windows, &fake)).unwrap();
