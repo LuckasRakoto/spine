@@ -1086,7 +1086,7 @@ impl ThesisApp {
     /// once the new one could be read.
     fn open_workspace(&mut self, ctx: &egui::Context, path: &Path) {
         if let Some(cur) = &self.ws
-            && std::fs::canonicalize(path).ok().as_deref() == Some(cur.ws.root.as_path())
+            && crate::fsutil::canonicalize(path).ok().as_deref() == Some(cur.ws.root.as_path())
         {
             return; // already open
         }

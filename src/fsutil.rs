@@ -46,6 +46,19 @@ pub fn relative_to(path: &Path, base: &Path) -> Option<String> {
     Some(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
 }
 
+/// `std::fs::canonicalize` without the `\\?\` prefix Windows adds to the
+/// result: git, TeX and people reading the path don't understand it.
+pub fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    let canon = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    if let Some(rest) = canon.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
+        && !rest.starts_with(r"UNC\")
+    {
+        return Ok(PathBuf::from(rest));
+    }
+    Ok(canon)
+}
+
 /// Open a file or folder with the operating system's default application.
 pub fn open_external(path: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]

@@ -133,7 +133,7 @@ impl Workspace {
         if !root.is_dir() {
             return Err(format!("{} is not a folder", root.display()));
         }
-        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let root = crate::fsutil::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         migrate_meta_dir(&root)?;
         let settings_path = root.join(META_DIR).join("settings.json");
         let mut settings = match std::fs::read_to_string(&settings_path) {

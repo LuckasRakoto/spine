@@ -104,11 +104,11 @@ impl Synctex {
         let mut tags: Vec<u32> = self.inputs.iter().filter(|(_, p)| **p == file).map(|(t, _)| *t).collect();
         if tags.is_empty() {
             // Fall back to comparing canonical paths (symlinks, /private on macOS…).
-            if let Ok(canon) = file.canonicalize() {
+            if let Ok(canon) = crate::fsutil::canonicalize(&file) {
                 tags = self
                     .inputs
                     .iter()
-                    .filter(|(_, p)| p.canonicalize().map(|c| c == canon).unwrap_or(false))
+                    .filter(|(_, p)| crate::fsutil::canonicalize(p).map(|c| c == canon).unwrap_or(false))
                     .map(|(t, _)| *t)
                     .collect();
             }

@@ -224,6 +224,7 @@ fn ui_screenshots() {
         let g = crate::git::Git::init(bin.clone(), &root).unwrap();
         g.set_identity("A. Student", "student@example.invalid").unwrap();
         g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+        g.run(&["config", "core.autocrlf", "false"]).unwrap();
         g.commit("Set up the thesis", true).unwrap();
         std::fs::write(root.join("chapters/methods.tex"), "\\chapter{Methods}\n\\label{ch:methods}\nWe train a small transformer.\n").unwrap();
         g.stage(&["chapters/methods.tex".into()]).unwrap();
@@ -393,7 +394,7 @@ fn git_ui_flow() {
     wait(&mut h, "second commit", &|w| w.git.log.len() == 2);
 
     // Add a local bare repository as a remote and push to it.
-    let bare = std::fs::canonicalize(dir.path()).unwrap().join("usb-backup.git");
+    let bare = crate::fsutil::canonicalize(dir.path()).unwrap().join("usb-backup.git");
     repo.run(&["init", "-q", "--bare", bare.to_str().unwrap()]).unwrap();
     h.state_mut().ws.as_mut().unwrap().git_ui.new_remote_url = bare.display().to_string();
     h.run_steps(2);
@@ -628,6 +629,7 @@ fn git_rollback_restores_whiteboards() {
     let g = crate::git::Git::init(bin, &root).unwrap();
     g.set_identity("T", "t@example.invalid").unwrap();
     g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    g.run(&["config", "core.autocrlf", "false"]).unwrap();
     // Commit with no boards, then create one and commit again.
     {
         let w = h.state_mut().ws.as_mut().unwrap();
@@ -659,7 +661,7 @@ fn git_rollback_restores_whiteboards() {
 #[test]
 fn new_thesis_dialog_and_menu() {
     let dir = tempfile::tempdir().unwrap();
-    let parent = std::fs::canonicalize(dir.path()).unwrap();
+    let parent = crate::fsutil::canonicalize(dir.path()).unwrap();
     let cfg = dir.path().join("config.json");
     crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, tour_seen: true, ..Default::default() }.save(&cfg).unwrap();
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| ThesisApp::with_config(cc, cfg, None));

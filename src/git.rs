@@ -327,7 +327,7 @@ impl Git {
         let probe = Git::new(bin.clone(), dir.to_path_buf());
         let top = probe.run(&["rev-parse", "--show-toplevel"]).ok()?;
         let top = PathBuf::from(top.trim());
-        Some(Git::new(bin, std::fs::canonicalize(&top).unwrap_or(top)))
+        Some(Git::new(bin, crate::fsutil::canonicalize(&top).unwrap_or(top)))
     }
 
     /// Create a repository in `dir` with a gitignore for LaTeX output.
@@ -801,10 +801,12 @@ mod tests {
     fn repo() -> Option<(tempfile::TempDir, Git)> {
         let bin = find_git()?;
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = crate::fsutil::canonicalize(dir.path()).unwrap();
         let g = Git::init(bin, &root).unwrap();
         g.set_identity("Test Writer", "test@example.invalid").unwrap();
         g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+        // Windows runners convert to CRLF on checkout; the tests compare bytes.
+        g.run(&["config", "core.autocrlf", "false"]).unwrap();
         Some((dir, g))
     }
 
@@ -910,7 +912,7 @@ mod tests {
     fn remotes_push_and_pull_to_a_local_bare_repository() {
         let Some((_d, g)) = repo() else { return };
         let bare_dir = tempfile::tempdir().unwrap();
-        let bare = std::fs::canonicalize(bare_dir.path()).unwrap().join("backup.git");
+        let bare = crate::fsutil::canonicalize(bare_dir.path()).unwrap().join("backup.git");
         g.run(&["init", "-q", "--bare", bare.to_str().unwrap()]).unwrap();
 
         assert!(g.add_remote("bad name", "x").is_err());

@@ -429,9 +429,9 @@ pub fn pdf_file_name(key: &str) -> String {
 /// return its path relative to the workspace root. A file already inside the
 /// papers folder is used in place.
 pub fn import_pdf(root: &Path, papers_dir: &Path, key: &str, src: &Path) -> Result<String, String> {
-    let src_norm = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
-    let papers_norm = papers_dir.canonicalize().unwrap_or_else(|_| papers_dir.to_path_buf());
-    let root_norm = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let src_norm = crate::fsutil::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let papers_norm = crate::fsutil::canonicalize(papers_dir).unwrap_or_else(|_| papers_dir.to_path_buf());
+    let root_norm = crate::fsutil::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     if src_norm.starts_with(&papers_norm) {
         return crate::fsutil::relative_to(&src_norm, &root_norm).ok_or_else(|| "bad path".to_string());
     }
@@ -446,7 +446,7 @@ pub fn import_pdf(root: &Path, papers_dir: &Path, key: &str, src: &Path) -> Resu
     }
     std::fs::copy(src, &dest).map_err(|e| format!("copying {}: {e}", src.display()))?;
     // Compare canonical paths: on macOS /var is a symlink to /private/var.
-    let dest_norm = dest.canonicalize().unwrap_or(dest);
+    let dest_norm = crate::fsutil::canonicalize(&dest).unwrap_or(dest);
     crate::fsutil::relative_to(&dest_norm, &root_norm).ok_or_else(|| format!("{} is outside the workspace", dest_norm.display()))
 }
 
