@@ -353,7 +353,17 @@ fn git_ui_flow() {
         h.state().ws.as_ref().unwrap()
     }
     let wait = |h: &mut Harness<'static, ThesisApp>, what: &str, f: &dyn Fn(&crate::app::WsState) -> bool| {
-        assert!(step_until(h, Duration::from_secs(20), |a| a.ws.as_ref().is_some_and(f)), "timed out waiting for {what}");
+        if !step_until(h, Duration::from_secs(20), |a| a.ws.as_ref().is_some_and(f)) {
+            let w = ws(h);
+            panic!(
+                "timed out waiting for {what}: busy {:?}, last error {:?}, remotes {:?}, new remote {:?} {:?}",
+                w.git.busy,
+                w.git.last_error,
+                w.git.remotes.iter().map(|r| &r.name).collect::<Vec<_>>(),
+                w.git_ui.new_remote_name,
+                w.git_ui.new_remote_url,
+            );
+        }
     };
 
     h.get_by_label("Source control").click();

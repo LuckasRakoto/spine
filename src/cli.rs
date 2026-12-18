@@ -537,15 +537,22 @@ mod tests {
         let (_d, root) = thesis();
         let tmp = tempfile::tempdir().unwrap();
         let log = tmp.path().join("log.txt");
-        // A stand-in for spine.exe, a real program like it, that records
-        // its argument. (A batch file would be re-parsed by cmd.)
-        let src = tmp.path().join("fake.rs");
-        std::fs::write(&src, format!("fn main() {{ std::fs::write({:?}, std::env::args().nth(1).unwrap_or_default()).unwrap(); }}", log)).unwrap();
+        // A stand-in for spine.exe, a real program like it (a batch file
+        // would be re-parsed by cmd): examples/record_args.rs, which cargo
+        // builds before the tests run. Copied to a path with a space.
+        let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let built = deps.parent().unwrap().join("examples").join("record_args.exe");
         let fake = tmp.path().join("fake spine.exe");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-        assert!(std::process::Command::new(rustc).arg(&src).arg("-o").arg(&fake).status().unwrap().success());
+        std::fs::copy(&built, &fake).unwrap_or_else(|e| panic!("{}: {e}", built.display()));
         let cmd = write_script(&tmp.path().join("bin"), "spine.cmd", &script(Os::Windows, &fake)).unwrap();
-        let st = std::process::Command::new("cmd").arg("/c").arg(&cmd).arg(r"chapters\intro.tex").current_dir(&root).status().unwrap();
+        let st = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg(&cmd)
+            .arg(r"chapters\intro.tex")
+            .current_dir(&root)
+            .env("SPINE_RECORD_ARGS", &log)
+            .status()
+            .unwrap();
         assert!(st.success());
         for _ in 0..200 {
             if std::fs::read_to_string(&log).is_ok_and(|s| !s.is_empty()) {
