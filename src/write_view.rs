@@ -100,6 +100,12 @@ impl WsState {
             if r.changed {
                 self.request_scan();
             }
+            if r.save_requested {
+                self.save_and_compile(ui.ctx());
+            }
+            if let Some(m) = r.message {
+                self.toasts.info(m);
+            }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
     }

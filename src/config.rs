@@ -19,6 +19,10 @@ pub struct AppConfig {
     pub theme: crate::theme::ThemeChoice,
     /// The guided tour was finished or skipped.
     pub tour_seen: bool,
+    /// Vim keybindings in the editor.
+    pub vim_mode: bool,
+    /// ⌘S (and :w) also compiles.
+    pub compile_on_save: bool,
     pub editor_font_size: f32,
     pub ui_zoom: f32,
     pub word_wrap: bool,
@@ -32,6 +36,8 @@ impl Default for AppConfig {
             last_workspace: None,
             theme: crate::theme::ThemeChoice::System,
             tour_seen: false,
+            vim_mode: false,
+            compile_on_save: true,
             editor_font_size: 14.0,
             ui_zoom: 1.0,
             word_wrap: true,

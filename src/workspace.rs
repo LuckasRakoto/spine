@@ -27,7 +27,6 @@ pub struct WorkspaceSettings {
     /// Folder for attached paper PDFs relative to the root.
     pub papers_dir: String,
     pub compile: CompileSettings,
-    pub compile_on_save: bool,
     /// Save modified files automatically after this many seconds (0 = off).
     pub autosave_secs: u32,
 }
@@ -39,7 +38,6 @@ impl Default for WorkspaceSettings {
             bib_file: "references.bib".into(),
             papers_dir: "papers".into(),
             compile: CompileSettings::default(),
-            compile_on_save: false,
             autosave_secs: 30,
         }
     }

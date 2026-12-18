@@ -98,7 +98,8 @@ On Windows and Linux, `⌘` means `Ctrl`.
 
 | Shortcut | Action |
 | --- | --- |
-| `⌘S` | Save all (also compiles if "Compile when saving" is on) |
+| `⌘S` | Save all, then compile (turn off in Settings > Editor > "Compile when saving"). A save during a compile queues another compile. Autosave never compiles. |
+| `⌘Z` / `Shift+⌘Z` or `⌘Y` | Undo / redo, per file (also undoes citation inserts, comment toggles and replace-all) |
 | `⌘B` / `⌘Enter` | Compile |
 | `⌘J` | Show the cursor position in the PDF |
 | `⌘`-click in PDF | Jump to the source line |
@@ -106,10 +107,36 @@ On Windows and Linux, `⌘` means `Ctrl`.
 | `⌘/` | Toggle comment |
 | `Shift+⌘C` | Insert a citation from the library |
 | `Shift+⌘N` | Add a paper |
+| `⌘N` / `⌘O` | New thesis / open thesis |
 | `⌘1` / `⌘2` / `⌘3` / `⌘4` | Write / Library / Source control / Whiteboard |
 | `⌘Enter` in the commit message | Commit |
 | `⌘W` | Close tab |
 | `⌘`+scroll or pinch | Zoom the PDF |
+
+### Vim mode
+
+Turn it on or off in Settings > Editor > Keybindings. It starts in Normal mode,
+and the status bar shows the mode (NORMAL, INSERT, VISUAL, VISUAL LINE), any
+pending keys and the `:` command line. While it is on, vim's keys replace the
+editor's own shortcuts:
+
+| Instead of | Use |
+| --- | --- |
+| `⌘Z`, `Shift+⌘Z` | `u`, `Ctrl+R` |
+| `⌘S` | `:w` (compiles too, like `⌘S`), `:wq`, `:x` |
+| `⌘F`, `⌘G`, `Shift+⌘G` | `/`, `?`, `n`, `N`, `*`, `#` |
+| `⌘W` | `:q` |
+
+App-wide shortcuts such as `⌘B`, `⌘J`, `⌘1` to `⌘4`, `Shift+⌘C`, copy and
+paste keep working.
+
+What's supported:
+- Motions: `h j k l w b e W B E 0 ^ $ gg G { } %`, `f t F T ; ,`, `Ctrl+D` / `Ctrl+U`, all with counts.
+- Operators: `d c y > < gu gU g~`, each with a motion, doubled for the whole line (`dd`, `>>`), or with a text object (`iw aw i{ a{ i( i[ i" …`).
+- Commands: `x X r s S D C Y p P J ~ o O i a I A v V`.
+- Ex commands: `:<line>`.
+
+`Esc` or `Ctrl+[` returns to Normal mode. Yanks also go to the system clipboard.
 
 You can also drop files onto the window: a PDF opens the add-paper form with
 it attached, a `.bib` is imported, and a `.tex` file opens in the editor.

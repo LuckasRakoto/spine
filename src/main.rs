@@ -14,6 +14,7 @@ mod fsutil;
 mod git;
 mod git_view;
 mod highlight;
+mod history;
 mod icons;
 mod library;
 mod library_view;
@@ -27,6 +28,7 @@ mod theme;
 mod tour;
 #[cfg(test)]
 mod ui_tests;
+mod vim;
 mod whiteboard;
 mod whiteboard_view;
 mod workspace;

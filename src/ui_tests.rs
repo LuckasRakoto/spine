@@ -249,6 +249,22 @@ fn ui_screenshots() {
     h.state_mut().ws.as_mut().unwrap().tour = None;
     step_until(&mut h, Duration::from_millis(100), |_| false);
 
+    // Vim mode: block cursor and the mode in the status line.
+    h.state_mut().config.vim_mode = true;
+    h.get_by_label("Write").click();
+    step_until(&mut h, Duration::from_millis(200), |_| false);
+    let label = format!("Editor: {}", h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().rel);
+    h.get_by_label(&label).click();
+    h.run_steps(2);
+    h.get_by_label(&label).type_text("ggjjwvee");
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "11-vim-visual");
+    h.key_press(egui::Key::Escape);
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "12-vim-normal");
+    h.state_mut().config.vim_mode = false;
+    step_until(&mut h, Duration::from_millis(100), |_| false);
+
     // The same screens in light mode.
     h.get_by_label("Light mode").click();
     step_until(&mut h, Duration::from_millis(300), |_| false);
@@ -667,4 +683,143 @@ fn new_thesis_dialog_and_menu() {
     h.get_by_label_contains("Close thesis").click();
     h.run_steps(2);
     assert!(h.state().ws.is_none());
+}
+
+fn editor_text(h: &Harness<'static, ThesisApp>) -> String {
+    h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().text.clone()
+}
+
+/// ⌘Z / Shift+⌘Z through our own history, including changes the app
+/// makes itself (comment toggling), and ⌘S saving + compiling.
+#[test]
+fn undo_redo_and_save_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    let original = editor_text(&h);
+    let editor = h.get_by_label("Editor: main.tex");
+    editor.click();
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("% hello");
+    h.run_steps(2);
+    let typed = editor_text(&h);
+    assert!(typed.contains("% hello"), "typed text");
+    // ⌘/ toggles the comment (an app-made change) …
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Slash);
+    h.run_steps(2);
+    let toggled = editor_text(&h);
+    assert_ne!(toggled, typed);
+    // … and undo takes it back, then the typing, in order.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), typed);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), original);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), typed, "redo");
+
+    // ⌘S saves and, by default, compiles.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run_steps(2);
+    let saved = std::fs::read_to_string(root.join("main.tex")).unwrap();
+    assert_eq!(saved, typed);
+    let w = h.state().ws.as_ref().unwrap();
+    assert!(!w.editor.any_dirty());
+    if crate::compiler::resolve(&w.ws.settings.compile, &w.toolchain).is_ok() {
+        assert!(w.job.is_some(), "saving started a compile");
+        // a second save during the compile is queued, not dropped
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+        h.run_steps(1);
+        assert!(h.state().ws.as_ref().unwrap().compile_queued);
+        h.state_mut().ws.as_mut().unwrap().cancel_compile();
+    }
+}
+
+/// Vim mode, switched on in Settings: normal-mode commands edit the text,
+/// u undoes, :w saves, and it can be switched off again.
+#[test]
+fn vim_mode_in_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    // Turn it on from Settings > Editor.
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    h.get_by_label("Editor").click();
+    h.run_steps(2);
+    h.get_by_label("Vim mode").click();
+    h.run_steps(2);
+    assert!(h.state().config.vim_mode);
+    h.state_mut().config.compile_on_save = false;
+    h.get_by_label("Write").click();
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().editor.vim.is_some());
+
+    let original = editor_text(&h);
+    h.get_by_label("Editor: main.tex").click();
+    h.run_steps(2);
+    let ed = || "Editor: main.tex";
+    // Normal mode: typing letters runs commands instead of inserting.
+    h.get_by_label(ed()).type_text("gg");
+    h.run_steps(1);
+    h.get_by_label(ed()).type_text("dd");
+    h.run_steps(2);
+    let first_line_gone = original.split_once('\n').unwrap().1.to_string();
+    assert_eq!(editor_text(&h), first_line_gone, "dd deletes the first line");
+    assert!(h.state().ws.as_ref().unwrap().editor.vim_status().unwrap().contains("NORMAL"));
+    h.get_by_label(ed()).type_text("u");
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), original, "u undoes");
+    // Insert mode types, Esc returns to normal mode.
+    h.get_by_label(ed()).type_text("O");
+    h.run_steps(1);
+    assert!(h.state().ws.as_ref().unwrap().editor.vim_status().unwrap().contains("INSERT"));
+    h.get_by_label(ed()).type_text("% vim was here");
+    h.run_steps(1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(editor_text(&h).starts_with("% vim was here\n"));
+    assert!(h.state().ws.as_ref().unwrap().editor.vim_status().unwrap().contains("NORMAL"));
+    // The default shortcuts give way to vim's: ⌘Z and ⌘S do nothing here.
+    let before = editor_text(&h);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), before, "⌘Z is off in vim mode (use u)");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().editor.any_dirty(), "⌘S is off in vim mode (use :w)");
+    // :w saves.
+    h.get_by_label(ed()).type_text(":w");
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(std::fs::read_to_string(root.join("main.tex")).unwrap().starts_with("% vim was here\n"));
+
+    // Switching it off restores normal typing.
+    h.state_mut().config.vim_mode = false;
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().editor.vim.is_none());
+}
+
+/// egui ignores an extra Shift when matching shortcuts; ours must not, or
+/// ⌘G would swallow Shift+⌘G and ⌘N would swallow Shift+⌘N.
+#[test]
+fn shift_shortcuts_are_not_swallowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::N);
+    h.run_steps(2);
+    assert!(h.state().new_dialog.is_none(), "Shift+⌘N is not New thesis");
+    assert!(h.state().ws.as_ref().unwrap().form.is_some(), "Shift+⌘N adds a paper");
+    h.state_mut().ws.as_mut().unwrap().form = None;
+    h.run_steps(1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    h.run_steps(2);
+    assert!(h.state().new_dialog.is_some(), "⌘N opens New thesis");
 }

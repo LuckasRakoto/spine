@@ -241,6 +241,8 @@ pub struct Document {
     pub cursor: usize,
     completion_index: usize,
     completion_dismissed_at: Option<usize>,
+    /// Undo/redo for this file.
+    pub history: crate::history::History,
 }
 
 impl Document {
@@ -258,6 +260,7 @@ impl Document {
             cursor: 0,
             completion_index: 0,
             completion_dismissed_at: None,
+            history: crate::history::History::new(&text.replace("\r\n", "\n")),
         })
     }
 
@@ -284,6 +287,11 @@ impl Document {
         }
         if let Ok(t) = std::fs::read_to_string(&self.path) {
             self.text = t.replace("\r\n", "\n");
+            self.history.reset(&self.text);
+            self.cursor = self.cursor.min(self.text.len());
+            while !self.text.is_char_boundary(self.cursor) {
+                self.cursor -= 1;
+            }
             self.disk_mtime = m;
             return true;
         }
@@ -329,6 +337,10 @@ pub struct Completions {
 #[derive(Default)]
 pub struct EditorResponse {
     pub changed: bool,
+    /// `:w` / `:wq` in vim mode: save like ⌘S.
+    pub save_requested: bool,
+    /// Something to tell the user (unsupported vim command, …).
+    pub message: Option<String>,
 }
 
 pub struct Editor {
@@ -341,6 +353,12 @@ pub struct Editor {
     /// Tab the user asked to close while it has unsaved changes.
     pub confirm_close: Option<usize>,
     env_items: Vec<(String, String)>,
+    /// Vim emulation, when enabled in the settings.
+    pub vim: Option<crate::vim::Vim>,
+    confirm_close_pending: Option<usize>,
+    focused_last_frame: bool,
+    /// Caret position (char index) we last gave the text box for vim.
+    vim_caret: Option<usize>,
 }
 
 impl Editor {
@@ -353,8 +371,26 @@ impl Editor {
             wrap,
             line_numbers,
             confirm_close: None,
+            vim: None,
+            confirm_close_pending: None,
+            focused_last_frame: false,
+            vim_caret: None,
             env_items: COMMON_ENVIRONMENTS.iter().map(|e| (e.to_string(), String::new())).collect(),
         }
+    }
+
+    /// Turn vim emulation on or off (keeps the state while unchanged).
+    pub fn set_vim(&mut self, on: bool) {
+        match (on, self.vim.is_some()) {
+            (true, false) => self.vim = Some(crate::vim::Vim::new()),
+            (false, true) => self.vim = None,
+            _ => {}
+        }
+    }
+
+    /// Vim mode / pending keys for the status line.
+    pub fn vim_status(&self) -> Option<String> {
+        self.vim.as_ref().map(|v| v.status())
     }
 
     pub fn active_doc(&self) -> Option<&Document> {
@@ -567,6 +603,83 @@ impl Editor {
         let doc = &mut self.docs[idx];
         let id = doc.id();
         let latex = doc.is_latex();
+        let now = Instant::now();
+        // Changes made outside the editor (citation picker, replace all)
+        // become their own undo step.
+        doc.history.record(&doc.text, doc.cursor, now);
+        let has_focus = ui.memory(|m| m.has_focus(id));
+
+        // Undo / redo with our own history (egui's undo can't see changes
+        // the app makes, so its shortcuts are taken first).
+        if has_focus {
+            let (undo, redo) = ui.input_mut(|i| {
+                // Redo first: ⌘Z would also match Shift+⌘Z.
+                let redo = i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z))
+                    || i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y));
+                let undo = i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z));
+                (undo, redo)
+            });
+            // In vim mode u / Ctrl+R replace these; the keys are swallowed.
+            if self.vim.is_none() {
+                if undo {
+                    undo_redo(doc, true, &mut resp);
+                }
+                if redo {
+                    undo_redo(doc, false, &mut resp);
+                }
+            }
+        }
+
+        // Vim: normal / visual mode keys never reach the text box. egui
+        // drops focus on Escape before we run, so remember last frame's.
+        let escape = ui.input(|i| i.key_pressed(Key::Escape));
+        let vim_focus = has_focus || (escape && self.focused_last_frame);
+        if let Some(vim) = self.vim.as_mut()
+            && vim_focus
+        {
+            if !has_focus {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            let keys = take_vim_keys(ui, vim);
+            if !keys.is_empty() {
+                let before = doc.text.len();
+                let mut changed = false;
+                for k in keys {
+                    let old = doc.text.clone();
+                    let mut buf = crate::vim::Buffer { text: &mut doc.text, cursor: doc.cursor };
+                    let effects = vim.key(&mut buf, k);
+                    doc.cursor = buf.cursor;
+                    if doc.text != old {
+                        changed = true;
+                        doc.history.record(&doc.text, doc.cursor, now);
+                    }
+                    for e in effects {
+                        match e {
+                            crate::vim::Effect::Undo => undo_redo(doc, true, &mut resp),
+                            crate::vim::Effect::Redo => undo_redo(doc, false, &mut resp),
+                            crate::vim::Effect::Save => resp.save_requested = true,
+                            crate::vim::Effect::Close => self.confirm_close_pending = Some(idx),
+                            crate::vim::Effect::SaveAndClose => {
+                                resp.save_requested = true;
+                                self.confirm_close_pending = Some(idx);
+                            }
+                            crate::vim::Effect::Yanked(t) => ui.ctx().copy_text(t),
+                            crate::vim::Effect::Message(m) => resp.message = Some(m),
+                            crate::vim::Effect::BreakUndo => doc.history.break_group(),
+                        }
+                    }
+                }
+                let _ = before;
+                if changed {
+                    doc.dirty = true;
+                    doc.last_edit = Some(now);
+                    resp.changed = true;
+                }
+                doc.pending_select = Some(vim.selection(&doc.text, doc.cursor).unwrap_or(doc.cursor..doc.cursor));
+            }
+        }
+        let vim_mode = self.vim.as_ref().map(|v| (v.mode, v.selection(&doc.text, doc.cursor).is_some()));
+        let insert_like = vim_mode.is_none_or(|(m, _)| m == crate::vim::Mode::Insert);
 
         // Comment toggling (⌘/) works on the selection.
         let toggle = ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash)));
@@ -584,8 +697,7 @@ impl Editor {
             }
             _ => Vec::new(),
         };
-        let has_focus = ui.memory(|m| m.has_focus(id));
-        let popup_active = !candidates.is_empty() && has_focus;
+        let popup_active = !candidates.is_empty() && has_focus && insert_like;
         let mut accept: Option<String> = None;
         if popup_active {
             let n = candidates.len();
@@ -618,6 +730,23 @@ impl Editor {
         let digits = doc.text.bytes().filter(|&b| b == b'\n').count().max(1).to_string().len().max(3) as f32;
         let gutter = if line_numbers { digits * font_size * 0.62 + 14.0 } else { 4.0 };
 
+        // Apply a programmatic selection (find, go-to, completion, vim, undo)
+        // before the text box runs, so it shows this frame.
+        let pending = doc.pending_select.take();
+        if let Some(sel) = &pending {
+            let a = byte_to_char(&doc.text, sel.start.min(doc.text.len()));
+            let b = byte_to_char(&doc.text, sel.end.min(doc.text.len()));
+            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+            // A selection backwards from the vim cursor keeps the caret at its start.
+            let backwards = vim_mode.is_some_and(|(_, visual)| visual) && doc.cursor <= sel.start && sel.end > sel.start;
+            let (from, to) = if backwards { (b, a) } else { (a, b) };
+            state.cursor.set_char_range(Some(CCursorRange { primary: CCursor::new(to), secondary: CCursor::new(from), h_pos: None }));
+            state.store(ui.ctx(), id);
+            // The text box's caret is now `to`; vim's own cursor may differ
+            // (in visual mode it sits on the last selected character).
+            self.vim_caret = Some(to);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let mut scroll_to: Option<usize> = None;
         let mut output = None;
         egui::ScrollArea::both().id_salt(("editor-scroll", idx, &doc.path)).auto_shrink([false, false]).show(ui, |ui| {
@@ -659,17 +788,23 @@ impl Editor {
                 }
             }
 
-            // Apply a programmatic selection (find, go-to, completion).
-            if let Some(sel) = doc.pending_select.take() {
-                let a = byte_to_char(&doc.text, sel.start);
-                let b = byte_to_char(&doc.text, sel.end);
-                let mut state = out.state.clone();
-                state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
-                state.store(ui.ctx(), id);
-                ui.memory_mut(|m| m.request_focus(id));
+            if let Some(sel) = &pending {
+                let b = byte_to_char(&doc.text, sel.end.min(doc.text.len()));
                 scroll_to = Some(b);
                 let r = out.galley.pos_from_cursor(CCursor::new(b)).translate(out.galley_pos.to_vec2());
-                ui.scroll_to_rect(r.expand(40.0), Some(egui::Align::Center));
+                ui.scroll_to_rect(r.expand(40.0), None);
+            }
+            // Vim normal / visual mode: a block cursor on the character.
+            if let Some((mode, _)) = vim_mode
+                && mode != crate::vim::Mode::Insert
+                && has_focus
+            {
+                let ci = byte_to_char(&doc.text, doc.cursor.min(doc.text.len()));
+                let r = out.galley.pos_from_cursor(CCursor::new(ci)).translate(out.galley_pos.to_vec2());
+                let w = font_size * 0.6;
+                let block = egui::Rect::from_min_size(r.min, egui::vec2(w, r.height().max(font_size)));
+                let color = ui.visuals().text_cursor.stroke.color;
+                ui.painter().rect_filled(block, 1.0, color.gamma_multiply(0.55));
             }
             output = Some(out);
         });
@@ -682,7 +817,15 @@ impl Editor {
         }
         if let Some(range) = out.cursor_range {
             let primary: usize = range.primary.index.into();
-            doc.cursor = char_to_byte(&doc.text, primary);
+            // Keep vim's cursor unless the user moved the caret (mouse, arrows).
+            let vim_owns = self.vim.is_some() && self.vim_caret == Some(primary);
+            if !vim_owns {
+                doc.cursor = char_to_byte(&doc.text, primary);
+                self.vim_caret = None;
+                if let Some(v) = self.vim.as_mut() {
+                    v.cursor_moved_by_user(&doc.text, doc.cursor);
+                }
+            }
             if toggle {
                 let (pi, si): (usize, usize) = (range.primary.index.into(), range.secondary.index.into());
                 let (a, b) = (pi.min(si), pi.max(si));
@@ -728,8 +871,85 @@ impl Editor {
             doc.last_edit = Some(Instant::now());
             resp.changed = true;
         }
+        doc.history.record(&doc.text, doc.cursor, Instant::now());
+        self.focused_last_frame = ui.memory(|m| m.has_focus(id));
+        if let Some(i) = self.confirm_close_pending.take() {
+            self.request_close(i);
+        }
         resp
     }
+}
+
+/// Apply undo (or redo) to `doc`.
+fn undo_redo(doc: &mut Document, undo: bool, resp: &mut EditorResponse) {
+    let cursor = if undo { doc.history.undo(&mut doc.text) } else { doc.history.redo(&mut doc.text) };
+    if let Some(c) = cursor {
+        doc.cursor = c;
+        doc.pending_select = Some(c..c);
+        doc.dirty = true;
+        doc.last_edit = Some(Instant::now());
+        resp.changed = true;
+    }
+}
+
+/// Take the keyboard input the vim layer handles out of this frame's
+/// events. In insert mode only Escape is taken.
+fn take_vim_keys(ui: &egui::Ui, vim: &crate::vim::Vim) -> Vec<crate::vim::Key> {
+    use crate::vim::{Key as V, Mode};
+    let typing = vim.mode == Mode::Insert && vim.command.is_none();
+    let mut keys = Vec::new();
+    ui.input_mut(|i| {
+        i.events.retain(|ev| match ev {
+            egui::Event::Text(t) if !typing => {
+                keys.extend(t.chars().map(V::Char));
+                false
+            }
+            egui::Event::Paste(_) if !typing => false,
+            egui::Event::Key { key, pressed, modifiers, .. } => {
+                let ctrl_only = modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt;
+                let plain = !modifiers.command && !modifiers.ctrl && !modifiers.alt;
+                let esc = (*key == Key::Escape && plain) || (*key == Key::OpenBracket && ctrl_only);
+                if typing {
+                    if esc && *pressed {
+                        keys.push(V::Esc);
+                        return false;
+                    }
+                    return true;
+                }
+                if !*pressed {
+                    return !matches!(key, Key::Enter | Key::Backspace | Key::Tab | Key::Delete | Key::Escape);
+                }
+                if esc {
+                    keys.push(V::Esc);
+                    return false;
+                }
+                if ctrl_only && matches!(key, Key::R | Key::D | Key::U) {
+                    let c = match key {
+                        Key::R => 'r',
+                        Key::D => 'd',
+                        _ => 'u',
+                    };
+                    keys.push(V::Ctrl(c));
+                    return false;
+                }
+                match key {
+                    Key::Enter if plain => {
+                        keys.push(V::Enter);
+                        false
+                    }
+                    Key::Backspace if plain => {
+                        keys.push(V::Backspace);
+                        false
+                    }
+                    // no typing in normal mode
+                    Key::Tab | Key::Delete | Key::Enter | Key::Backspace => false,
+                    _ => true,
+                }
+            }
+            _ => true,
+        });
+    });
+    keys
 }
 
 #[cfg(test)]

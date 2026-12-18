@@ -213,9 +213,6 @@ impl WsState {
             ui.label("");
             ui.checkbox(&mut c.tectonic_offline, "Tectonic: only use cached packages (never go online)");
             ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut self.ws.settings.compile_on_save, "Compile when saving (⌘S)");
-            ui.end_row();
             ui.label("Autosave");
             ui.add(egui::Slider::new(&mut self.ws.settings.autosave_secs, 0..=300).suffix(" s").text("0 = off"));
             ui.end_row();
@@ -246,19 +243,23 @@ impl WsState {
                     SettingsTab::Shortcuts => {
         section_title(ui, "Keyboard shortcuts", "On Windows and Linux, ⌘ means Ctrl.");
         egui::Grid::new("shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-            for (k, v) in [
-                ("⌘S", "Save all"),
+            let vim = cfg.vim_mode;
+            let rows: Vec<(&str, &str)> = vec![
+                if vim { (":w", "Save all (and compile, if enabled)") } else { ("⌘S", "Save all (and compile, if enabled)") },
                 ("⌘B / ⌘Enter", "Compile"),
                 ("⌘J", "Show cursor position in PDF"),
                 ("⌘-click in PDF", "Jump to source"),
-                ("⌘F, ⌘G, Shift+⌘G", "Find, next, previous"),
+                if vim { ("/  ?  n  N  *  #", "Search forward, backward, next, previous, word") } else { ("⌘F, ⌘G, Shift+⌘G", "Find, next, previous") },
+                if vim { ("u  /  Ctrl+R", "Undo / redo") } else { ("⌘Z  /  Shift+⌘Z, ⌘Y", "Undo / redo") },
                 ("⌘/", "Toggle comment"),
                 ("Shift+⌘C", "Insert citation"),
                 ("Shift+⌘N", "Add paper"),
-                ("⌘1 / ⌘2", "Write / Library"),
-                ("⌘W", "Close tab"),
+                ("⌘N / ⌘O", "New thesis / open thesis"),
+                ("⌘1 … ⌘4", "Write / Library / Source control / Whiteboard"),
+                if vim { (":q  /  :wq", "Close tab / save and close") } else { ("⌘W", "Close tab") },
                 ("⌘ + scroll / pinch", "Zoom PDF"),
-            ] {
+            ];
+            for (k, v) in rows {
                 ui.monospace(k);
                 ui.label(v);
                 ui.end_row();
@@ -327,7 +328,25 @@ fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         ui.label("");
         ui.checkbox(&mut cfg.show_line_numbers, "Show line numbers");
         ui.end_row();
+        ui.label("Saving");
+        ui.checkbox(&mut cfg.compile_on_save, "Compile when saving (⌘S, :w)");
+        ui.end_row();
+        ui.label("");
+        ui.label(egui::RichText::new("Autosave never compiles; only an explicit save does.").small().color(theme::current(ui).muted));
+        ui.end_row();
     });
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new("Keybindings").strong());
+    ui.add_space(4.0);
+    ui.checkbox(&mut cfg.vim_mode, "Vim mode").on_hover_text("Modal editing: Normal, Insert and Visual modes");
+    let p = theme::current(ui);
+    if cfg.vim_mode {
+        ui.label(egui::RichText::new(
+            "While Vim mode is on, the editor's ⌘Z, Shift+⌘Z, ⌘S, ⌘F, ⌘G and ⌘W are off: use u, Ctrl+R, :w, / ? n N and :q. App shortcuts (⌘B, ⌘J, ⌘1 to ⌘4, Shift+⌘C, copy and paste) keep working.\n\nEsc or Ctrl+[ for Normal mode. Motions h j k l w b e 0 ^ $ gg G { } % f t F T ; ,  ·  operators d c y > < gu gU with motions and text objects (iw aw i{ a{ i( i[ i\" …)  ·  x X r s S D C J ~ p P o O i a I A v V  ·  u and Ctrl+R to undo/redo  ·  / ? n N * #  ·  :w :q :wq :x :<line>. Yanks also go to the system clipboard.",
+        ).small().color(p.muted));
+    } else {
+        ui.label(egui::RichText::new("⌘Z undoes, Shift+⌘Z or ⌘Y redoes. Turn on Vim mode for modal editing.").small().color(p.muted));
+    }
 }
 
 fn collect_tex(nodes: &[crate::workspace::FileNode]) -> Vec<String> {

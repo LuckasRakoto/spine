@@ -99,6 +99,16 @@ pub enum AppAction {
     Quit,
 }
 
+/// Like `consume_shortcut`, but Shift must match exactly: egui ignores
+/// an extra Shift, so ⌘G would otherwise also fire on Shift+⌘G.
+pub fn consume_exact(i: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
+    let shift = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers: m, .. } if *k == key && m.shift));
+    if shift != modifiers.shift {
+        return false;
+    }
+    i.consume_shortcut(&KeyboardShortcut::new(modifiers, key))
+}
+
 /// Platform text for a ⌘/Ctrl shortcut, e.g. "⌘N" or "Ctrl+N".
 fn shortcut_text(ctx: &egui::Context, modifiers: Modifiers, key: Key) -> String {
     ctx.format_shortcut(&KeyboardShortcut::new(modifiers, key))
@@ -179,6 +189,10 @@ pub struct WsState {
     pub board_ui: crate::whiteboard_view::BoardUi,
     pub anchors: crate::tour::Anchors,
     pub tour: Option<crate::tour::Tour>,
+    /// Mirrors the preference; ⌘S compiles too.
+    pub compile_on_save: bool,
+    /// A save arrived during a compile: compile again afterwards.
+    pub compile_queued: bool,
 }
 
 impl WsState {
@@ -234,6 +248,8 @@ impl WsState {
             board_ui: crate::whiteboard_view::BoardUi::with_lock(boards_error),
             anchors: Default::default(),
             tour: None,
+            compile_on_save: cfg.compile_on_save,
+            compile_queued: false,
             ws,
         };
         s.sync_bib_on_open();
@@ -369,10 +385,29 @@ impl WsState {
         ok
     }
 
+    /// ⌘S / :w — save everything, then compile if that's enabled. A save
+    /// during a compile queues another compile for when it finishes.
+    pub fn save_and_compile(&mut self, ctx: &egui::Context) {
+        let ok = self.save_all();
+        self.save_library_now();
+        if !ok || !self.compile_on_save {
+            if ok && self.view == View::Library {
+                self.toasts.info("Library saved");
+            }
+            return;
+        }
+        if self.job.is_some() {
+            self.compile_queued = true;
+        } else {
+            self.compile(ctx);
+        }
+    }
+
     pub fn compile(&mut self, ctx: &egui::Context) {
         if self.job.is_some() {
             return;
         }
+        self.compile_queued = false;
         self.save_all();
         if self.library_dirty.is_some() {
             self.save_library_now();
@@ -459,6 +494,9 @@ impl WsState {
     /// Background housekeeping, called once per frame.
     fn tick(&mut self, ctx: &egui::Context) {
         self.poll_compile();
+        if self.compile_queued && self.job.is_none() {
+            self.compile(ctx);
+        }
         self.poll_git(ctx);
         self.tick_boards(ctx);
         let now = Instant::now();
@@ -503,25 +541,24 @@ impl WsState {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let sc = |m: Modifiers, k: Key| KeyboardShortcut::new(m, k);
         let shift_cmd = Modifiers::COMMAND | Modifiers::SHIFT;
         // In source control ⌘Enter commits (handled by the message box).
         let cmd_enter_compiles = self.view != View::Git;
         let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git) = ctx.input_mut(|i| {
             (
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::S)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::B))
-                    || (cmd_enter_compiles && i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Enter))),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::F)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::G)),
-                i.consume_shortcut(&sc(shift_cmd, Key::G)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::W)),
-                i.consume_shortcut(&sc(shift_cmd, Key::C)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::J)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Num2)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Num1)),
-                i.consume_shortcut(&sc(shift_cmd, Key::N)),
-                i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Num3)),
+                consume_exact(i, Modifiers::COMMAND, Key::S),
+                consume_exact(i, Modifiers::COMMAND, Key::B)
+                    || (cmd_enter_compiles && consume_exact(i, Modifiers::COMMAND, Key::Enter)),
+                consume_exact(i, Modifiers::COMMAND, Key::F),
+                consume_exact(i, Modifiers::COMMAND, Key::G),
+                consume_exact(i, shift_cmd, Key::G),
+                consume_exact(i, Modifiers::COMMAND, Key::W),
+                consume_exact(i, shift_cmd, Key::C),
+                consume_exact(i, Modifiers::COMMAND, Key::J),
+                consume_exact(i, Modifiers::COMMAND, Key::Num2),
+                consume_exact(i, Modifiers::COMMAND, Key::Num1),
+                consume_exact(i, shift_cmd, Key::N),
+                consume_exact(i, Modifiers::COMMAND, Key::Num3),
             )
         });
         if git {
@@ -539,13 +576,16 @@ impl WsState {
         if self.form.is_some() {
             return; // the modal form owns the keyboard
         }
+        // In vim mode the editor's own shortcuts give way to vim's
+        // (:w, / ? n N, :q); the keys are swallowed so nothing else fires.
+        let vim_editor = self.editor.vim.is_some() && self.view == View::Write;
+        let (save, find, find_next, find_prev, close_tab) = if vim_editor {
+            (false, false, false, false, false)
+        } else {
+            (save, find, find_next, find_prev, close_tab)
+        };
         if save {
-            if self.view == View::Library {
-                self.save_library_now();
-                self.toasts.info("Library saved");
-            } else if self.save_all() && self.ws.settings.compile_on_save {
-                self.compile(ctx);
-            }
+            self.save_and_compile(ctx);
         }
         if compile {
             self.compile(ctx);
@@ -791,6 +831,11 @@ impl WsState {
                         && let Some(doc) = self.editor.active_doc()
                     {
                         ui.label(small(format!("Ln {}", doc.cursor_line())));
+                        if let Some(vim) = self.editor.vim_status() {
+                            let insert = vim.starts_with("-- INSERT");
+                            let text = egui::RichText::new(vim).small().monospace().color(if insert { p.success } else { p.accent });
+                            ui.label(text);
+                        }
                     }
                 });
             });
@@ -909,6 +954,8 @@ impl WsState {
         self.handle_dropped_files(&ctx);
         let mut action = None;
         self.anchors.clear();
+        self.compile_on_save = cfg.compile_on_save;
+        self.editor.set_vim(cfg.vim_mode);
         self.sidebar(ui, cfg, &mut action);
         self.status_bar(ui);
         match self.view {
@@ -1080,11 +1127,11 @@ impl ThesisApp {
             return None;
         }
         ctx.input_mut(|i| {
-            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::N)) {
+            if consume_exact(i, Modifiers::COMMAND, Key::N) {
                 Some(AppAction::NewThesis)
-            } else if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O)) {
+            } else if consume_exact(i, Modifiers::COMMAND, Key::O) {
                 Some(AppAction::OpenThesis)
-            } else if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Q)) {
+            } else if consume_exact(i, Modifiers::COMMAND, Key::Q) {
                 Some(AppAction::Quit)
             } else {
                 None
