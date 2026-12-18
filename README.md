@@ -74,7 +74,9 @@ thesis folder to a USB stick and both work anywhere, offline.
 Apart from push, pull and fetch in source control (which run only when you
 click them), the app never uses the network. PDF rendering uses
 [hayro](https://github.com/LaurenzV/hayro) (pure Rust) and the fonts are
-bundled into the binary.
+bundled into the binary. UI text is set in
+[Nunito](https://github.com/googlefonts/nunito) (SIL Open Font License, see
+`assets/fonts/OFL-Nunito.txt`).
 
 The app is not code-signed: on another Mac, open it the first time with
 right-click → Open.

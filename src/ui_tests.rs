@@ -322,6 +322,7 @@ fn all_ui_glyphs_are_in_bundled_fonts() {
         }
     }
     let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
     let mut missing: Vec<char> = Vec::new();
     let mut out = ctx.run_ui(Default::default(), |ui| {
         missing = ui.ctx().fonts_mut(|f| {
