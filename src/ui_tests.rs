@@ -364,6 +364,7 @@ fn git_ui_flow() {
     let repo = ws(&h).git.repo.clone().unwrap();
     repo.set_identity("UI Test", "ui@example.invalid").unwrap();
     repo.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    repo.run(&["config", "core.autocrlf", "false"]).unwrap();
     let ctx = h.ctx.clone();
     h.state_mut().ws.as_mut().unwrap().git.refresh(&ctx);
     wait(&mut h, "changes", &|w| w.git.change_count() > 3 && w.git.identity.0.is_some());
