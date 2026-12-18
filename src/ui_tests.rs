@@ -342,6 +342,16 @@ fn ui_screenshots() {
     h.get_by_label("Write").click();
     step_until(&mut h, Duration::from_millis(500), |_| false);
     save(&mut h, "8-write-light");
+    // A narrow window: the toolbar's tools scroll instead of hiding under
+    // Wrap / Problems / PDF.
+    h.set_size(egui::vec2(1000.0, 700.0));
+    step_until(&mut h, Duration::from_millis(500), |_| false);
+    save(&mut h, "8-write-narrow");
+    h.set_size(egui::vec2(800.0, 700.0));
+    step_until(&mut h, Duration::from_millis(500), |_| false);
+    save(&mut h, "8-write-narrower");
+    h.set_size(egui::vec2(1500.0, 950.0));
+    step_until(&mut h, Duration::from_millis(300), |_| false);
 
     // New thesis: cloning from git.
     let mut d = crate::new_thesis::NewThesisDialog::new(&[]);
@@ -1344,6 +1354,62 @@ fn source_control_diff_opens_with_the_mouse() {
     let commit = h.get_by_label("Set up the thesis").rect();
     mouse_click(&mut h, commit.center());
     assert!(matches!(h.state().ws.as_ref().unwrap().git_ui.selection, Some(crate::git_view::GitSelection::Commit { .. })), "clicking a commit selects it");
+}
+
+#[test]
+fn editor_toolbar_scrolls_instead_of_overlapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    let rect = |h: &Harness<'static, ThesisApp>, label: &str| h.get_by_label(label).rect();
+    let wheel = |h: &mut Harness<'static, ThesisApp>, at: egui::Pos2| {
+        h.hover_at(at);
+        h.run_steps(2);
+        for _ in 0..15 {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -40.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            h.step();
+        }
+        h.run_steps(10);
+    };
+
+    // Narrow, without the file list: Wrap / Problems / PDF stay on the right,
+    // the tools between scroll.
+    h.state_mut().ws.as_mut().unwrap().show_files = false;
+    h.set_size(egui::vec2(1000.0, 700.0));
+    h.run_steps(5);
+    let compile = rect(&h, "Compile");
+    let wrap = rect(&h, "Wrap");
+    let pdf = rect(&h, "PDF");
+    assert!(compile.right() < wrap.left() && wrap.right() < pdf.left(), "Compile, then the toggles: {compile:?} {wrap:?} {pdf:?}");
+    let cite = rect(&h, "Cite");
+    assert!(cite.left() > compile.right() && cite.right() < wrap.left(), "the first tool shows: {cite:?}");
+    let snippets = rect(&h, "Snippets");
+    assert!(snippets.right() > wrap.left(), "too narrow for every tool here: {snippets:?}");
+    wheel(&mut h, cite.center());
+    let moved = rect(&h, "Snippets");
+    assert!(moved.left() < snippets.left() - 20.0, "the wheel scrolls the tools: {snippets:?} → {moved:?}");
+    assert_eq!(rect(&h, "Wrap"), wrap, "the toggles stay put");
+
+    // Narrower still, with the file list: even the toggles don't fit, so they
+    // scroll along after the tools. Nothing ever covers Compile.
+    h.state_mut().ws.as_mut().unwrap().show_files = true;
+    h.run_steps(5);
+    let compile = rect(&h, "Compile");
+    for label in ["Cite", "Wrap", "PDF"] {
+        let r = rect(&h, label);
+        assert!(r.left() > compile.right(), "{label} after Compile: {r:?} vs {compile:?}");
+    }
+    let pdf = rect(&h, "PDF");
+    assert!(rect(&h, "Wrap").left() > rect(&h, "Snippets").right() && pdf.left() > rect(&h, "Wrap").right(), "tools, then Wrap, Problems, PDF");
+    let cite = rect(&h, "Cite").center();
+    wheel(&mut h, cite);
+    assert!(rect(&h, "PDF").left() < pdf.left() - 20.0, "the wheel brings the toggles into view");
 }
 
 #[test]

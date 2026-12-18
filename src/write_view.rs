@@ -140,6 +140,42 @@ fn tree_ui(ui: &mut egui::Ui, nodes: &[FileNode], main: &str, active: Option<&st
     }
 }
 
+/// A row that scrolls sideways when it doesn't fit, with a fade on the
+/// edge where something is cut off, so it's clear there is more.
+fn tools_strip(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    // A plain mouse wheel scrolls it too, without holding Shift.
+    ui.style_mut().always_scroll_the_only_direction = true;
+    let out = egui::ScrollArea::horizontal()
+        .id_salt("editor-tools")
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+        // Left to right explicitly: `horizontal` would follow a right-to-left
+        // layout around it.
+        .show(ui, |ui| ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), add));
+    let (view, offset, content) = (out.inner_rect, out.state.clamped_offset().x, out.content_size.x);
+    let bg = ui.visuals().panel_fill;
+    if offset + view.width() < content - 1.0 {
+        fade(ui.painter(), egui::Rect::from_min_max(egui::pos2(view.right() - 28.0, view.top()), view.max), bg, false);
+    }
+    if offset > 1.0 {
+        fade(ui.painter(), egui::Rect::from_min_max(view.min, egui::pos2(view.left() + 28.0, view.bottom())), bg, true);
+    }
+}
+
+/// A horizontal fade from transparent to `color`: towards the right edge,
+/// or the left one when `left`.
+fn fade(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, left: bool) {
+    let clear = egui::Color32::TRANSPARENT;
+    let (l, r) = if left { (color, clear) } else { (clear, color) };
+    let mut mesh = egui::Mesh::default();
+    for (pos, c) in [(rect.left_top(), l), (rect.right_top(), r), (rect.right_bottom(), r), (rect.left_bottom(), l)] {
+        mesh.colored_vertex(pos, c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
 impl WsState {
     pub fn write_view(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
         if self.show_files {
@@ -171,43 +207,27 @@ impl WsState {
                     self.compile(ui.ctx());
                 }
                 ui.add_space(4.0);
-                let flat = |ui: &mut egui::Ui, text: &str, hint: &str| ui.add(egui::Button::new(text).frame_when_inactive(false)).on_hover_text(hint);
-                if flat(ui, "Cite", &crate::keymap::fill(ui.ctx(), "Insert a citation from the library ({key:insert-citation})")).clicked() {
-                    self.cite_picker = Some(String::new());
+                // Compile on the left and the toggles on the right; the tools get
+                // what is left, and scroll sideways when they don't fit (they used
+                // to be drawn under the toggles). When even the toggles don't fit,
+                // they scroll along after the tools.
+                let toggles_id = egui::Id::unique("editor-toggles-width");
+                let toggles_w: f32 = ui.data(|d| d.get_temp(toggles_id)).unwrap_or(200.0);
+                if ui.available_width() >= toggles_w + 60.0 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let w = ui.scope(|ui| self.toolbar_toggles(ui, cfg)).response.rect.width();
+                        ui.data_mut(|d| d.insert_temp(toggles_id, w));
+                        ui.add_space(4.0);
+                        tools_strip(ui, |ui| self.editor_tools(ui));
+                    });
+                } else {
+                    tools_strip(ui, |ui| {
+                        self.editor_tools(ui);
+                        ui.add_space(8.0);
+                        let w = ui.scope(|ui| self.toolbar_toggles(ui, cfg)).response.rect.width();
+                        ui.data_mut(|d| d.insert_temp(toggles_id, w));
+                    });
                 }
-                if flat(ui, "Show in PDF", &crate::keymap::fill(ui.ctx(), "Jump to the cursor position in the PDF ({key:show-in-pdf})")).clicked() {
-                    self.sync_to_pdf();
-                }
-                if flat(ui, "Find", &crate::keymap::fill(ui.ctx(), "Find and replace ({key:find})")).clicked() {
-                    self.editor.open_find();
-                }
-                let snip = flat(ui, "Snippets", "Insert a snippet of this thesis. Or type its trigger and press Tab.");
-                egui::Popup::menu(&snip).show(|ui| {
-                    ui.set_min_width(260.0);
-                    if self.editor.snippets.is_empty() {
-                        ui.weak("No snippets in this thesis yet.");
-                    }
-                    let list = self.editor.snippets.clone();
-                    for sn in list.iter().filter(|s| !s.trigger.is_empty()) {
-                        let label = if sn.description.is_empty() { sn.trigger.clone() } else { sn.description.clone() };
-                        if ui.add(egui::Button::new(label).shortcut_text(sn.trigger.as_str())).clicked() {
-                            self.editor.insert_snippet(sn);
-                            self.request_scan();
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("Manage snippets…").clicked() {
-                        self.view = crate::app::View::Settings;
-                        self.prefs.tab = crate::settings_view::SettingsTab::Snippets;
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.toggle_value(&mut self.show_preview, "PDF").on_hover_text("Show or hide the PDF preview");
-                    let n = self.last_outcome.as_ref().map(|o| o.diagnostics.len()).unwrap_or(0);
-                    let label = if n > 0 { format!("Problems {n}") } else { "Problems".to_string() };
-                    ui.toggle_value(&mut self.show_bottom, label).on_hover_text("Errors, warnings and the compile log");
-                    ui.toggle_value(&mut cfg.word_wrap, "Wrap").on_hover_text("Wrap long lines");
-                });
             });
             self.anchor(crate::tour::Anchor::Toolbar, toolbar.response.rect);
             ui.add_space(2.0);
@@ -224,6 +244,63 @@ impl WsState {
             }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
+    }
+
+    /// Wrap, Problems and PDF, in this order whichever way the layout runs.
+    fn toolbar_toggles(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
+        let n = self.last_outcome.as_ref().map(|o| o.diagnostics.len()).unwrap_or(0);
+        let label = if n > 0 { format!("Problems {n}") } else { "Problems".to_string() };
+        let mut toggles: [&mut dyn FnMut(&mut egui::Ui); 3] = [
+            &mut |ui| {
+                ui.toggle_value(&mut cfg.word_wrap, "Wrap").on_hover_text("Wrap long lines");
+            },
+            &mut |ui| {
+                ui.toggle_value(&mut self.show_bottom, label.as_str()).on_hover_text("Errors, warnings and the compile log");
+            },
+            &mut |ui| {
+                ui.toggle_value(&mut self.show_preview, "PDF").on_hover_text("Show or hide the PDF preview");
+            },
+        ];
+        if ui.layout().prefer_right_to_left() {
+            toggles.reverse();
+        }
+        for t in toggles {
+            t(ui);
+        }
+    }
+
+    /// Cite, Show in PDF, Find and Snippets, in the editor's toolbar.
+    fn editor_tools(&mut self, ui: &mut egui::Ui) {
+        let flat = |ui: &mut egui::Ui, text: &str, hint: &str| ui.add(egui::Button::new(text).frame_when_inactive(false)).on_hover_text(hint);
+        if flat(ui, "Cite", &crate::keymap::fill(ui.ctx(), "Insert a citation from the library ({key:insert-citation})")).clicked() {
+            self.cite_picker = Some(String::new());
+        }
+        if flat(ui, "Show in PDF", &crate::keymap::fill(ui.ctx(), "Jump to the cursor position in the PDF ({key:show-in-pdf})")).clicked() {
+            self.sync_to_pdf();
+        }
+        if flat(ui, "Find", &crate::keymap::fill(ui.ctx(), "Find and replace ({key:find})")).clicked() {
+            self.editor.open_find();
+        }
+        let snip = flat(ui, "Snippets", "Insert a snippet of this thesis. Or type its trigger and press Tab.");
+        egui::Popup::menu(&snip).show(|ui| {
+            ui.set_min_width(260.0);
+            if self.editor.snippets.is_empty() {
+                ui.weak("No snippets in this thesis yet.");
+            }
+            let list = self.editor.snippets.clone();
+            for sn in list.iter().filter(|s| !s.trigger.is_empty()) {
+                let label = if sn.description.is_empty() { sn.trigger.clone() } else { sn.description.clone() };
+                if ui.add(egui::Button::new(label).shortcut_text(sn.trigger.as_str())).clicked() {
+                    self.editor.insert_snippet(sn);
+                    self.request_scan();
+                }
+            }
+            ui.separator();
+            if ui.button("Manage snippets…").clicked() {
+                self.view = crate::app::View::Settings;
+                self.prefs.tab = crate::settings_view::SettingsTab::Snippets;
+            }
+        });
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
