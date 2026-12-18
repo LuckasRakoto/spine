@@ -1,6 +1,6 @@
 [package]
 name = "spine"
-version = "0.1.0-beta.4"
+version = "0.1.0-beta.5"
 edition = "2024"
 description = "Offline desktop app to write, compile and organise a LaTeX thesis"
 
