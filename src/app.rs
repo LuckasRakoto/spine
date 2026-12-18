@@ -155,8 +155,9 @@ pub struct WsState {
     pub show_bottom: bool,
     pub show_preview: bool,
     pub show_files: bool,
-    pub settings_tab: crate::settings_view::SettingsTab,
-    pub shortcuts_ui: crate::settings_view::ShortcutsUi,
+    /// Settings' tab, shortcut recording, AI usage, updates, spine command:
+    /// the app's, lent to the open thesis.
+    pub prefs: crate::settings_view::PrefsUi,
     pub preview: PdfViewer,
     pub synctex: Option<Synctex>,
     pub scan: ScanResult,
@@ -195,13 +196,8 @@ pub struct WsState {
     pub snippets_locked: Option<String>,
     /// Mirrors the AI preferences.
     pub ai: crate::ai::AiSettings,
-    pub ai_ui: crate::ai::AiUi,
     /// The AI overview being written, and for which paper (one at a time).
     pub ai_overview_job: Option<(u64, crate::ai::Job<crate::library::AiOverview>)>,
-    /// "Check for updates" in Settings > Help.
-    pub update_ui: crate::update::UpdateUi,
-    /// "Install the spine command" in Settings > Help.
-    pub cli_ui: crate::cli::CliUi,
     /// The file the last scan started from: rescan when it changes.
     pub scanned_root: String,
 }
@@ -242,8 +238,7 @@ impl WsState {
             show_bottom: false,
             show_preview: true,
             show_files: true,
-            settings_tab: Default::default(),
-            shortcuts_ui: Default::default(),
+            prefs: Default::default(),
             preview: PdfViewer::new(ctx, "thesis-preview"),
             synctex: None,
             scan: ScanResult::default(),
@@ -274,10 +269,7 @@ impl WsState {
             autosave_secs: cfg.autosave_secs,
             snippets_locked,
             ai: cfg.ai.clone(),
-            ai_ui: Default::default(),
             ai_overview_job: None,
-            update_ui: Default::default(),
-            cli_ui: Default::default(),
             scanned_root: String::new(),
             ws,
         };
@@ -351,14 +343,13 @@ impl WsState {
     }
 
     fn poll_ai(&mut self) {
-        self.ai_ui.poll();
-        self.update_ui.poll();
+        self.prefs.poll();
         let Some((id, job)) = &self.ai_overview_job else { return };
         let id = *id;
         let Some(result) = job.poll() else { return };
         self.ai_overview_job = None;
         // The usage shown in Settings is out of date now.
-        self.ai_ui.checked_key = None;
+        self.prefs.ai.checked_key = None;
         match result {
             Ok(overview) => {
                 let Some(p) = self.library.get_mut(id) else { return };
@@ -1095,16 +1086,13 @@ impl WsState {
     /// An update was installed: save everything, start the new version and
     /// quit. If saving fails, stay open so nothing is lost.
     fn finish_update(&mut self, ctx: &egui::Context) {
-        let Some(target) = self.update_ui.ready.take() else { return };
+        let Some(target) = self.prefs.update.ready.take() else { return };
         if !self.save_all() {
-            self.update_ui.install_error = Some("The update is installed, but some files couldn't be saved. Save them, then quit and reopen Spine.".into());
+            self.prefs.update.install_error = Some("The update is installed, but some files couldn't be saved. Save them, then quit and reopen Spine.".into());
             return;
         }
         self.save_library_now();
-        match crate::update::relaunch(&target) {
-            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Err(e) => self.update_ui.install_error = Some(format!("The update is installed: quit and reopen Spine to use it. ({e})")),
-        }
+        restart_into(ctx, &mut self.prefs, &target);
     }
 
     fn save_form(&mut self, form: BibForm) {
@@ -1155,6 +1143,10 @@ pub struct ThesisApp {
     config_path: PathBuf,
     pub(crate) ws: Option<WsState>,
     pub(crate) new_dialog: Option<crate::new_thesis::NewThesisDialog>,
+    /// Settings state while no thesis is open (the open thesis holds it otherwise).
+    pub(crate) prefs: crate::settings_view::PrefsUi,
+    /// The welcome screen shows Settings instead of New / Open.
+    pub(crate) welcome_settings: bool,
     toasts: Toasts,
     close_dialog: bool,
     allow_close: bool,
@@ -1179,6 +1171,8 @@ impl ThesisApp {
             config_path,
             ws: None,
             new_dialog: None,
+            prefs: Default::default(),
+            welcome_settings: false,
             toasts: Toasts::default(),
             close_dialog: false,
             keymap: Default::default(),
@@ -1205,7 +1199,7 @@ impl ThesisApp {
 
     /// Open the thesis at `path`, closing (and saving) the current one only
     /// once the new one could be read.
-    fn open_workspace(&mut self, ctx: &egui::Context, path: &Path) {
+    pub(crate) fn open_workspace(&mut self, ctx: &egui::Context, path: &Path) {
         if let Some(cur) = &self.ws
             && crate::fsutil::canonicalize(path).ok().as_deref() == Some(cur.ws.root.as_path())
         {
@@ -1222,11 +1216,15 @@ impl ThesisApp {
         self.config.push_recent(&ws.root);
         self.save_config();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Spine", ws.name())));
-        self.ws = Some(WsState::new(ctx, ws, &self.config));
+        let mut state = WsState::new(ctx, ws, &self.config);
+        state.prefs = std::mem::take(&mut self.prefs);
+        self.welcome_settings = false;
+        self.ws = Some(state);
     }
 
     fn close_workspace(&mut self, ctx: &egui::Context) {
         let Some(mut ws) = self.ws.take() else { return };
+        self.prefs = std::mem::take(&mut ws.prefs);
         ws.save_all();
         ws.cancel_compile();
         ws.save_library_now();
@@ -1324,6 +1322,12 @@ impl ThesisApp {
                     });
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    if self.welcome_settings && icons::sidebar_button(ui, Icon::Close, false, "Close settings", "Back to New thesis and Open").clicked() {
+                        self.welcome_settings = false;
+                    }
+                    if icons::sidebar_button(ui, Icon::Settings, self.welcome_settings, "Settings", "Personalization, editor, shortcuts, AI and help").clicked() {
+                        self.welcome_settings = !self.welcome_settings;
+                    }
                     let dark = ui.visuals().dark_mode;
                     let (icon, title) = if dark { (Icon::Sun, "Light mode") } else { (Icon::Moon, "Dark mode") };
                     if icons::sidebar_button(ui, icon, false, title, "Switch the colour theme").clicked() {
@@ -1331,6 +1335,10 @@ impl ThesisApp {
                     }
                 });
             });
+        if self.welcome_settings {
+            self.prefs.app_settings_view(ui, &mut self.config, &mut self.toasts);
+            return action;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             let width = 640.0_f32.min(ui.available_width() - 32.0);
             ui.add_space((ui.available_height() * 0.12).min(90.0));
@@ -1463,13 +1471,24 @@ impl eframe::App for ThesisApp {
             self.keymap = (self.config.keybindings.clone(), crate::keymap::Keymap::from_overrides(&self.config.keybindings));
         }
         crate::keymap::install(&ctx, &self.keymap.1);
-        let capturing = self.ws.as_mut().is_some_and(|w| w.capturing_shortcut());
+        let capturing = match &mut self.ws {
+            Some(w) => w.prefs.capturing_shortcut(w.view == View::Settings),
+            None => self.prefs.capturing_shortcut(self.welcome_settings),
+        };
         crate::keymap::set_capturing(&ctx, capturing);
         self.handle_close_request(&ctx);
         let before = self.config.clone();
         let shortcut = self.global_shortcuts(&ctx);
         let action = match &mut self.ws {
-            None => self.welcome_ui(ui),
+            None => {
+                self.prefs.poll();
+                let action = self.welcome_ui(ui);
+                // An update installed from the welcome screen: nothing to save.
+                if let Some(target) = self.prefs.update.ready.take() {
+                    restart_into(&ctx, &mut self.prefs, &target);
+                }
+                action
+            }
             Some(ws) => ws.ui(ui, &mut self.config),
         };
         if self.config != before {
@@ -1490,6 +1509,14 @@ impl eframe::App for ThesisApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shutdown();
+    }
+}
+
+/// Start the updated app and close this one.
+fn restart_into(ctx: &egui::Context, prefs: &mut crate::settings_view::PrefsUi, target: &crate::update::Target) {
+    match crate::update::relaunch(target) {
+        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Err(e) => prefs.update.install_error = Some(format!("The update is installed: quit and reopen Spine to use it. ({e})")),
     }
 }
 

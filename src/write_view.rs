@@ -198,7 +198,7 @@ impl WsState {
                     ui.separator();
                     if ui.button("Manage snippets…").clicked() {
                         self.view = crate::app::View::Settings;
-                        self.settings_tab = crate::settings_view::SettingsTab::Snippets;
+                        self.prefs.tab = crate::settings_view::SettingsTab::Snippets;
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

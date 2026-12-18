@@ -310,11 +310,11 @@ fn ui_screenshots() {
         let w = h.state_mut().ws.as_mut().unwrap();
         w.editor.snippets = crate::snippets::examples();
         w.view = crate::app::View::Settings;
-        w.settings_tab = crate::settings_view::SettingsTab::Snippets;
+        w.prefs.tab = crate::settings_view::SettingsTab::Snippets;
     }
     step_until(&mut h, Duration::from_millis(200), |_| false);
     save(&mut h, "14-snippets");
-    h.state_mut().ws.as_mut().unwrap().settings_tab = crate::settings_view::SettingsTab::Help;
+    h.state_mut().ws.as_mut().unwrap().prefs.tab = crate::settings_view::SettingsTab::Help;
     step_until(&mut h, Duration::from_millis(200), |_| false);
     save(&mut h, "15-help");
 
@@ -323,12 +323,12 @@ fn ui_screenshots() {
     {
         let w = h.state_mut().ws.as_mut().unwrap();
         w.view = crate::app::View::Settings;
-        w.settings_tab = crate::settings_view::SettingsTab::Shortcuts;
-        w.shortcuts_ui.capture = Some(crate::keymap::Command::FindNext);
+        w.prefs.tab = crate::settings_view::SettingsTab::Shortcuts;
+        w.prefs.shortcuts.capture = Some(crate::keymap::Command::FindNext);
     }
     step_until(&mut h, Duration::from_millis(200), |_| false);
     save(&mut h, "13-shortcuts");
-    h.state_mut().ws.as_mut().unwrap().shortcuts_ui.capture = None;
+    h.state_mut().ws.as_mut().unwrap().prefs.shortcuts.capture = None;
     h.state_mut().config.keybindings.clear();
     step_until(&mut h, Duration::from_millis(100), |_| false);
 
@@ -351,6 +351,14 @@ fn ui_screenshots() {
     h.state_mut().new_dialog = Some(d);
     step_until(&mut h, Duration::from_millis(300), |_| false);
     save(&mut h, "9-new-thesis-clone");
+    h.state_mut().new_dialog = None;
+
+    // Settings from the welcome screen, with no thesis open.
+    h.state_mut().ws = None;
+    h.state_mut().welcome_settings = true;
+    h.state_mut().prefs.tab = crate::settings_view::SettingsTab::Help;
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "9-welcome-settings");
 }
 
 /// Every non-ASCII character in UI strings must be drawable by the bundled
@@ -1220,7 +1228,7 @@ fn main_file_can_be_the_open_file() {
     {
         let w = h.state_mut().ws.as_mut().unwrap();
         w.view = crate::app::View::Settings;
-        w.settings_tab = crate::settings_view::SettingsTab::Thesis;
+        w.prefs.tab = crate::settings_view::SettingsTab::Thesis;
     }
     h.run_steps(2);
     // The dropdown shows the choice as its value.
@@ -1293,6 +1301,58 @@ fn typing_past_the_edge_starts_a_new_line() {
     // (The last line ends with the space typed last.)
     let stray: Vec<_> = lines[..lines.len() - 1].iter().filter(|l| l.starts_with(' ') || l.ends_with(' ')).collect();
     assert!(stray.is_empty() && !lines[lines.len() - 1].starts_with(' '), "no stray spaces at the breaks: {lines:?}");
+}
+
+#[test]
+fn settings_from_the_welcome_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let cfg = dir.path().join("config.json");
+    crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, tour_seen: true, ..Default::default() }.save(&cfg).unwrap();
+    let cfg2 = cfg.clone();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| ThesisApp::with_config(cc, cfg2, None));
+    h.run_steps(2);
+    assert!(h.state().ws.is_none(), "welcome screen");
+
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    assert!(h.state().welcome_settings);
+    // Only the settings for every thesis: a thesis's own need one open.
+    assert_eq!(h.query_all_by_label("Personalization").count(), 2, "the tab, and its page");
+    for tab in ["Thesis", "Compiler", "Snippets"] {
+        assert!(h.query_by_label(tab).is_none(), "{tab} needs a thesis");
+    }
+    h.get_by_label("Editor").click();
+    h.run_steps(2);
+    assert!(h.state().config.show_line_numbers);
+    h.get_by_label("Show line numbers").click();
+    h.run_steps(2);
+    assert!(!h.state().config.show_line_numbers);
+    assert!(!crate::config::AppConfig::load(&cfg).show_line_numbers, "saved");
+    // Help, without a thesis: no tour, but updates and the spine command.
+    h.get_by_label("Help").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Take the tour").is_none());
+    h.get_by_label_contains("You have Spine");
+
+    // Back to New / Open.
+    h.get_by_label("Close settings").click();
+    h.run_steps(2);
+    assert!(!h.state().welcome_settings);
+    h.get_by_label("New thesis…");
+
+    // Opening a thesis takes the settings state along: Help is still the tab.
+    h.state_mut().open_workspace(&egui::Context::default(), &root);
+    h.run_steps(2);
+    let w = h.state_mut().ws.as_mut().expect("thesis opened");
+    assert_eq!(w.prefs.tab, crate::settings_view::SettingsTab::Help);
+    assert!(!w.editor.line_numbers, "the editor uses the setting");
+    w.view = crate::app::View::Settings;
+    h.run_steps(2);
+    h.get_by_label("Take the tour");
+    h.get_by_label("Thesis").click();
+    h.run_steps(2);
+    h.get_by_label("Main file");
 }
 
 #[test]
