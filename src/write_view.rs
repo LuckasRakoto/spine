@@ -54,7 +54,7 @@ impl WsState {
         }
         if self.show_preview {
             let default_w = ui.available_width() * 0.45;
-            egui::Panel::right("pdf-preview").resizable(true).default_size(default_w).min_size(200.0).show(ui, |ui| {
+            let preview = egui::Panel::right("pdf-preview").resizable(true).default_size(default_w).min_size(200.0).show(ui, |ui| {
                 let r = self.preview.show(ui, None);
                 if let Some((page, x, y)) = r.sync_click {
                     self.sync_from_pdf(page, x, y);
@@ -63,9 +63,10 @@ impl WsState {
                     ui.weak("Compile (⌘B) to see the PDF here. ⌘-click in the PDF jumps to the source.");
                 }
             });
+            self.anchor(crate::tour::Anchor::Preview, preview.response.rect);
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
+        let central = egui::CentralPanel::default().show(ui, |ui| {
+            let toolbar = ui.horizontal(|ui| {
                 if self.job.is_some() {
                     if icons::accent_button(ui, Icon::Stop, "Stop").on_hover_text("Cancel the running compile").clicked() {
                         self.cancel_compile();
@@ -92,6 +93,7 @@ impl WsState {
                     ui.toggle_value(&mut cfg.word_wrap, "Wrap").on_hover_text("Wrap long lines");
                 });
             });
+            self.anchor(crate::tour::Anchor::Toolbar, toolbar.response.rect);
             ui.add_space(2.0);
             let dark = ui.visuals().dark_mode;
             let r = self.editor.show(ui, dark, &self.completions);
@@ -99,10 +101,11 @@ impl WsState {
                 self.request_scan();
             }
         });
+        self.anchor(crate::tour::Anchor::Editor, central.response.rect);
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("project-panel").resizable(true).default_size(230.0).min_size(150.0).show(ui, |ui| {
+        let panel = egui::Panel::left("project-panel").resizable(true).default_size(230.0).min_size(150.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
@@ -115,6 +118,7 @@ impl WsState {
                 LeftTab::Todos => self.todos_tab(ui),
             }
         });
+        self.anchor(crate::tour::Anchor::Files, panel.response.rect);
     }
 
     fn files_tab(&mut self, ui: &mut egui::Ui) {

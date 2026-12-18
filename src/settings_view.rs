@@ -15,11 +15,18 @@ pub enum SettingsTab {
     Thesis,
     Compiler,
     Shortcuts,
+    Help,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 5] =
-        [SettingsTab::Personalization, SettingsTab::Editor, SettingsTab::Thesis, SettingsTab::Compiler, SettingsTab::Shortcuts];
+    pub const ALL: [SettingsTab; 6] = [
+        SettingsTab::Personalization,
+        SettingsTab::Editor,
+        SettingsTab::Thesis,
+        SettingsTab::Compiler,
+        SettingsTab::Shortcuts,
+        SettingsTab::Help,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -28,6 +35,7 @@ impl SettingsTab {
             SettingsTab::Thesis => "Thesis",
             SettingsTab::Compiler => "Compiler",
             SettingsTab::Shortcuts => "Shortcuts",
+            SettingsTab::Help => "Help",
         }
     }
 }
@@ -118,6 +126,25 @@ impl WsState {
                 match self.settings_tab {
                     SettingsTab::Personalization => personalization(ui, cfg),
                     SettingsTab::Editor => editor_settings(ui, cfg),
+                    SettingsTab::Help => {
+                        section_title(ui, "Help", "Find your way around the app.");
+                        ui.label(egui::RichText::new("Guided tour").strong());
+                        ui.label(egui::RichText::new("A short walk through the editor, the library, source control and settings, pointing at each part of the window.").color(p.muted));
+                        ui.add_space(6.0);
+                        if crate::icons::accent_button(ui, crate::icons::Icon::Help, "Take the tour").clicked() {
+                            self.start_tour();
+                        }
+                        ui.add_space(16.0);
+                        ui.label(egui::RichText::new("Good to know").strong());
+                        for tip in [
+                            "Everything works offline. Only Push, Pull and Fetch in source control use the network.",
+                            "Drop a PDF onto the window to add a paper, or a .bib file to import its entries.",
+                            "Hover any icon in the sidebar to see what it does.",
+                            "Your notes, highlights and the library live in the thesis folder (.thesis/), so they travel with it.",
+                        ] {
+                            ui.label(format!("•  {tip}"));
+                        }
+                    }
                     SettingsTab::Thesis => {
         section_title(ui, "Thesis", "Files of the thesis that is open.");
         egui::Grid::new("ws-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {

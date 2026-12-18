@@ -23,6 +23,7 @@ mod settings_view;
 mod synctex;
 mod texscan;
 mod theme;
+mod tour;
 #[cfg(test)]
 mod ui_tests;
 mod workspace;

@@ -17,6 +17,8 @@ pub struct AppConfig {
     pub recent_workspaces: Vec<PathBuf>,
     pub last_workspace: Option<PathBuf>,
     pub theme: crate::theme::ThemeChoice,
+    /// The guided tour was finished or skipped.
+    pub tour_seen: bool,
     pub editor_font_size: f32,
     pub ui_zoom: f32,
     pub word_wrap: bool,
@@ -29,6 +31,7 @@ impl Default for AppConfig {
             recent_workspaces: Vec::new(),
             last_workspace: None,
             theme: crate::theme::ThemeChoice::System,
+            tour_seen: false,
             editor_font_size: 14.0,
             ui_zoom: 1.0,
             word_wrap: true,

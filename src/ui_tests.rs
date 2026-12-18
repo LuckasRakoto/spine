@@ -73,8 +73,11 @@ fn harness(dir: &Path, root: PathBuf) -> Harness<'static, ThesisApp> {
 }
 
 fn harness_with_theme(dir: &Path, root: PathBuf, theme: crate::theme::ThemeChoice) -> Harness<'static, ThesisApp> {
+    harness_with(dir, root, crate::config::AppConfig { theme, tour_seen: true, ..Default::default() })
+}
+
+fn harness_with(dir: &Path, root: PathBuf, config: crate::config::AppConfig) -> Harness<'static, ThesisApp> {
     let cfg = dir.join("config.json");
-    let config = crate::config::AppConfig { theme, ..Default::default() };
     config.save(&cfg).unwrap();
     Harness::builder()
         .with_size(egui::vec2(1500.0, 950.0))
@@ -214,6 +217,38 @@ fn ui_screenshots() {
     step_until(&mut h, Duration::from_millis(300), |_| false);
     save(&mut h, "5-settings");
 
+    // Source control with a commit and a diff.
+    if crate::git::find_git().is_some() {
+        let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+        let bin = crate::git::find_git().unwrap();
+        let g = crate::git::Git::init(bin.clone(), &root).unwrap();
+        g.set_identity("A. Student", "student@example.invalid").unwrap();
+        g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+        g.commit("Set up the thesis", true).unwrap();
+        std::fs::write(root.join("chapters/methods.tex"), "\\chapter{Methods}\n\\label{ch:methods}\nWe train a small transformer.\n").unwrap();
+        g.stage(&["chapters/methods.tex".into()]).unwrap();
+        std::fs::write(root.join("chapters/results.tex"), "\\chapter{Results}\nAccuracy improves by 3 points.\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "ideas\n").unwrap();
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.git = crate::git::GitState::new(&root);
+        h.get_by_label("Source control").click();
+        step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.git.change_count() == 3));
+        h.get_by_label("chapters/methods.tex").click();
+        step_until(&mut h, Duration::from_secs(3), |a| a.ws.as_ref().is_some_and(|w| w.git_ui.diff.is_some()));
+        h.state_mut().ws.as_mut().unwrap().git_ui.message = "Describe the method".into();
+        step_until(&mut h, Duration::from_millis(300), |_| false);
+        save(&mut h, "9-source-control");
+    }
+
+    // A tour step.
+    let w = h.state_mut().ws.as_mut().unwrap();
+    w.tour = Some(crate::tour::Tour { step: 3 });
+    w.view = View::Write;
+    step_until(&mut h, Duration::from_millis(400), |_| false);
+    save(&mut h, "10-tour");
+    h.state_mut().ws.as_mut().unwrap().tour = None;
+    step_until(&mut h, Duration::from_millis(100), |_| false);
+
     // The same screens in light mode.
     h.get_by_label("Light mode").click();
     step_until(&mut h, Duration::from_millis(300), |_| false);
@@ -333,4 +368,54 @@ fn git_ui_flow() {
     assert_eq!(std::fs::read_to_string(&intro).unwrap(), original);
     let branches = repo.run(&["branch", "--list", "backup/*"]).unwrap();
     assert!(branches.contains("backup/before-rollback-"), "backup branch kept: {branches}");
+}
+
+/// The tour starts on first launch, every step highlights something that
+/// is really on screen, and it can be replayed from Settings.
+#[test]
+fn guided_tour_walkthrough() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness_with(dir.path(), root, crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, ..Default::default() });
+    h.run_steps(3);
+    assert!(h.state().ws.as_ref().unwrap().tour.is_some(), "tour starts on first launch");
+    h.get_by_label("Start tour").click();
+    h.run_steps(3);
+    let steps = crate::tour::STEPS;
+    for i in 1..steps.len() {
+        let w = h.state().ws.as_ref().unwrap();
+        assert_eq!(w.tour.as_ref().unwrap().step, i);
+        let step = &steps[i];
+        assert_eq!(Some(w.view), step.view, "step {i} ({}) shows its view", step.title);
+        if let Some(a) = step.anchor {
+            let r = w.anchors.get(&a).unwrap_or_else(|| panic!("step {i} ({}): {a:?} is not on screen", step.title));
+            assert!(r.width() > 10.0 && r.height() > 10.0, "{a:?} has a size");
+        }
+        // Clicks outside the card are swallowed while the tour runs.
+        if i == 1 {
+            h.get_by_label("Library").click();
+            h.run_steps(2);
+            assert_eq!(h.state().ws.as_ref().unwrap().view, View::Write);
+        }
+        let label = if i + 1 == steps.len() { "Finish" } else { "Next" };
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    }
+    assert!(h.state().ws.as_ref().unwrap().tour.is_none());
+    assert!(h.state().config.tour_seen, "finishing is remembered");
+
+    // Replay from Settings → Help; Escape skips.
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    h.get_by_label("Help").click();
+    h.run_steps(2);
+    h.get_by_label("Take the tour").click();
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().tour.is_some());
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().tour.as_ref().unwrap().step, 1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().tour.is_none());
 }

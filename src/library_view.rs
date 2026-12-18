@@ -120,10 +120,10 @@ impl WsState {
         egui::Panel::left("paper-list").resizable(true).default_size(360.0).min_size(240.0).show(ui, |ui| {
             self.paper_list(ui);
         });
-        egui::CentralPanel::default().show(ui, |ui| {
+        let central = egui::CentralPanel::default().show(ui, |ui| {
             let Some(id) = self.lib_ui.selected.filter(|id| self.library.get(*id).is_some()) else {
                 ui.centered_and_justified(|ui| {
-                    ui.weak("Select a paper, or add one with “➕ Add paper” (Shift+⌘N).\nYou can also drop PDF or .bib files onto the window.");
+                    ui.weak("Select a paper, or add one with “Add paper” (Shift+⌘N).\nYou can also drop PDF or .bib files onto the window.");
                 });
                 return;
             };
@@ -134,12 +134,15 @@ impl WsState {
                 PaperTab::Reader => self.paper_reader(ui, id),
             }
         });
+        self.anchor(crate::tour::Anchor::PaperDetails, central.response.rect);
         self.delete_dialog(ui.ctx());
     }
 
     fn paper_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("➕ Add paper").on_hover_text("Shift+⌘N").clicked() {
+            let add = crate::icons::accent_button(ui, crate::icons::Icon::Plus, "Add paper").on_hover_text("Shift+⌘N");
+            self.anchor(crate::tour::Anchor::AddPaper, add.rect);
+            if add.clicked() {
                 self.form = Some(BibForm::new_paper());
             }
             if ui.button("Import .bib…").clicked()

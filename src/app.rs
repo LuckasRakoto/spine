@@ -6,6 +6,7 @@ use crate::compiler::{self, CompileEvent, CompileJob, CompileOutcome, Toolchain}
 use crate::config::{self, AppConfig};
 use crate::editor::{Completions, Editor};
 use crate::icons::{self, Icon};
+use crate::tour::Anchor;
 use crate::library::Library;
 use crate::library_view::LibraryUi;
 use crate::logparse::Severity;
@@ -130,6 +131,8 @@ pub struct WsState {
     pub cite_picker: Option<String>,
     pub git: crate::git::GitState,
     pub git_ui: crate::git_view::GitUi,
+    pub anchors: crate::tour::Anchors,
+    pub tour: Option<crate::tour::Tour>,
 }
 
 impl WsState {
@@ -177,6 +180,8 @@ impl WsState {
             cite_picker: None,
             git: crate::git::GitState::new(&ws.root),
             git_ui: Default::default(),
+            anchors: Default::default(),
+            tour: None,
             ws,
         };
         s.sync_bib_on_open();
@@ -529,6 +534,7 @@ impl WsState {
                     "Write",
                     "Editor, outline and PDF preview · ⌘1\nClick again to show or hide the files panel",
                 );
+                self.anchor(Anchor::SidebarWrite, write.rect);
                 if write.clicked() {
                     if self.view == View::Write {
                         self.show_files = !self.show_files;
@@ -542,6 +548,7 @@ impl WsState {
                     "Library",
                     &format!("{} papers, notes and annotations · ⌘2", self.library.papers.len()),
                 );
+                self.anchor(Anchor::SidebarLibrary, library.rect);
                 if library.clicked() {
                     self.view = View::Library;
                 }
@@ -555,6 +562,7 @@ impl WsState {
                 };
                 let git = icons::sidebar_button(ui, Icon::Git, self.view == View::Git, "Source control", &desc);
                 icons::badge(ui, git.rect, changes);
+                self.anchor(Anchor::SidebarGit, git.rect);
                 if git.clicked() {
                     self.view = View::Git;
                     self.git.refresh(ui.ctx());
@@ -564,23 +572,70 @@ impl WsState {
                 if icons::sidebar_button(ui, Icon::Folder, false, "Switch thesis", &format!("Close “{}” and open another", self.ws.name())).clicked() {
                     *action = Some(AppAction::CloseWorkspace);
                 }
-                if icons::sidebar_button(ui, Icon::Settings, self.view == View::Settings, "Settings", "Personalization, thesis and compiler").clicked() {
+                let settings = icons::sidebar_button(ui, Icon::Settings, self.view == View::Settings, "Settings", "Personalization, thesis, compiler and help");
+                self.anchor(Anchor::SidebarSettings, settings.rect);
+                if settings.clicked() {
                     self.view = View::Settings;
                 }
                 let dark = ui.visuals().dark_mode;
                 let (icon, title) = if dark { (Icon::Sun, "Light mode") } else { (Icon::Moon, "Dark mode") };
-                if icons::sidebar_button(ui, icon, false, title, "Switch the colour theme").clicked() {
+                let toggle = icons::sidebar_button(ui, icon, false, title, "Switch the colour theme");
+                self.anchor(Anchor::SidebarTheme, toggle.rect);
+                if toggle.clicked() {
                     cfg.theme = crate::theme::ThemeChoice::toggled(ui.ctx().theme());
                 }
             });
         });
     }
 
+    /// Remember where a part of the interface is drawn, for the tour.
+    pub fn anchor(&mut self, anchor: Anchor, rect: egui::Rect) {
+        self.anchors.insert(anchor, rect);
+    }
+
+    pub fn start_tour(&mut self) {
+        self.tour = Some(crate::tour::Tour::default());
+        self.apply_tour_step();
+    }
+
+    /// Show what the current tour step talks about.
+    fn apply_tour_step(&mut self) {
+        let Some(t) = &self.tour else { return };
+        let step = t.current();
+        if let Some(v) = step.view {
+            self.view = v;
+        }
+        match step.anchor {
+            Some(Anchor::Files) => self.show_files = true,
+            Some(Anchor::Preview) => self.show_preview = true,
+            Some(Anchor::PaperDetails) if self.lib_ui.selected.is_none() => {
+                self.lib_ui.selected = self.library.papers.first().map(|p| p.id);
+                self.lib_ui.tab = Default::default();
+            }
+            _ => {}
+        }
+    }
+
+    fn run_tour(&mut self, ctx: &egui::Context, cfg: &mut AppConfig) {
+        if self.tour.is_none() && !cfg.tour_seen && self.form.is_none() {
+            self.start_tour();
+        }
+        let Some(tour) = &mut self.tour else { return };
+        match crate::tour::show(ctx, tour, &self.anchors) {
+            Some(crate::tour::TourEvent::Moved) => self.apply_tour_step(),
+            Some(crate::tour::TourEvent::Finished | crate::tour::TourEvent::Skipped) => {
+                self.tour = None;
+                cfg.tour_seen = true;
+            }
+            None => {}
+        }
+    }
+
     /// Slim status line at the bottom of the window.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let p = crate::theme::current(ui);
         let frame = egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(12, 3));
-        egui::Panel::bottom("status-bar").resizable(false).exact_size(24.0).frame(frame).show_separator_line(false).show(ui, |ui| {
+        let bar = egui::Panel::bottom("status-bar").resizable(false).exact_size(24.0).frame(frame).show_separator_line(false).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let small = |t: String| egui::RichText::new(t).small().color(p.muted);
                 ui.label(small(self.ws.name()));
@@ -603,6 +658,7 @@ impl WsState {
                 });
             });
         });
+        self.anchor(Anchor::StatusBar, bar.response.rect);
     }
 
     fn cite_picker(&mut self, ctx: &egui::Context) {
@@ -715,6 +771,7 @@ impl WsState {
         self.shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
         let mut action = None;
+        self.anchors.clear();
         self.sidebar(ui, cfg, &mut action);
         self.status_bar(ui);
         match self.view {
@@ -733,6 +790,7 @@ impl WsState {
         self.cite_picker(&ctx);
         self.close_tab_dialog(&ctx);
         self.toasts.show(&ctx);
+        self.run_tour(&ctx, cfg);
         action
     }
 
