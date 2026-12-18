@@ -24,6 +24,9 @@ pub const LEGACY_META_DIR: &str = ".thesis";
 pub struct WorkspaceSettings {
     /// Main LaTeX file relative to the root.
     pub main_file: String,
+    /// Compile the open .tex file instead, when it is a whole document
+    /// (has \documentclass); the main file otherwise.
+    pub compile_open_file: bool,
     /// Generated bibliography file relative to the root.
     pub bib_file: String,
     /// Folder for attached paper PDFs relative to the root.
@@ -35,6 +38,7 @@ impl Default for WorkspaceSettings {
     fn default() -> Self {
         Self {
             main_file: "main.tex".into(),
+            compile_open_file: false,
             bib_file: "references.bib".into(),
             papers_dir: "papers".into(),
             compile: CompileSettings::default(),

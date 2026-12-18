@@ -1164,3 +1164,55 @@ fn file_tree_context_menu() {
     assert!(root.join("chapters/intro.tex").is_file());
     assert!(h.state().ws.as_ref().unwrap().file_dialog.is_none());
 }
+
+/// Settings > Thesis > Main file > "Open file": compiles start from the
+/// open file when it is a whole document, from the main file otherwise.
+#[test]
+fn main_file_can_be_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("poster.tex"), "% A poster\n\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n").unwrap();
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.view = crate::app::View::Settings;
+        w.settings_tab = crate::settings_view::SettingsTab::Thesis;
+    }
+    h.run_steps(2);
+    // The dropdown shows the choice as its value.
+    h.get_by_value("main.tex").click();
+    h.run_steps(2);
+    // "Open file" is the first choice.
+    h.get_by_label("Open file").click();
+    h.run_steps(2);
+    let w = h.state().ws.as_ref().unwrap();
+    assert!(w.ws.settings.compile_open_file);
+    assert!(h.query_by_value("Open file (else main.tex)").is_some(), "the choice shows, with its fallback");
+    let saved = std::fs::read_to_string(w.ws.meta_dir().join("settings.json")).unwrap();
+    assert!(saved.contains("\"compile_open_file\": true"), "saved with the thesis");
+
+    // A chapter alone isn't a document: the main file is compiled.
+    let root = w.ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("chapters/introduction.tex"), None);
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().root_file(), "main.tex");
+    // A whole document is, and the outline follows it.
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("poster.tex"), None);
+    assert!(step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.scanned_root == "poster.tex")));
+    assert_eq!(h.state().ws.as_ref().unwrap().root_file(), "poster.tex");
+
+    // Choosing a file again turns "Open file" off.
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.view = crate::app::View::Settings;
+    }
+    h.run_steps(2);
+    h.get_by_value("Open file (else main.tex)").click();
+    h.run_steps(2);
+    h.get_by_label("poster.tex").click();
+    h.run_steps(2);
+    let s = &h.state().ws.as_ref().unwrap().ws.settings;
+    assert!(!s.compile_open_file);
+    assert_eq!(s.main_file, "poster.tex");
+}

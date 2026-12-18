@@ -336,6 +336,7 @@ impl WsState {
             }
             TreeAction::SetMain(rel) => {
                 self.ws.settings.main_file = rel;
+                self.ws.settings.compile_open_file = false;
                 let _ = self.ws.save_settings();
                 self.request_scan();
             }

@@ -202,6 +202,8 @@ pub struct WsState {
     pub update_ui: crate::update::UpdateUi,
     /// "Install the spine command" in Settings > Help.
     pub cli_ui: crate::cli::CliUi,
+    /// The file the last scan started from: rescan when it changes.
+    pub scanned_root: String,
 }
 
 impl WsState {
@@ -276,6 +278,7 @@ impl WsState {
             ai_overview_job: None,
             update_ui: Default::default(),
             cli_ui: Default::default(),
+            scanned_root: String::new(),
             ws,
         };
         s.editor.snippets = snippets;
@@ -287,7 +290,7 @@ impl WsState {
                 s.toasts.error(e);
             }
         }
-        let stem = Path::new(&s.ws.settings.main_file).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = Path::new(&s.root_file()).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
         let pdf = s.ws.out_dir().join(format!("{stem}.pdf"));
         if pdf.is_file() {
             s.preview.load(&pdf);
@@ -397,7 +400,9 @@ impl WsState {
     fn rescan(&mut self) {
         let editor = &self.editor;
         let read = |p: &Path| editor.text_of(p).map(String::from).or_else(|| std::fs::read_to_string(p).ok());
-        self.scan = texscan::scan_document(&self.ws.root, &self.ws.main_path(), &read);
+        let root = self.ws.root.join(self.root_file());
+        self.scan = texscan::scan_document(&self.ws.root, &root, &read);
+        self.scanned_root = self.root_file();
         self.scan_requested = None;
         self.last_scan = Instant::now();
         self.completions_stale = true;
@@ -499,7 +504,7 @@ impl WsState {
         self.compile_log.push(format!("Using {}", pipeline.describe()));
         let req = compiler::CompileRequest {
             root: self.ws.root.clone(),
-            main: self.ws.settings.main_file.clone(),
+            main: self.root_file(),
             settings,
             pipeline,
         };
@@ -571,6 +576,10 @@ impl WsState {
         }
         self.poll_git(ctx);
         self.poll_ai();
+        // With "Open file", switching tabs can change what the outline is of.
+        if self.ws.settings.compile_open_file && self.scan_requested.is_none() && self.root_file() != self.scanned_root {
+            self.request_scan();
+        }
         self.tick_boards(ctx);
         let now = Instant::now();
         // Autosave editor buffers.
@@ -834,9 +843,24 @@ impl WsState {
 
     /// The compiled PDF of the main file, if there is one.
     pub fn compiled_pdf(&self) -> Option<PathBuf> {
-        let stem = Path::new(&self.ws.settings.main_file).file_stem()?.to_string_lossy().into_owned();
+        let stem = Path::new(&self.root_file()).file_stem()?.to_string_lossy().into_owned();
         let pdf = self.ws.out_dir().join(format!("{stem}.pdf"));
         pdf.is_file().then_some(pdf)
+    }
+
+    /// The file compiles, the PDF and the outline start from: the main
+    /// file, or with "Open file" the open .tex file when it is a whole
+    /// document (a chapter on its own wouldn't compile).
+    pub fn root_file(&self) -> String {
+        if self.ws.settings.compile_open_file
+            && let Some(d) = self.editor.active_doc()
+            && d.rel.ends_with(".tex")
+            && !Path::new(&d.rel).is_absolute()
+            && is_whole_document(&d.text)
+        {
+            return d.rel.clone();
+        }
+        self.ws.settings.main_file.clone()
     }
 
     fn export_pdf(&mut self, pdf: &Path) {
@@ -1461,4 +1485,10 @@ impl eframe::App for ThesisApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shutdown();
     }
+}
+
+/// A file LaTeX can compile on its own: \documentclass outside a comment
+/// near the top.
+fn is_whole_document(text: &str) -> bool {
+    text.lines().take(300).any(|l| l.trim_start().starts_with("\\documentclass"))
 }

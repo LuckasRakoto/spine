@@ -203,9 +203,22 @@ impl WsState {
             ui.end_row();
             ui.label("Main file");
             let tex_files: Vec<String> = collect_tex(&self.file_tree);
-            egui::ComboBox::from_id_salt("main-file").selected_text(&self.ws.settings.main_file).show_ui(ui, |ui| {
+            let settings = &mut self.ws.settings;
+            let shown = if settings.compile_open_file { format!("Open file (else {})", settings.main_file) } else { settings.main_file.clone() };
+            egui::ComboBox::from_id_salt("main-file").selected_text(shown).height(480.0).show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(settings.compile_open_file, "Open file")
+                    .on_hover_text(format!("Compile the file open in the editor when it is a whole document (has \\documentclass), {} otherwise.", settings.main_file))
+                    .clicked()
+                {
+                    settings.compile_open_file = true;
+                }
+                ui.separator();
                 for f in tex_files {
-                    ui.selectable_value(&mut self.ws.settings.main_file, f.clone(), f);
+                    if ui.selectable_label(!settings.compile_open_file && settings.main_file == f, &f).clicked() {
+                        settings.main_file = f;
+                        settings.compile_open_file = false;
+                    }
                 }
             });
             ui.end_row();
