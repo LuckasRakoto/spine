@@ -537,9 +537,13 @@ mod tests {
         let (_d, root) = thesis();
         let tmp = tempfile::tempdir().unwrap();
         let log = tmp.path().join("log.txt");
-        // A stand-in for spine.exe that records its argument.
-        let fake = tmp.path().join("fake spine.cmd");
-        std::fs::write(&fake, format!("@echo off\r\necho %~1> \"{}\"\r\nexit\r\n", log.display())).unwrap();
+        // A stand-in for spine.exe, a real program like it, that records
+        // its argument. (A batch file would be re-parsed by cmd.)
+        let src = tmp.path().join("fake.rs");
+        std::fs::write(&src, format!("fn main() {{ std::fs::write({:?}, std::env::args().nth(1).unwrap_or_default()).unwrap(); }}", log)).unwrap();
+        let fake = tmp.path().join("fake spine.exe");
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+        assert!(std::process::Command::new(rustc).arg(&src).arg("-o").arg(&fake).status().unwrap().success());
         let cmd = write_script(&tmp.path().join("bin"), "spine.cmd", &script(Os::Windows, &fake)).unwrap();
         let st = std::process::Command::new("cmd").arg("/c").arg(&cmd).arg(r"chapters\intro.tex").current_dir(&root).status().unwrap();
         assert!(st.success());
@@ -549,8 +553,8 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let got = std::fs::read_to_string(&log).unwrap();
-        assert_eq!(got.trim(), root.join(r"chapters\intro.tex").to_string_lossy());
+        let got = std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("Spine wasn't started ({e}); the command was:\n{}", script(Os::Windows, &fake)));
+        assert_eq!(got, root.join(r"chapters\intro.tex").to_string_lossy());
         let st = std::process::Command::new("cmd").arg("/c").arg(&cmd).arg("missing").current_dir(&root).status().unwrap();
         assert!(!st.success());
     }
