@@ -354,6 +354,9 @@ pub fn list_row(ui: &mut egui::Ui, icon: Icon, text: egui::RichText, selected: b
     let p = theme::current(ui);
     let h = 24.0;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    // Named for screen readers (the text is painted, not a label).
+    let name = text.text().to_string();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, ui.is_enabled(), selected, &name));
     if ui.is_rect_visible(rect) {
         if selected {
             ui.painter().rect_filled(rect, 5.0, p.accent_soft);

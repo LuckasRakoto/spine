@@ -227,7 +227,10 @@ fn list_dir(dir: &Path, root: &Path, skip: &[PathBuf], depth: usize) -> Vec<File
                 continue;
             }
             let children = list_dir(&path, root, skip, depth + 1);
-            if !children.is_empty() {
+            // Folders without text files are left out, except empty ones
+            // (just made with New folder).
+            let empty = std::fs::read_dir(&path).is_ok_and(|mut rd| rd.next().is_none());
+            if !children.is_empty() || empty {
                 nodes.push(FileNode { name, rel, is_dir: true, children });
             }
         } else if is_text_file(&path) {
@@ -431,10 +434,11 @@ mod tests {
         std::fs::write(root.join("papers/x.txt"), "").unwrap();
         std::fs::write(root.join("figures/plot.png"), "").unwrap();
         std::fs::write(root.join(".hidden.tex"), "").unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
         let ws = Workspace::open(root).unwrap();
         let tree = ws.file_tree();
         let names: Vec<_> = tree.iter().map(|n| n.name.as_str()).collect();
-        assert_eq!(names, vec!["chapters", "main.tex", "Zeta.bib"]);
+        assert_eq!(names, vec!["chapters", "empty", "main.tex", "Zeta.bib"]);
         assert_eq!(tree[0].children[0].rel, "chapters/a.tex");
     }
 

@@ -12,6 +12,7 @@ mod cli;
 mod compiler;
 mod config;
 mod editor;
+mod file_ops;
 mod fsutil;
 mod git;
 mod git_view;

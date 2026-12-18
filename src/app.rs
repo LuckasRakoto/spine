@@ -173,6 +173,10 @@ pub struct WsState {
     completions_stale: bool,
     pub toasts: Toasts,
     pub new_file_name: Option<String>,
+    /// Cut or copied in the Files tree, waiting for Paste.
+    pub file_clip: Option<crate::write_view::FileClip>,
+    /// Rename / New folder / Delete, open over the Files tree.
+    pub file_dialog: Option<crate::write_view::FileDialog>,
     pub cite_picker: Option<String>,
     pub git: crate::git::GitState,
     pub git_ui: crate::git_view::GitUi,
@@ -254,6 +258,8 @@ impl WsState {
             completions_stale: true,
             toasts,
             new_file_name: None,
+            file_clip: None,
+            file_dialog: None,
             cite_picker: None,
             git: crate::git::GitState::new(&ws.root),
             git_ui: Default::default(),

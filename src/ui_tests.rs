@@ -195,6 +195,11 @@ fn ui_screenshots() {
     h.state_mut().ws.as_mut().unwrap().open_file(&intro, Some(3));
     step_until(&mut h, Duration::from_secs(1), |_| false);
     save(&mut h, "1-write");
+    h.query_all_by_label("introduction.tex").next().unwrap().click_secondary();
+    h.run_steps(3);
+    save(&mut h, "1-write-file-menu");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
 
     h.get_by_label("Library").click();
     let id = h.state().ws.as_ref().unwrap().library.papers[0].id;
@@ -1094,4 +1099,68 @@ fn add_all_missing_keys_from_project_bib() {
     h.state_mut().ws.as_mut().unwrap().library.add(BibEntry { entry_type: "misc".into(), key: "neverCited".into(), ..Default::default() });
     h.run_steps(2);
     assert_eq!(h.query_all_by_label("unused").count(), 1);
+}
+
+/// Right-click in the Files tree: rename (an open file and the main file),
+/// duplicate, cut and paste into a folder, new folder, and the delete
+/// dialog (cancelled: tests leave the Trash alone).
+#[test]
+fn file_tree_context_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    // As the app sees it (macOS temp folders are behind a link).
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    let intro = root.join("chapters/introduction.tex");
+    h.state_mut().ws.as_mut().unwrap().open_file(&intro, None);
+    h.run_steps(2);
+    // The tree row comes before the editor tab of the same name.
+    let menu = |h: &mut Harness<'static, ThesisApp>, label: &str, item: &str| {
+        h.query_all_by_label(label).next().unwrap_or_else(|| panic!("no {label}")).click_secondary();
+        h.run_steps(2);
+        h.get_by_label(item).click();
+        h.run_steps(2);
+    };
+    let name = |h: &mut Harness<'static, ThesisApp>, text: &str| {
+        // The name is selected when the dialog opens: typing replaces it.
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+    };
+
+    // Rename the open file: only the name was selected, the extension stays.
+    menu(&mut h, "introduction.tex", "Rename…");
+    name(&mut h, "intro");
+    assert!(root.join("chapters/intro.tex").is_file() && !intro.exists());
+    let ws = h.state().ws.as_ref().unwrap();
+    assert_eq!(ws.editor.active_doc().unwrap().rel, "chapters/intro.tex", "the open tab follows");
+
+    // Renaming the main file updates the setting.
+    menu(&mut h, "main.tex", "Rename…");
+    name(&mut h, "thesis");
+    assert!(root.join("thesis.tex").is_file());
+    assert_eq!(h.state().ws.as_ref().unwrap().ws.settings.main_file, "thesis.tex");
+
+    // Duplicate, then cut the copy and paste it into chapters/.
+    menu(&mut h, "thesis.tex", "Duplicate");
+    assert!(root.join("thesis copy.tex").is_file());
+    menu(&mut h, "thesis copy.tex", "Cut");
+    menu(&mut h, "chapters", "Paste");
+    assert!(root.join("chapters/thesis copy.tex").is_file() && !root.join("thesis copy.tex").exists());
+
+    // A new, empty folder shows in the tree.
+    menu(&mut h, "chapters", "New folder…");
+    name(&mut h, "drafts");
+    assert!(root.join("chapters/drafts").is_dir());
+    assert!(h.query_by_label("drafts").is_some());
+
+    // Delete asks first; Cancel keeps the file.
+    menu(&mut h, "intro.tex", &format!("Move to {}", crate::file_ops::trash_name()));
+    assert!(h.query_by_label_contains("You can restore it").is_some());
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(root.join("chapters/intro.tex").is_file());
+    assert!(h.state().ws.as_ref().unwrap().file_dialog.is_none());
 }

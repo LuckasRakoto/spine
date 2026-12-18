@@ -460,6 +460,33 @@ impl Editor {
         };
     }
 
+    /// Files at or under `from` were moved to `to`: their tabs follow.
+    pub fn paths_moved(&mut self, from: &Path, to: &Path, rel: impl Fn(&Path) -> String) {
+        for d in &mut self.docs {
+            if let Ok(rest) = d.path.strip_prefix(from) {
+                let p = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
+                d.rel = rel(&p);
+                d.path = p;
+            }
+        }
+    }
+
+    /// Open files at or under `path` with unsaved changes.
+    pub fn unsaved_under(&self, path: &Path) -> Vec<String> {
+        self.docs.iter().filter(|d| d.dirty && d.path.starts_with(path)).map(|d| d.rel.clone()).collect()
+    }
+
+    /// Close the tabs of files at or under `path`, without asking: the
+    /// files are gone.
+    pub fn close_under(&mut self, path: &Path) {
+        for i in (0..self.docs.len()).rev() {
+            if self.docs[i].path.starts_with(path) {
+                self.confirm_close = None;
+                self.close(i);
+            }
+        }
+    }
+
     pub fn request_close(&mut self, idx: usize) {
         if self.docs.get(idx).is_some_and(|d| d.dirty) {
             self.confirm_close = Some(idx);
