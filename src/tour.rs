@@ -11,6 +11,7 @@ use std::collections::HashMap;
 /// each anchor every frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Anchor {
+    SidebarMenu,
     SidebarWrite,
     SidebarLibrary,
     SidebarGit,
@@ -42,6 +43,12 @@ pub const STEPS: &[Step] = &[
         anchor: None,
         title: "Welcome to Thesis Studio",
         body: "A one-minute tour of where everything is. Use the arrow keys or the buttons below. You can replay it any time from Settings > Help.",
+    },
+    Step {
+        view: Some(View::Write),
+        anchor: Some(Anchor::SidebarMenu),
+        title: "Menu",
+        body: "New, open and recent theses, Save all, Import .bib, Export PDF and Close live here. ⌘N and ⌘O work everywhere.",
     },
     Step {
         view: Some(View::Write),

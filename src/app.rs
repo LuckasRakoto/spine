@@ -93,6 +93,49 @@ pub enum BottomTab {
 
 pub enum AppAction {
     CloseWorkspace,
+    NewThesis,
+    OpenThesis,
+    OpenRecent(PathBuf),
+    Quit,
+}
+
+/// Platform text for a ⌘/Ctrl shortcut, e.g. "⌘N" or "Ctrl+N".
+fn shortcut_text(ctx: &egui::Context, modifiers: Modifiers, key: Key) -> String {
+    ctx.format_shortcut(&KeyboardShortcut::new(modifiers, key))
+}
+
+/// New / Open / Open recent: shared by the welcome screen and the thesis menu.
+fn file_menu_section(ui: &mut egui::Ui, recent: &[PathBuf], current: Option<&Path>, action: &mut Option<AppAction>) {
+    let ctx = ui.ctx().clone();
+    if ui.add(egui::Button::new("New thesis…").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::N))).clicked() {
+        *action = Some(AppAction::NewThesis);
+    }
+    if ui.add(egui::Button::new("Open thesis…").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::O))).clicked() {
+        *action = Some(AppAction::OpenThesis);
+    }
+    let others: Vec<&PathBuf> = recent.iter().filter(|p| Some(p.as_path()) != current).collect();
+    ui.add_enabled_ui(!others.is_empty(), |ui| {
+        ui.menu_button("Open recent", |ui| {
+            for p in others {
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string());
+                let r = ui.add_enabled(p.is_dir(), egui::Button::new(name)).on_hover_text(crate::new_thesis::pretty_path(p));
+                if r.clicked() {
+                    *action = Some(AppAction::OpenRecent(p.clone()));
+                }
+            }
+        });
+    });
+}
+
+/// "Show in Finder" in the local dialect.
+pub fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(windows) {
+        "Show in Explorer"
+    } else {
+        "Show in file manager"
+    }
 }
 
 pub struct WsState {
@@ -538,6 +581,15 @@ impl WsState {
         egui::Panel::left("sidebar").resizable(false).exact_size(56.0).frame(frame).show_separator_line(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.vertical_centered(|ui| {
+                let menu = icons::sidebar_button(ui, Icon::Menu, false, "Menu", "New, open, save, import and export");
+                self.anchor(Anchor::SidebarMenu, menu.rect);
+                egui::Popup::menu(&menu).align(egui::RectAlign::RIGHT_START).show(|ui| {
+                    ui.set_min_width(240.0);
+                    self.app_menu(ui, cfg, action);
+                });
+                // separate the menu from the views
+                let (line, _) = ui.allocate_exact_size(egui::vec2(28.0, 7.0), egui::Sense::hover());
+                ui.painter().hline(line.x_range(), line.center().y, egui::Stroke::new(1.0, p.border));
                 let write = icons::sidebar_button(
                     ui,
                     Icon::Write,
@@ -608,6 +660,69 @@ impl WsState {
                 }
             });
         });
+    }
+
+    /// The thesis menu: files, saving, import/export, closing.
+    fn app_menu(&mut self, ui: &mut egui::Ui, cfg: &AppConfig, action: &mut Option<AppAction>) {
+        let ctx = ui.ctx().clone();
+        file_menu_section(ui, &cfg.recent_workspaces, Some(&self.ws.root), action);
+        ui.separator();
+        let dirty = self.editor.any_dirty();
+        let save = egui::Button::new(if dirty { "Save all" } else { "Save all (nothing to save)" }).shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::S));
+        if ui.add_enabled(dirty || self.library_dirty.is_some(), save).clicked() {
+            self.save_all();
+            self.save_library_now();
+            self.toasts.info("Saved");
+        }
+        if ui.button("New file…").clicked() {
+            self.view = View::Write;
+            self.show_files = true;
+            self.left_tab = LeftTab::Files;
+            self.new_file_name = Some("chapters/new-chapter.tex".into());
+        }
+        if ui.add(egui::Button::new("Add paper…").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND | Modifiers::SHIFT, Key::N))).clicked() {
+            self.view = View::Library;
+            self.form = Some(BibForm::new_paper());
+        }
+        if ui.button("Import .bib…").clicked()
+            && let Some(p) = rfd::FileDialog::new().add_filter("BibTeX", &["bib"]).pick_file()
+        {
+            self.view = View::Library;
+            self.import_bib_file(&p);
+        }
+        let pdf = self.compiled_pdf();
+        let export = ui.add_enabled(pdf.is_some(), egui::Button::new("Export PDF…")).on_disabled_hover_text("Compile the thesis first");
+        if export.clicked()
+            && let Some(pdf) = pdf
+        {
+            self.export_pdf(&pdf);
+        }
+        if ui.button(reveal_label()).clicked() {
+            let _ = crate::fsutil::open_external(&self.ws.root);
+        }
+        ui.separator();
+        if ui.button("Close thesis").clicked() {
+            *action = Some(AppAction::CloseWorkspace);
+        }
+        if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::Q))).clicked() {
+            *action = Some(AppAction::Quit);
+        }
+    }
+
+    /// The compiled PDF of the main file, if there is one.
+    pub fn compiled_pdf(&self) -> Option<PathBuf> {
+        let stem = Path::new(&self.ws.settings.main_file).file_stem()?.to_string_lossy().into_owned();
+        let pdf = self.ws.out_dir().join(format!("{stem}.pdf"));
+        pdf.is_file().then_some(pdf)
+    }
+
+    fn export_pdf(&mut self, pdf: &Path) {
+        let name = format!("{}.pdf", self.ws.name());
+        let Some(dest) = rfd::FileDialog::new().set_title("Export PDF").set_file_name(&name).add_filter("PDF", &["pdf"]).save_file() else { return };
+        match std::fs::copy(pdf, &dest) {
+            Ok(_) => self.toasts.info(format!("Exported {}", crate::new_thesis::pretty_path(&dest))),
+            Err(e) => self.toasts.error(format!("Export failed: {e}")),
+        }
     }
 
     /// Remember where a part of the interface is drawn, for the tour.
@@ -860,17 +975,11 @@ impl WsState {
 // App
 // ---------------------------------------------------------------------------
 
-#[derive(Default)]
-struct Welcome {
-    title: String,
-    author: String,
-}
-
 pub struct ThesisApp {
     pub(crate) config: AppConfig,
     config_path: PathBuf,
     pub(crate) ws: Option<WsState>,
-    welcome: Welcome,
+    pub(crate) new_dialog: Option<crate::new_thesis::NewThesisDialog>,
     toasts: Toasts,
     close_dialog: bool,
     allow_close: bool,
@@ -890,7 +999,7 @@ impl ThesisApp {
             config,
             config_path,
             ws: None,
-            welcome: Welcome::default(),
+            new_dialog: None,
             toasts: Toasts::default(),
             close_dialog: false,
             allow_close: false,
@@ -903,27 +1012,84 @@ impl ThesisApp {
         app
     }
 
+    /// Open the thesis at `path`, closing (and saving) the current one only
+    /// once the new one could be read.
     fn open_workspace(&mut self, ctx: &egui::Context, path: &Path) {
+        if let Some(cur) = &self.ws
+            && std::fs::canonicalize(path).ok().as_deref() == Some(cur.ws.root.as_path())
+        {
+            return; // already open
+        }
         match Workspace::open(path) {
-            Ok(ws) => {
-                self.config.push_recent(&ws.root);
-                self.save_config();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Thesis Studio", ws.name())));
-                self.ws = Some(WsState::new(ctx, ws, &self.config));
-            }
+            Ok(ws) => self.show_workspace(ctx, ws),
             Err(e) => self.toasts.error(e),
         }
     }
 
-    fn create_workspace(&mut self, ctx: &egui::Context) {
-        let Some(dir) = rfd::FileDialog::new().set_title("Choose an empty folder for the new thesis").pick_folder() else { return };
-        match Workspace::create(&dir, &self.welcome.title, &self.welcome.author) {
-            Ok(ws) => {
-                let root = ws.root.clone();
-                self.open_workspace(ctx, &root);
+    fn show_workspace(&mut self, ctx: &egui::Context, ws: Workspace) {
+        self.close_workspace(ctx);
+        self.config.push_recent(&ws.root);
+        self.save_config();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Thesis Studio", ws.name())));
+        self.ws = Some(WsState::new(ctx, ws, &self.config));
+    }
+
+    fn close_workspace(&mut self, ctx: &egui::Context) {
+        let Some(mut ws) = self.ws.take() else { return };
+        ws.save_all();
+        ws.cancel_compile();
+        ws.save_library_now();
+        self.config.last_workspace = None;
+        self.save_config();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title("Thesis Studio".into()));
+    }
+
+    fn handle_action(&mut self, ctx: &egui::Context, action: AppAction) {
+        match action {
+            AppAction::CloseWorkspace => self.close_workspace(ctx),
+            AppAction::NewThesis => self.new_dialog = Some(crate::new_thesis::NewThesisDialog::new(&self.config.recent_workspaces)),
+            AppAction::OpenThesis => {
+                if let Some(dir) = rfd::FileDialog::new().set_title("Open a thesis folder").pick_folder() {
+                    self.open_workspace(ctx, &dir);
+                }
             }
-            Err(e) => self.toasts.error(e),
+            AppAction::OpenRecent(p) => self.open_workspace(ctx, &p),
+            AppAction::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
+    }
+
+    fn new_thesis_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.new_dialog else { return };
+        match dialog.show(ctx) {
+            crate::new_thesis::DialogResult::Open => {}
+            crate::new_thesis::DialogResult::Cancel => self.new_dialog = None,
+            crate::new_thesis::DialogResult::Create { root, title, author, template } => match Workspace::create(&root, &title, &author, template) {
+                Ok(ws) => {
+                    self.new_dialog = None;
+                    self.show_workspace(ctx, ws);
+                }
+                Err(e) => self.toasts.error(e),
+            },
+        }
+    }
+
+    /// ⌘N, ⌘O and ⌘Q work everywhere, unless a dialog is open.
+    fn global_shortcuts(&mut self, ctx: &egui::Context) -> Option<AppAction> {
+        let busy = self.new_dialog.is_some() || self.close_dialog || self.ws.as_ref().is_some_and(|w| w.form.is_some() || w.tour.is_some());
+        if busy {
+            return None;
+        }
+        ctx.input_mut(|i| {
+            if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::N)) {
+                Some(AppAction::NewThesis)
+            } else if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O)) {
+                Some(AppAction::OpenThesis)
+            } else if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Q)) {
+                Some(AppAction::Quit)
+            } else {
+                None
+            }
+        })
     }
 
     fn save_config(&mut self) {
@@ -941,9 +1107,10 @@ impl ThesisApp {
         self.applied_style = Some(key);
     }
 
-    fn welcome_ui(&mut self, ui: &mut egui::Ui) {
+    fn welcome_ui(&mut self, ui: &mut egui::Ui) -> Option<AppAction> {
         let ctx = ui.ctx().clone();
         let p = crate::theme::current(ui);
+        let mut action = None;
         // Theme toggle in the corner, so light mode is reachable before a thesis is open.
         egui::Panel::left("welcome-sidebar")
             .resizable(false)
@@ -951,6 +1118,17 @@ impl ThesisApp {
             .frame(egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(8, 10)))
             .show_separator_line(false)
             .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let menu = icons::sidebar_button(ui, Icon::Menu, false, "Menu", "New, open and quit");
+                    egui::Popup::menu(&menu).align(egui::RectAlign::RIGHT_START).show(|ui| {
+                        ui.set_min_width(220.0);
+                        file_menu_section(ui, &self.config.recent_workspaces, None, &mut action);
+                        ui.separator();
+                        if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(ui.ctx(), Modifiers::COMMAND, Key::Q))).clicked() {
+                            action = Some(AppAction::Quit);
+                        }
+                    });
+                });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     let dark = ui.visuals().dark_mode;
                     let (icon, title) = if dark { (Icon::Sun, "Light mode") } else { (Icon::Moon, "Dark mode") };
@@ -984,26 +1162,19 @@ impl ThesisApp {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     card(ui, &mut |ui| {
                         ui.label(egui::RichText::new("New thesis").size(16.0).strong());
-                        ui.add_space(4.0);
-                        ui.add(egui::TextEdit::singleline(&mut self.welcome.title).hint_text("Thesis title").desired_width(f32::INFINITY));
-                        ui.add(egui::TextEdit::singleline(&mut self.welcome.author).hint_text("Your name").desired_width(f32::INFINITY));
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if icons::accent_button(ui, Icon::Folder, "Create in folder…").clicked() {
-                                self.create_workspace(&ctx);
-                            }
-                            ui.label(egui::RichText::new("main.tex, chapters, references.bib and papers/").small().color(p.muted));
-                        });
+                        ui.label(egui::RichText::new("Start from the thesis template (title page, chapters, bibliography) or from an empty project.").color(p.muted));
+                        ui.add_space(6.0);
+                        if icons::accent_button(ui, Icon::Plus, "New thesis…").clicked() {
+                            action = Some(AppAction::NewThesis);
+                        }
                     });
                     ui.add_space(12.0);
                     card(ui, &mut |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Open").size(16.0).strong());
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button("Open folder…").clicked()
-                                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                                {
-                                    self.open_workspace(&ctx, &dir);
+                                if ui.button("Open folder…").clicked() {
+                                    action = Some(AppAction::OpenThesis);
                                 }
                             });
                         });
@@ -1030,7 +1201,7 @@ impl ThesisApp {
                             ui.label(egui::RichText::new("No recent theses yet").color(p.muted));
                         }
                         if let Some(path) = open {
-                            self.open_workspace(&ctx, &path);
+                            action = Some(AppAction::OpenRecent(path));
                         }
                     });
                     ui.add_space(12.0);
@@ -1038,6 +1209,8 @@ impl ThesisApp {
                 });
             });
         });
+        let _ = &ctx;
+        action
     }
 
     fn handle_close_request(&mut self, ctx: &egui::Context) {
@@ -1094,11 +1267,9 @@ impl eframe::App for ThesisApp {
         self.apply_style(&ctx);
         self.handle_close_request(&ctx);
         let before = self.config.clone();
+        let shortcut = self.global_shortcuts(&ctx);
         let action = match &mut self.ws {
-            None => {
-                self.welcome_ui(ui);
-                None
-            }
+            None => self.welcome_ui(ui),
             Some(ws) => ws.ui(ui, &mut self.config),
         };
         if self.config != before {
@@ -1109,17 +1280,10 @@ impl eframe::App for ThesisApp {
             }
             self.save_config();
         }
-        if let Some(AppAction::CloseWorkspace) = action {
-            if let Some(ws) = &mut self.ws {
-                ws.save_all();
-                ws.cancel_compile();
-                ws.save_library_now();
-            }
-            self.ws = None;
-            self.config.last_workspace = None;
-            self.save_config();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title("Thesis Studio".into()));
+        if let Some(action) = action.or(shortcut) {
+            self.handle_action(&ctx, action);
         }
+        self.new_thesis_dialog(&ctx);
         self.toasts.show(&ctx);
     }
 

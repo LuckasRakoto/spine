@@ -115,38 +115,53 @@ impl Workspace {
 
     /// Create a new thesis skeleton in `root` (which may exist but must not
     /// already contain a main.tex).
-    pub fn create(root: &Path, title: &str, author: &str) -> Result<Self, String> {
-        std::fs::create_dir_all(root.join("chapters")).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(root.join("figures")).map_err(|e| e.to_string())?;
+    /// Create a new thesis in `root` from `template`. Existing files are
+    /// never overwritten; a folder that already has a main.tex is refused.
+    pub fn create(root: &Path, title: &str, author: &str, template: Template) -> Result<Self, String> {
         if root.join("main.tex").exists() {
             return Err(format!("{} already contains a main.tex — open it instead", root.display()));
         }
+        std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
         let write = |rel: &str, content: String| -> Result<(), String> {
             let p = root.join(rel);
             if p.exists() {
                 return Ok(());
             }
+            if let Some(dir) = p.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
             std::fs::write(&p, content).map_err(|e| format!("{}: {e}", p.display()))
         };
-        write("main.tex", main_template(title, author))?;
-        for (file, chapter) in [
-            ("introduction", "Introduction"),
-            ("background", "Background"),
-            ("methods", "Methods"),
-            ("results", "Results"),
-            ("conclusion", "Conclusion"),
-        ] {
-            write(
-                &format!("chapters/{file}.tex"),
-                format!("\\chapter{{{chapter}}}\n\\label{{ch:{file}}}\n\n% TODO: write the {} chapter\n", chapter.to_lowercase()),
-            )?;
+        match template {
+            Template::Thesis => {
+                std::fs::create_dir_all(root.join("figures")).map_err(|e| e.to_string())?;
+                write("main.tex", main_template(title, author))?;
+                for (file, chapter) in TEMPLATE_CHAPTERS {
+                    write(
+                        &format!("chapters/{file}.tex"),
+                        format!("\\chapter{{{chapter}}}\n\\label{{ch:{file}}}\n\n% TODO: write the {} chapter\n", chapter.to_lowercase()),
+                    )?;
+                }
+            }
+            Template::Empty => write("main.tex", empty_template(title, author))?,
         }
         write("references.bib", crate::library::BIB_HEADER.to_string())?;
-        write(".gitignore", "build/\n*.aux\n*.log\n*.synctex.gz\n*.fdb_latexmk\n*.fls\n*.tmp~\n".into())?;
+        write(".gitignore", crate::git::GITIGNORE.into())?;
         let ws = Self::open(root)?;
         std::fs::create_dir_all(ws.papers_dir()).map_err(|e| e.to_string())?;
         ws.save_settings()?;
         Ok(ws)
+    }
+
+    /// Why a new thesis can't be created at `root`, if it can't.
+    pub fn check_new_location(root: &Path) -> Option<String> {
+        if root.join("main.tex").exists() {
+            Some("That folder already has a main.tex. Open it instead, or pick another name.".into())
+        } else if root.is_file() {
+            Some("A file with that name already exists.".into())
+        } else {
+            None
+        }
     }
 
     pub fn save_settings(&self) -> Result<(), String> {
@@ -205,6 +220,56 @@ pub fn guess_main_file(root: &Path) -> Option<String> {
     candidates.into_iter().next()
 }
 
+/// Starting point of a new thesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Template {
+    /// Report class, title page, abstract, contents, five chapters, natbib.
+    #[default]
+    Thesis,
+    /// Only a minimal main.tex with the bibliography wired up.
+    Empty,
+}
+
+const TEMPLATE_CHAPTERS: [(&str, &str); 5] =
+    [("introduction", "Introduction"), ("background", "Background"), ("methods", "Methods"), ("results", "Results"), ("conclusion", "Conclusion")];
+
+fn empty_template(title: &str, author: &str) -> String {
+    let title = if title.trim().is_empty() { "My Thesis" } else { title.trim() };
+    let author = if author.trim().is_empty() { "Your Name" } else { author.trim() };
+    format!(
+        r"\documentclass{{report}}
+
+\usepackage[T1]{{fontenc}}
+\usepackage[round,authoryear]{{natbib}}
+
+\title{{{title}}}
+\author{{{author}}}
+
+\begin{{document}}
+
+\maketitle
+
+\bibliographystyle{{plainnat}}
+\bibliography{{references}}
+
+\end{{document}}
+"
+    )
+}
+
+/// A folder name for a thesis title: lowercase words joined by dashes.
+pub fn folder_name_for(title: &str) -> String {
+    let mut out = String::new();
+    let words = title.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '/' | ':' | ',' | '.')).map(crate::bibtex::to_ascii_key_part);
+    for word in words.filter(|w| !w.is_empty()).take(6) {
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(&word);
+    }
+    if out.is_empty() { "my-thesis".into() } else { out }
+}
+
 fn main_template(title: &str, author: &str) -> String {
     let title = if title.trim().is_empty() { "My Thesis" } else { title.trim() };
     let author = if author.trim().is_empty() { "Your Name" } else { author.trim() };
@@ -260,7 +325,7 @@ mod tests {
     fn create_scaffolds_a_compilable_layout() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("thesis");
-        let ws = Workspace::create(&root, "Deep Things", "A. Student").unwrap();
+        let ws = Workspace::create(&root, "Deep Things", "A. Student", Template::Thesis).unwrap();
         let main = std::fs::read_to_string(ws.main_path()).unwrap();
         assert!(main.contains("\\title{Deep Things}"));
         assert!(main.contains("\\include{chapters/introduction}"));
@@ -268,7 +333,7 @@ mod tests {
         assert!(root.join("chapters/conclusion.tex").is_file());
         assert!(ws.settings_path().is_file());
         assert!(ws.papers_dir().is_dir());
-        assert!(Workspace::create(&root, "", "").is_err(), "refuses to overwrite");
+        assert!(Workspace::create(&root, "", "", Template::Thesis).is_err(), "refuses to overwrite");
     }
 
     #[test]
@@ -318,7 +383,7 @@ mod tests {
             return;
         };
         let dir = tempfile::tempdir().unwrap();
-        let ws = Workspace::create(dir.path(), "T", "A").unwrap();
+        let ws = Workspace::create(dir.path(), "T", "A", Template::Thesis).unwrap();
         let req = CompileRequest {
             root: ws.root.clone(),
             main: ws.settings.main_file.clone(),
@@ -343,5 +408,28 @@ mod tests {
         assert!(is_text_file(Path::new("refs.bib")));
         assert!(!is_text_file(Path::new("fig.png")));
         assert!(!is_text_file(Path::new("Makefile")));
+    }
+
+    #[test]
+    fn empty_template_is_minimal_and_compilable_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("new").join("thesis");
+        let ws = Workspace::create(&root, "Quiet Work", "B. Writer", Template::Empty).unwrap();
+        let main = std::fs::read_to_string(root.join("main.tex")).unwrap();
+        assert!(main.contains("\\documentclass{report}") && main.contains("\\title{Quiet Work}") && main.contains("\\bibliography{references}"));
+        assert!(main.contains("\\begin{document}") && main.contains("\\end{document}"));
+        assert!(!root.join("chapters").exists() && !root.join("figures").exists());
+        assert!(root.join("references.bib").is_file() && ws.papers_dir().is_dir());
+        assert!(std::fs::read_to_string(root.join(".gitignore")).unwrap().contains("build/"));
+        assert!(Workspace::check_new_location(&root).is_some());
+        assert!(Workspace::check_new_location(&dir.path().join("other")).is_none());
+    }
+
+    #[test]
+    fn folder_names_from_titles() {
+        assert_eq!(folder_name_for("Learning Things Offline"), "learning-things-offline");
+        assert_eq!(folder_name_for("Étude: des réseaux/neurones"), "etude-des-reseaux-neurones");
+        assert_eq!(folder_name_for("   "), "my-thesis");
+        assert_eq!(folder_name_for("a b c d e f g h"), "a-b-c-d-e-f");
     }
 }

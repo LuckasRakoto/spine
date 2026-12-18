@@ -18,6 +18,7 @@ mod icons;
 mod library;
 mod library_view;
 mod logparse;
+mod new_thesis;
 mod pdfview;
 mod settings_view;
 mod synctex;

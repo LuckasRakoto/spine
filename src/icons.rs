@@ -8,6 +8,8 @@ use std::f32::consts::{PI, TAU};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    /// Three lines: the app menu.
+    Menu,
     /// Notebook with a pen: the writing / editor view.
     Write,
     /// Open book: the paper library.
@@ -137,6 +139,11 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             // pen, crossing the notebook's lower right corner
             pen.closed(&[(0.84, 0.30), (0.93, 0.39), (0.62, 0.76), (0.53, 0.67)]);
             pen.line(&[(0.53, 0.67), (0.49, 0.83), (0.62, 0.76)]);
+        }
+        Icon::Menu => {
+            for y in [0.28, 0.5, 0.72] {
+                pen.line(&[(0.18, y), (0.82, y)]);
+            }
         }
         Icon::Library => {
             pen.closed(&[(0.50, 0.30), (0.40, 0.23), (0.08, 0.22), (0.08, 0.76), (0.38, 0.77), (0.50, 0.84)]);

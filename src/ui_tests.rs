@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// paper PDF to attach when pdflatex is available.
 fn demo_workspace(dir: &Path) -> PathBuf {
     let root = dir.join("thesis");
-    let ws = Workspace::create(&root, "Learning Things Offline", "A. Student").unwrap();
+    let ws = Workspace::create(&root, "Learning Things Offline", "A. Student", crate::workspace::Template::Thesis).unwrap();
     std::fs::write(
         root.join("chapters/introduction.tex"),
         "\\chapter{Introduction}\n\\label{ch:intro}\nTransformers \\citep{vaswani2017attention} changed NLP.\n% TODO: motivate the problem\nDeep learning \\citep{lecun2015deep} is the context, see also \\cite{missing2022}.\n\\section{Contributions}\n\\begin{equation}\n  \\mathcal{L} = \\sum_i \\ell(f(x_i), y_i)\n\\end{equation}\n",
@@ -608,4 +608,63 @@ fn git_rollback_restores_whiteboards() {
     h.state_mut().ws.as_mut().unwrap().save_library_now();
     let (boards, _) = crate::app::WsState::load_boards(&h.state().ws.as_ref().unwrap().ws);
     assert!(boards.boards.is_empty());
+}
+
+/// Welcome screen → New thesis dialog → empty project; then the thesis
+/// menu offers the file actions and opens the full template next.
+#[test]
+fn new_thesis_dialog_and_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = std::fs::canonicalize(dir.path()).unwrap();
+    let cfg = dir.path().join("config.json");
+    crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, tour_seen: true, ..Default::default() }.save(&cfg).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| ThesisApp::with_config(cc, cfg, None));
+    h.run_steps(2);
+    assert!(h.state().ws.is_none(), "welcome screen");
+
+    h.get_by_label("New thesis…").click();
+    h.run_steps(2);
+    assert!(h.state().new_dialog.is_some());
+    h.state_mut().new_dialog.as_mut().unwrap().parent = parent.clone();
+    h.get_by_label("Thesis title").click();
+    h.get_by_label("Thesis title").type_text("Quiet Work");
+    h.run_steps(2);
+    assert_eq!(h.state().new_dialog.as_ref().unwrap().name, "quiet-work", "folder name follows the title");
+    h.get_by_label("Choose Empty project").click();
+    h.run_steps(2);
+    h.get_by_label("Create thesis").click();
+    h.run_steps(3);
+    let root = parent.join("quiet-work");
+    assert!(h.state().new_dialog.is_none());
+    let ws = h.state().ws.as_ref().expect("new thesis opened");
+    assert_eq!(ws.ws.root, root);
+    assert!(root.join("main.tex").is_file() && !root.join("chapters").exists(), "empty project has no chapters");
+    assert!(std::fs::read_to_string(root.join("main.tex")).unwrap().contains("\\title{Quiet Work}"));
+
+    // The menu has the file actions; New thesis from it opens the dialog again.
+    h.get_by_label("Menu").click();
+    h.run_steps(2);
+    for item in ["Open thesis…", "Open recent", "New file…", "Add paper…", "Import .bib…", "Export PDF…", "Close thesis", "Quit"] {
+        h.get_by_label_contains(item);
+    }
+    h.get_by_label_contains("New thesis… ").click();
+    h.run_steps(2);
+    let d = h.state_mut().new_dialog.as_mut().unwrap();
+    assert_eq!(d.parent, parent, "defaults next to the last thesis");
+    d.title = "Second".into();
+    d.name = "second".into();
+    h.run_steps(1);
+    h.get_by_label("Create thesis").click();
+    h.run_steps(3);
+    let ws = h.state().ws.as_ref().unwrap();
+    assert_eq!(ws.ws.root, parent.join("second"));
+    assert!(parent.join("second/chapters/introduction.tex").is_file(), "thesis template by default");
+    assert_eq!(h.state().config.recent_workspaces[..2], [parent.join("second"), root.clone()]);
+
+    // Close thesis returns to the welcome screen.
+    h.get_by_label("Menu").click();
+    h.run_steps(2);
+    h.get_by_label_contains("Close thesis").click();
+    h.run_steps(2);
+    assert!(h.state().ws.is_none());
 }
