@@ -1011,7 +1011,8 @@ mod tests {
 
         let dest = out.join("copy");
         Git::clone_repo(&g.bin, &g.dir.to_string_lossy(), &dest, &no).unwrap();
-        assert_eq!(std::fs::read_to_string(dest.join("main.tex")).unwrap(), "\\documentclass{article}\n");
+        // (git may check out CRLF line endings on Windows: core.autocrlf.)
+        assert_eq!(std::fs::read_to_string(dest.join("main.tex")).unwrap().replace('\r', ""), "\\documentclass{article}\n");
         assert!(Git::open(g.bin.clone(), &dest).is_some(), "a repository, with its history");
 
         // A bad address: an error, and no half-made folder left behind.
