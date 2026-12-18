@@ -215,20 +215,30 @@ impl WsState {
 
         let ids = filter_papers(&self.library, &self.lib_ui, &|k| self.cite_count(k));
         ui.weak(format!("{} of {} papers", ids.len(), self.library.papers.len()));
-        let row_h = 52.0;
+        // Size rows from the actual text so the three lines always fit inside
+        // their box, whatever the theme's fonts and spacing are.
+        let (pad, line_gap, row_gap) = (egui::vec2(6.0, 4.0), 2.0, 4.0);
+        let body_h = ui.text_style_height(&egui::TextStyle::Body);
+        let small_h = ui.text_style_height(&egui::TextStyle::Small);
+        let row_h = (pad.y * 2.0 + body_h + small_h * 2.0 + line_gap * 2.0 + row_gap).ceil();
         let mut select = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, ids.len(), |ui, range| {
             for id in &ids[range] {
                 let Some(p) = self.library.get(*id) else { continue };
                 let selected = self.lib_ui.selected == Some(*id);
                 let cites = self.cite_count(&p.entry.key);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h - 4.0), egui::Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h - row_gap), egui::Sense::click());
                 if selected {
                     ui.painter().rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
                 } else if resp.hovered() {
                     ui.painter().rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
                 }
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(6.0, 3.0))));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(pad)));
+                // Lines are plain labels: drop the theme's tall widget height so
+                // each line is only as tall as its text, and never paint outside the box.
+                child.spacing_mut().interact_size.y = 0.0;
+                child.spacing_mut().item_spacing.y = line_gap;
+                child.set_clip_rect(rect.intersect(ui.clip_rect()));
                 child.horizontal(|ui| {
                     ui.colored_label(status_color(p.status), "⚫").on_hover_text(p.status.label());
                     let title: String = p.entry.display_title().chars().take(70).collect();
