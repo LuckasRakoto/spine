@@ -35,6 +35,8 @@ pub struct AppConfig {
     /// Shortcuts the user changed: command id → bindings ("Cmd+Shift+G").
     /// Commands not listed use their defaults.
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
+    /// OpenRouter key and model for the AI features.
+    pub ai: crate::ai::AiSettings,
 }
 
 impl Default for AppConfig {
@@ -52,6 +54,7 @@ impl Default for AppConfig {
             word_wrap: true,
             show_line_numbers: true,
             keybindings: Default::default(),
+            ai: Default::default(),
         }
     }
 }

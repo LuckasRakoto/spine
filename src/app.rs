@@ -189,6 +189,11 @@ pub struct WsState {
     /// Set when snippets.json couldn't be read: editing is off so it isn't
     /// overwritten.
     pub snippets_locked: Option<String>,
+    /// Mirrors the AI preferences.
+    pub ai: crate::ai::AiSettings,
+    pub ai_ui: crate::ai::AiUi,
+    /// The AI overview being written, and for which paper (one at a time).
+    pub ai_overview_job: Option<(u64, crate::ai::Job<crate::library::AiOverview>)>,
 }
 
 impl WsState {
@@ -256,6 +261,9 @@ impl WsState {
             compile_queued: false,
             autosave_secs: cfg.autosave_secs,
             snippets_locked,
+            ai: cfg.ai.clone(),
+            ai_ui: Default::default(),
+            ai_overview_job: None,
             ws,
         };
         s.editor.snippets = snippets;
@@ -300,6 +308,50 @@ impl WsState {
             && let Err(e) = self.library.export_bib(&bib) {
                 self.toasts.error(e);
             }
+    }
+
+    /// Ask the AI for an overview of a paper's PDF, unless it has one already.
+    pub fn start_ai_overview(&mut self, ctx: &egui::Context, id: u64) {
+        if self.ai_overview_job.is_some() {
+            return;
+        }
+        let Some(key) = self.ai.key() else {
+            self.toasts.error("Add an OpenRouter API key in Settings > AI first.");
+            return;
+        };
+        let Some(p) = self.library.get(id) else { return };
+        let Some(rel) = p.pdf.as_ref().filter(|_| p.ai_overview.is_none()) else { return };
+        let pdf = self.ws.root.join(rel);
+        let plain = |f: &str| crate::bibtex::latex_to_plain(p.entry.get(f));
+        let meta = crate::ai::PaperMeta {
+            title: crate::bibtex::latex_to_plain(&p.entry.display_title()),
+            authors: plain("author").replace(" and ", "; "),
+            year: plain("year"),
+            abstract_: plain("abstract"),
+        };
+        let model = self.ai.model().to_string();
+        let job = crate::ai::Job::spawn(ctx, move || crate::ai::write_overview(&key, &model, &meta, &pdf));
+        self.ai_overview_job = Some((id, job));
+    }
+
+    fn poll_ai(&mut self) {
+        self.ai_ui.poll();
+        let Some((id, job)) = &self.ai_overview_job else { return };
+        let id = *id;
+        let Some(result) = job.poll() else { return };
+        self.ai_overview_job = None;
+        // The usage shown in Settings is out of date now.
+        self.ai_ui.checked_key = None;
+        match result {
+            Ok(overview) => {
+                let Some(p) = self.library.get_mut(id) else { return };
+                p.ai_overview = Some(overview);
+                p.touch();
+                self.mark_library_dirty();
+                self.toasts.info("AI overview written");
+            }
+            Err(e) => self.toasts.error(format!("No AI overview: {e}")),
+        }
     }
 
     pub fn mark_library_dirty(&mut self) {
@@ -505,6 +557,7 @@ impl WsState {
             self.compile(ctx);
         }
         self.poll_git(ctx);
+        self.poll_ai();
         self.tick_boards(ctx);
         let now = Instant::now();
         // Autosave editor buffers.
@@ -973,6 +1026,9 @@ impl WsState {
         self.anchors.clear();
         self.compile_on_save = cfg.compile_on_save;
         self.autosave_secs = cfg.autosave_secs;
+        if self.ai != cfg.ai {
+            self.ai = cfg.ai.clone();
+        }
         self.editor.set_vim(cfg.vim_mode);
         self.sidebar(ui, cfg, &mut action);
         self.status_bar(ui);

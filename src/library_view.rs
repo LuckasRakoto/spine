@@ -116,6 +116,37 @@ impl WsState {
         self.scan.citations.keys().filter(|k| !self.library.key_exists(k)).cloned().collect()
     }
 
+    /// Add all `keys` to the library, from the project's BibTeX where it can.
+    fn add_missing_keys(&mut self, keys: &[String]) {
+        let mut sources: Vec<String> = Vec::new();
+        // The backup of a hand-written bibliography the library replaced.
+        let mut backup = self.ws.bib_path().into_os_string();
+        backup.push(".bak");
+        sources.extend(std::fs::read_to_string(backup).ok());
+        fn bib_files(nodes: &[crate::workspace::FileNode], out: &mut Vec<String>) {
+            for n in nodes {
+                if n.is_dir {
+                    bib_files(&n.children, out);
+                } else if n.rel.to_ascii_lowercase().ends_with(".bib") {
+                    out.push(n.rel.clone());
+                }
+            }
+        }
+        let mut files = Vec::new();
+        bib_files(&self.ws.file_tree(), &mut files);
+        sources.extend(files.iter().filter_map(|rel| std::fs::read_to_string(self.ws.root.join(rel)).ok()));
+        let (from_bib, empty) = self.library.add_keys(keys, &sources);
+        if from_bib + empty == 0 {
+            return;
+        }
+        self.mark_library_dirty();
+        self.toasts.info(match (from_bib, empty) {
+            (n, 0) => format!("Added {n} paper(s) from the project's .bib files"),
+            (0, m) => format!("Added {m} paper(s) with only their key: fill them in with Edit BibTeX"),
+            (n, m) => format!("Added {} paper(s): {n} from the project's .bib files, {m} with only their key to fill in", n + m),
+        });
+    }
+
     pub fn library_view(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("paper-list").resizable(true).default_size(360.0).min_size(240.0).show(ui, |ui| {
             self.paper_list(ui);
@@ -192,9 +223,17 @@ impl WsState {
         let missing = self.missing_keys();
         if !missing.is_empty() {
             let mut add = None;
+            let mut add_all = false;
             egui::CollapsingHeader::new(RichText::new(format!("⚠ {} cited key(s) not in the library", missing.len())).color(ui.visuals().warn_fg_color))
                 .default_open(false)
                 .show(ui, |ui| {
+                    if ui
+                        .button(format!("➕ Add all ({})", missing.len()))
+                        .on_hover_text("Add every key, with its entry from the project's .bib files when one has it. Keys found nowhere get an empty entry to fill in.")
+                        .clicked()
+                    {
+                        add_all = true;
+                    }
                     for k in &missing {
                         ui.horizontal(|ui| {
                             ui.monospace(k);
@@ -210,6 +249,9 @@ impl WsState {
             if let Some(k) = add {
                 self.form = Some(BibForm::with_key(&k));
             }
+            if add_all {
+                self.add_missing_keys(&missing);
+            }
         }
         ui.separator();
 
@@ -222,6 +264,8 @@ impl WsState {
         let small_h = ui.text_style_height(&egui::TextStyle::Small);
         let row_h = (pad.y * 2.0 + body_h + small_h * 2.0 + line_gap * 2.0 + row_gap).ceil();
         let mut select = None;
+        // Until the first scan, nothing is known to be cited.
+        let scanned = !self.scan.files.is_empty();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, ids.len(), |ui, range| {
             for id in &ids[range] {
                 let Some(p) = self.library.get(*id) else { continue };
@@ -265,6 +309,9 @@ impl WsState {
                     }
                     if cites > 0 {
                         ui.small(RichText::new(format!("cited ×{cites}")).color(Color32::from_rgb(90, 170, 240)));
+                    } else if scanned {
+                        ui.small(RichText::new("unused").color(ui.visuals().warn_fg_color))
+                            .on_hover_text("In the library but not cited anywhere in the thesis yet");
                     }
                 });
                 if resp.clicked() {
@@ -323,6 +370,10 @@ impl WsState {
         let mut attach = false;
         let mut detach = false;
         let mut open_reader = false;
+        let mut start_ai = false;
+        let ai_busy_with = self.ai_overview_job.as_ref().map(|(i, _)| *i);
+        let ai_model = self.ai.key().map(|_| self.ai.model().to_string());
+        let palette = crate::theme::current(ui);
         let root = self.ws.root.clone();
         let uses = self.library.get(id).and_then(|p| self.scan.citations.get(&p.entry.key)).cloned().unwrap_or_default();
         let rel = |p: &std::path::Path| crate::fsutil::relative_to(p, &root).unwrap_or_else(|| p.display().to_string());
@@ -457,6 +508,45 @@ impl WsState {
 
                 // ----- right column: notes, ideas, annotations -----
                 let ui = &mut cols[1];
+                ui.horizontal(|ui| {
+                    ui.strong("✨ AI overview");
+                    let why_not = if p.ai_overview.is_some() {
+                        Some("Already written for this paper: it's saved below, so the paper isn't sent twice.")
+                    } else if p.pdf.is_none() {
+                        Some("Attach a PDF first: the overview is written from the paper's text.")
+                    } else if ai_model.is_none() {
+                        Some("Add an OpenRouter API key in Settings > AI first.")
+                    } else if ai_busy_with.is_some() {
+                        Some("An overview is being written. One at a time, to spare the free requests.")
+                    } else {
+                        None
+                    };
+                    let button = egui::Button::new("Write with AI").small();
+                    let r = ui.add_enabled(why_not.is_none(), button).on_disabled_hover_text(why_not.unwrap_or_default());
+                    if r.on_hover_text(format!(
+                        "Sends the PDF's text to {} through OpenRouter and saves a short overview here. Uses one request.",
+                        ai_model.as_deref().unwrap_or_default()
+                    ))
+                    .clicked()
+                    {
+                        start_ai = true;
+                    }
+                });
+                if ai_busy_with == Some(id) {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.weak("Reading the paper and writing an overview…");
+                    });
+                } else if let Some(ov) = &p.ai_overview {
+                    egui::Frame::new().fill(palette.surface).stroke(egui::Stroke::new(1.0, palette.border)).corner_radius(6.0).inner_margin(8).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(&ov.text).selectable(true).wrap());
+                    });
+                    ui.label(RichText::new(format!("Written by {} on {}. AI can be wrong: check against the paper.", ov.model, library::format_date(ov.created))).small().color(palette.muted));
+                } else if p.pdf.is_some() {
+                    ui.weak("A five-line overview (gist, contribution, method, findings, limitations), written once and saved.");
+                }
+                ui.add_space(6.0);
                 ui.strong("📝 Summary & notes");
                 let r = ui.add(
                     egui::TextEdit::multiline(&mut p.notes)
@@ -533,6 +623,9 @@ impl WsState {
                     Err(e) => self.toasts.error(e),
                 }
             }
+        if start_ai {
+            self.start_ai_overview(ui.ctx(), id);
+        }
         if open_reader {
             self.lib_ui.tab = PaperTab::Reader;
         }

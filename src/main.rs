@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod ai;
 mod app;
 mod bibform;
 mod bibtex;
@@ -44,7 +45,8 @@ fn main() -> eframe::Result {
             .with_title("Spine")
             .with_inner_size([1400.0, 900.0])
             .with_min_inner_size([800.0, 500.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/spine-256.png")).expect("bundled icon")),
         ..Default::default()
     };
     eframe::run_native("Spine", options, Box::new(move |cc| Ok(Box::new(app::ThesisApp::new(cc, open)))))

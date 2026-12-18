@@ -15,15 +15,17 @@ pub enum SettingsTab {
     Thesis,
     Compiler,
     Shortcuts,
+    Ai,
     Snippets,
     Help,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 7] = [
+    pub const ALL: [SettingsTab; 8] = [
         SettingsTab::Personalization,
         SettingsTab::Editor,
         SettingsTab::Shortcuts,
+        SettingsTab::Ai,
         SettingsTab::Thesis,
         SettingsTab::Compiler,
         SettingsTab::Snippets,
@@ -49,6 +51,7 @@ impl SettingsTab {
             SettingsTab::Compiler => "Compiler",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::Snippets => "Snippets",
+            SettingsTab::Ai => "AI",
             SettingsTab::Help => "Help",
         }
     }
@@ -156,7 +159,7 @@ impl WsState {
                         ui.add_space(16.0);
                         ui.label(egui::RichText::new("Good to know").strong());
                         for tip in [
-                            "Everything works offline. Only Push, Pull and Fetch in source control use the network.",
+                            "Everything works offline. Only Push, Pull and Fetch in source control, and the AI buttons, use the network.",
                             "Drop a PDF onto the window to add a paper, or a .bib file to import its entries.",
                             "Hover any icon in the sidebar to see what it does.",
                             "Your notes, highlights and the library live in the thesis folder (.spine/), so they travel with it.",
@@ -169,7 +172,7 @@ impl WsState {
                         let local = self.ws.meta_dir();
                         egui::Grid::new("settings-paths").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
                             for (what, path, open) in [
-                                ("All theses (appearance, editor, shortcuts, vim, autosave)", global.clone(), global.parent().map(std::path::Path::to_path_buf)),
+                                ("All theses (appearance, editor, shortcuts, vim, autosave, AI key)", global.clone(), global.parent().map(std::path::Path::to_path_buf)),
                                 ("This thesis (files, compiler, snippets, library, whiteboards)", local.clone(), Some(local.clone())),
                             ] {
                                 ui.label(what);
@@ -282,6 +285,7 @@ impl WsState {
 
                     }
                     SettingsTab::Snippets => self.snippets_section(ui),
+                    SettingsTab::Ai => self.ai_section(ui, cfg),
                     SettingsTab::Shortcuts => {
         self.shortcuts_section(ui, cfg);
 
@@ -697,5 +701,155 @@ impl WsState {
         {
             self.toasts.error(format!("Could not save the snippets: {e}"));
         }
+    }
+}
+
+impl WsState {
+    /// OpenRouter key, model, and what the key may still use.
+    fn ai_section(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
+        use crate::ai;
+        let p = theme::current(ui);
+        section_title(ui, "AI", "Optional help from AI models through OpenRouter. Nothing is sent until you press an AI button.");
+        let mut key_focused = false;
+        egui::Grid::new("ai-settings").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+            ui.label("OpenRouter API key");
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut cfg.ai.api_key)
+                            .password(!self.ai_ui.show_key)
+                            .hint_text("sk-or-v1-…")
+                            .desired_width(340.0),
+                    );
+                    key_focused = r.has_focus();
+                    let eye = if self.ai_ui.show_key { "Hide" } else { "Show" };
+                    if ui.small_button(eye).clicked() {
+                        self.ai_ui.show_key = !self.ai_ui.show_key;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.hyperlink_to("Create a free key at openrouter.ai", ai::KEYS_URL);
+                });
+                let from_env = cfg.ai.api_key.trim().is_empty() && cfg.ai.key().is_some();
+                let note = if from_env {
+                    format!("Using {} from the environment.", ai::KEY_ENV)
+                } else {
+                    format!("Saved as plain text in the preferences file (Help shows where). Or leave it empty and set {}.", ai::KEY_ENV)
+                };
+                ui.label(egui::RichText::new(note).small().color(p.muted));
+            });
+            ui.end_row();
+
+            ui.label("Model");
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut cfg.ai.model).hint_text(ai::DEFAULT_MODEL).desired_width(340.0));
+                    if !self.ai_ui.free_models.is_empty() {
+                        egui::ComboBox::from_id_salt("ai-free-models").selected_text("Free models").width(130.0).show_ui(ui, |ui| {
+                            for m in &self.ai_ui.free_models {
+                                ui.selectable_value(&mut cfg.ai.model, m.clone(), m);
+                            }
+                        });
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} picks any free model that is available. Models ending in :free cost nothing but share the daily limit below.",
+                        ai::DEFAULT_MODEL
+                    ))
+                    .small()
+                    .color(p.muted),
+                );
+            });
+            ui.end_row();
+        });
+
+        ui.add_space(18.0);
+        let key = cfg.ai.key();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Usage and limits").strong());
+            let busy = self.ai_ui.account_job.is_some();
+            if busy {
+                ui.spinner();
+            } else if ui.add_enabled(key.is_some(), egui::Button::new("↻ Check").small()).on_disabled_hover_text("Add a key first").clicked()
+                && let Some(k) = key.clone()
+            {
+                self.ai_ui.refresh(ui.ctx(), k);
+            }
+        });
+        // Fetch once per key, when the key isn't being typed.
+        if let Some(k) = &key
+            && !key_focused
+            && self.ai_ui.checked_key.as_ref() != Some(k)
+        {
+            self.ai_ui.refresh(ui.ctx(), k.clone());
+        }
+        if key.is_none() {
+            self.ai_ui.account = None;
+            self.ai_ui.checked_key = None;
+        }
+        match &self.ai_ui.account {
+            None if key.is_none() => {
+                ui.weak("Add a key to see how many requests it has left.");
+            }
+            None => {}
+            Some(Err(e)) => {
+                ui.colored_label(p.error, e);
+            }
+            Some(Ok(info)) => {
+                let money = |v: Option<f64>| format!("${:.2}", v.unwrap_or(0.0));
+                egui::Grid::new("ai-usage").num_columns(2).spacing([16.0, 6.0]).striped(true).show(ui, |ui| {
+                    ui.weak("Free models today");
+                    match &info.free_model_daily_requests {
+                        Some(f) => {
+                            let limit = f.limit.map_or(info.free_daily_limit(), |l| l as u32);
+                            let used = f.used.unwrap_or(0.0) as u32;
+                            let left = f.remaining.map_or(limit.saturating_sub(used), |r| r as u32);
+                            ui.vertical(|ui| {
+                                ui.label(format!("{used} of {limit} requests used, {left} left"));
+                                ui.add(egui::ProgressBar::new(if limit == 0 { 1.0 } else { used as f32 / limit as f32 }).desired_width(260.0).desired_height(6.0));
+                            });
+                        }
+                        None => {
+                            ui.label(format!("Up to {} requests a day", info.free_daily_limit()));
+                        }
+                    }
+                    ui.end_row();
+                    ui.weak("Free models per minute");
+                    ui.label(format!("Up to {} requests", ai::FREE_PER_MINUTE));
+                    ui.end_row();
+                    ui.weak("Account");
+                    ui.label(match info.is_free_tier {
+                        Some(true) => "Free tier (no credits bought)",
+                        Some(false) => "Credits bought",
+                        None => "Unknown",
+                    });
+                    ui.end_row();
+                    ui.weak("Spent with this key");
+                    ui.label(format!("{} today, {} this month, {} in total", money(info.usage_daily), money(info.usage_monthly), money(info.usage)));
+                    ui.end_row();
+                    ui.weak("Spending limit of the key");
+                    ui.label(match info.limit {
+                        None => "None".to_string(),
+                        Some(l) => {
+                            let reset = info.limit_reset.as_deref().map(|r| format!(", resets {r}")).unwrap_or_default();
+                            format!("{} ({} left{reset})", money(Some(l)), money(info.limit_remaining))
+                        }
+                    });
+                    ui.end_row();
+                });
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "OpenRouter's limits on free models: {} requests a minute, and {} a day ({} a day once you've bought at least 10 credits). Each AI overview uses one request and is saved with the paper.",
+                ai::FREE_PER_MINUTE,
+                ai::FREE_PER_DAY,
+                ai::FREE_PER_DAY_WITH_CREDITS
+            ))
+            .small()
+            .color(p.muted),
+        );
     }
 }

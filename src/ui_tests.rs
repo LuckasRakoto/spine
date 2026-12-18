@@ -9,7 +9,7 @@ use crate::bibtex::BibEntry;
 use crate::library::{AnnotationKind, Library};
 use crate::workspace::Workspace;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -1003,4 +1003,85 @@ fn snippets_from_settings_to_editor() {
     h.get_by_label_contains("Bulleted list").click();
     h.run_steps(2);
     assert!(editor_text(&h).contains("\\begin{itemize}"));
+}
+
+/// The AI overview button only works with a key and a PDF, and only once.
+/// No request is sent: the button is never pressed.
+#[test]
+fn ai_overview_button_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let with_pdf = Library::load(&Workspace::open(&root).unwrap().library_path()).unwrap().papers.iter().any(|p| p.pdf.is_some());
+    let config = crate::config::AppConfig {
+        theme: crate::theme::ThemeChoice::Dark,
+        tour_seen: true,
+        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into() },
+        ..Default::default()
+    };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    h.get_by_label("Library").click();
+    h.run_steps(2);
+    let ids: Vec<(u64, bool)> = h.state().ws.as_ref().unwrap().library.papers.iter().map(|p| (p.id, p.pdf.is_some())).collect();
+    let select = |h: &mut Harness<'static, ThesisApp>, id: u64| {
+        h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(id);
+        h.run_steps(2);
+    };
+
+    // No PDF attached: disabled.
+    let (no_pdf, _) = *ids.iter().find(|(_, pdf)| !pdf).unwrap();
+    select(&mut h, no_pdf);
+    assert!(h.get_by_label("Write with AI").accesskit_node().is_disabled());
+
+    if with_pdf {
+        let (id, _) = *ids.iter().find(|(_, pdf)| *pdf).unwrap();
+        select(&mut h, id);
+        assert!(!h.get_by_label("Write with AI").accesskit_node().is_disabled(), "PDF and key: enabled");
+
+        // Without a key: disabled.
+        if std::env::var(crate::ai::KEY_ENV).is_err() {
+            h.state_mut().config.ai.api_key.clear();
+            h.run_steps(2);
+            assert!(h.get_by_label("Write with AI").accesskit_node().is_disabled(), "no key: disabled");
+            h.state_mut().config.ai.api_key = "sk-or-v1-test".into();
+        }
+
+        // Already written: disabled, and the saved text is shown.
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.library.get_mut(id).unwrap().ai_overview =
+            Some(crate::library::AiOverview { text: "Gist: Attention replaces recurrence.".into(), model: "google/gemma-4-31b-it:free".into(), created: 1_700_000_000 });
+        h.run_steps(2);
+        assert!(h.get_by_label("Write with AI").accesskit_node().is_disabled(), "already written: disabled");
+        h.get_by_label("Gist: Attention replaces recurrence.");
+        h.get_by_label_contains("Written by google/gemma-4-31b-it:free");
+    }
+}
+
+/// "Add all" adds every cited key that is missing, with its entry from the
+/// project's own .bib files.
+#[test]
+fn add_all_missing_keys_from_project_bib() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("old-refs.bib"), "@article{missing2022, title={Found in a hand-written file}, author={Doe, Jane}, year={2022}}").unwrap();
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    assert!(step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.scan.citations.contains_key("missing2022"))));
+    h.get_by_label("Library").click();
+    h.run_steps(2);
+    h.get_by_label_contains("not in the library").click();
+    h.run_steps(10);
+    h.get_by_label("➕ Add all (1)").click();
+    h.run_steps(2);
+    let w = h.state().ws.as_ref().unwrap();
+    let p = w.library.papers.iter().find(|p| p.entry.key == "missing2022").expect("added");
+    assert_eq!(p.entry.get("title"), "Found in a hand-written file");
+    assert_eq!(p.entry.entry_type, "article");
+    assert_eq!(w.library.papers.len(), 3);
+
+    // Every paper is cited now; one more that isn't gets marked unused.
+    assert!(h.query_by_label("unused").is_none());
+    h.state_mut().ws.as_mut().unwrap().library.add(BibEntry { entry_type: "misc".into(), key: "neverCited".into(), ..Default::default() });
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label("unused").count(), 1);
 }

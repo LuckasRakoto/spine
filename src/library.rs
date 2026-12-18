@@ -174,6 +174,20 @@ pub struct Paper {
     pub annotations: Vec<Annotation>,
     #[serde(default)]
     pub next_annotation_id: u64,
+    /// Written once by an AI model from the attached PDF; kept so the paper
+    /// is never sent twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_overview: Option<AiOverview>,
+}
+
+/// A short AI-written overview of a paper.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiOverview {
+    pub text: String,
+    /// The model that wrote it, as OpenRouter names it.
+    pub model: String,
+    /// Unix seconds.
+    pub created: u64,
 }
 
 impl Paper {
@@ -326,6 +340,7 @@ impl Library {
             modified: now_unix(),
             annotations: Vec::new(),
             next_annotation_id: 1,
+            ai_overview: None,
         });
         id
     }
@@ -371,6 +386,36 @@ impl Library {
     }
 
     /// Import entries from BibTeX source. Entries whose key already exists are skipped.
+    /// Add a paper for each key, using its entry from the given BibTeX
+    /// sources when one has it (the first wins), else an empty @misc to fill
+    /// in. Keys already in the library are left alone. Returns how many came
+    /// from a source and how many are empty.
+    pub fn add_keys(&mut self, keys: &[String], sources: &[String]) -> (usize, usize) {
+        let mut found: std::collections::HashMap<String, BibEntry> = std::collections::HashMap::new();
+        for src in sources {
+            for e in bibtex::parse_bibtex(src).entries {
+                found.entry(e.key.clone()).or_insert(e);
+            }
+        }
+        let (mut from_bib, mut empty) = (0, 0);
+        for key in keys {
+            if key.is_empty() || self.key_exists(key) {
+                continue;
+            }
+            match found.remove(key) {
+                Some(e) => {
+                    self.add(e);
+                    from_bib += 1;
+                }
+                None => {
+                    self.add(BibEntry { entry_type: "misc".into(), key: key.clone(), ..Default::default() });
+                    empty += 1;
+                }
+            }
+        }
+        (from_bib, empty)
+    }
+
     pub fn import_bibtex(&mut self, src: &str) -> ImportSummary {
         let parsed = bibtex::parse_bibtex(src);
         let mut summary = ImportSummary { errors: parsed.errors, ..Default::default() };
@@ -548,6 +593,25 @@ mod tests {
         lib.export_bib(&path).unwrap();
         let backup = std::fs::read_to_string(dir.path().join("references.bib.bak")).unwrap();
         assert!(backup.contains("Written by hand"));
+    }
+
+    #[test]
+    fn adding_keys_uses_existing_bibtex_entries() {
+        let mut lib = Library::default();
+        lib.add(entry("have", "Already here"));
+        let sources = vec![
+            "@article{known, title={From the first file}, year={2020}}".to_string(),
+            "@book{known, title={Duplicate, ignored}} @misc{other, title={Second file}}".to_string(),
+        ];
+        let keys: Vec<String> = ["known", "other", "unknown", "have"].map(String::from).to_vec();
+        assert_eq!(lib.add_keys(&keys, &sources), (2, 1));
+        let get = |k: &str| lib.papers.iter().find(|p| p.entry.key == k).unwrap();
+        assert_eq!(get("known").entry.get("title"), "From the first file");
+        assert_eq!(get("known").entry.entry_type, "article");
+        assert_eq!(get("other").entry.get("title"), "Second file");
+        assert_eq!(get("unknown").entry.entry_type, "misc");
+        assert_eq!(get("have").entry.get("title"), "Already here");
+        assert_eq!(lib.papers.len(), 4, "nothing added twice");
     }
 
     #[test]

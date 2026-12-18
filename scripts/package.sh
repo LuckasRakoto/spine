@@ -23,6 +23,7 @@ case "$(uname -s)" in
     app="$out/Spine.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "target/release/$name" "$app/Contents/MacOS/$name"
+    cp assets/icon/spine.icns "$app/Contents/Resources/spine.icns"
     version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
     cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,6 +35,7 @@ case "$(uname -s)" in
   <key>CFBundleExecutable</key><string>$name</string>
   <key>CFBundleIdentifier</key><string>local.spine</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>spine</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
