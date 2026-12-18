@@ -1,7 +1,7 @@
 //! Whiteboards: free-form canvases for planning the thesis (mind maps,
 //! chapter structure, argument maps). Items live in board coordinates;
 //! the view maps them to the screen with a pan offset and a zoom factor.
-//! Boards are stored in `.thesis/whiteboards.json`.
+//! Boards are stored in `.spine/whiteboards.json`.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn boards_create_delete_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(".thesis/whiteboards.json");
+        let path = dir.path().join(".spine/whiteboards.json");
         let mut wb = Whiteboards::load(&path).unwrap();
         assert!(wb.boards.is_empty());
         let a = wb.create("Chapter plan");

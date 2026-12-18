@@ -1,4 +1,4 @@
-# Thesis Studio
+# Spine
 
 A fast, offline desktop app for writing and organising a LaTeX thesis, written
 in Rust ([egui](https://github.com/emilk/egui)). It needs no internet connection
@@ -31,7 +31,14 @@ and no services: everything lives in your thesis folder.
   one in a `git/` folder next to the app.
 - **Whiteboards**: sticky notes, text, shapes, arrows, free drawing and cards
   for library papers, with undo/redo, zoom and pan. A board can be started
-  from the thesis outline. Saved in `.thesis/whiteboards.json`.
+  from the thesis outline. Saved in `.spine/whiteboards.json`.
+- **Snippets** for each thesis: reusable LaTeX with places to fill in
+  (`$1`, `${1:default}`, `$0`). Type a trigger and press Tab, or pick one from
+  the Snippets toolbar menu. Tab and Shift+Tab move between the places.
+  Manage them in Settings > Snippets, which has starter examples. Saved in
+  `.spine/snippets.json`, so they go into source control with the thesis.
+- **Undo/redo** per file, **compile on save**, **rebindable shortcuts** and
+  an optional **vim mode** (see below).
 - **Light, dark or system theme**, a single icon sidebar with tooltips, and a
   **guided tour** on first launch (replay it from Settings > Help).
 
@@ -57,7 +64,7 @@ detected toolchain is shown in **Settings**.
 ./scripts/package.sh
 ```
 
-builds `dist/ThesisStudio/` containing the app (a `.app` bundle on macOS),
+builds `dist/Spine/` containing the app (a `.app` bundle on macOS),
 `portable.txt` (keeps preferences next to the app instead of in your user
 profile), and an empty `tex/` folder. To compile on computers without TeX,
 put a portable TeX distribution such as TinyTeX in `tex/` (see
@@ -80,10 +87,22 @@ my-thesis/
   references.bib           generated from the library (don't edit by hand)
   papers/                  attached PDFs, named after their citation keys
   build/                   compiler output (PDF, logs, SyncTeX)
-  .thesis/settings.json    workspace settings
-  .thesis/library.json     papers, notes, ideas, annotations
-  .thesis/whiteboards.json whiteboards
+  .spine/settings.json     thesis settings (files, compiler)
+  .spine/library.json      papers, notes, ideas, annotations
+  .spine/whiteboards.json  whiteboards
+  .spine/snippets.json     snippets
 ```
+
+Your own preferences are kept apart from any thesis, in one global file:
+appearance, editor options, autosave, compile on save, vim mode and
+shortcuts. It's `~/Library/Application Support/spine/config.json` on macOS,
+`%APPDATA%\spine\config.json` on Windows and `~/.config/spine/config.json`
+on Linux, or `spine-data/` next to the app in portable mode. Settings > Help
+shows both locations.
+
+Theses made before the rename to Spine keep their data in `.thesis/`. That
+folder is moved to `.spine/` the first time the thesis is opened, and
+preferences from the old `thesis-studio` folder are copied over once.
 
 If you open a folder whose `.bib` was written by hand and the library is
 empty, its entries are imported into the library first and the original is

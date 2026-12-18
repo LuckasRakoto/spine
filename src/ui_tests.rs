@@ -265,6 +265,19 @@ fn ui_screenshots() {
     h.state_mut().config.vim_mode = false;
     step_until(&mut h, Duration::from_millis(100), |_| false);
 
+    // Settings > Snippets with the examples.
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.editor.snippets = crate::snippets::examples();
+        w.view = crate::app::View::Settings;
+        w.settings_tab = crate::settings_view::SettingsTab::Snippets;
+    }
+    step_until(&mut h, Duration::from_millis(200), |_| false);
+    save(&mut h, "14-snippets");
+    h.state_mut().ws.as_mut().unwrap().settings_tab = crate::settings_view::SettingsTab::Help;
+    step_until(&mut h, Duration::from_millis(200), |_| false);
+    save(&mut h, "15-help");
+
     // Settings > Shortcuts with one changed command and one waiting for keys.
     h.state_mut().config.keybindings.insert("compile".into(), vec!["Cmd+B".into(), "F5".into()]);
     {
@@ -554,8 +567,8 @@ fn whiteboard_ui_flow() {
     assert_eq!(ws(&h).view, View::Library, "double-clicking a paper card opens it");
     assert_eq!(ws(&h).lib_ui.selected, Some(paper.id));
 
-    // Saved to .thesis/whiteboards.json after a short delay.
-    let path = root.join(".thesis/whiteboards.json");
+    // Saved to .spine/whiteboards.json after a short delay.
+    let path = root.join(".spine/whiteboards.json");
     assert!(step_until(&mut h, Duration::from_secs(3), |_| path.is_file()), "whiteboards saved");
     let saved = crate::whiteboard::Whiteboards::load(&path).unwrap();
     assert_eq!(saved.boards[0].items.len(), 3);

@@ -284,7 +284,7 @@ impl WsState {
         }
         let bib = self.ws.bib_path();
         let existing = std::fs::read_to_string(&bib).unwrap_or_default();
-        let foreign = !existing.trim().is_empty() && !existing.starts_with(crate::library::BIB_HEADER);
+        let foreign = !existing.trim().is_empty() && !crate::library::is_generated_bib(&existing);
         if foreign && self.library.papers.is_empty() {
             let s = self.library.import_bibtex(&existing);
             if s.added > 0 {
@@ -296,7 +296,7 @@ impl WsState {
             }
             return;
         }
-        if (!self.library.papers.is_empty() || existing.starts_with(crate::library::BIB_HEADER))
+        if (!self.library.papers.is_empty() || crate::library::is_generated_bib(&existing))
             && let Err(e) = self.library.export_bib(&bib) {
                 self.toasts.error(e);
             }
@@ -1062,6 +1062,7 @@ impl ThesisApp {
     /// Construct with an explicit preferences file (used by tests).
     pub fn with_config(cc: &eframe::CreationContext<'_>, config_path: PathBuf, open: Option<PathBuf>) -> Self {
         let config = AppConfig::load(&config_path);
+        config::set_active_path(&cc.egui_ctx, &config_path);
         let mut app = Self {
             config,
             config_path,
@@ -1098,7 +1099,7 @@ impl ThesisApp {
         self.close_workspace(ctx);
         self.config.push_recent(&ws.root);
         self.save_config();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Thesis Studio", ws.name())));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Spine", ws.name())));
         self.ws = Some(WsState::new(ctx, ws, &self.config));
     }
 
@@ -1109,7 +1110,7 @@ impl ThesisApp {
         ws.save_library_now();
         self.config.last_workspace = None;
         self.save_config();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title("Thesis Studio".into()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title("Spine".into()));
     }
 
     fn handle_action(&mut self, ctx: &egui::Context, action: AppAction) {
@@ -1209,7 +1210,7 @@ impl ThesisApp {
             ui.add_space((ui.available_height() * 0.12).min(90.0));
             ui.vertical_centered(|ui| {
                 ui.set_max_width(width);
-                ui.label(egui::RichText::new("Thesis Studio").size(30.0).strong().color(p.text));
+                ui.label(egui::RichText::new("Spine").size(30.0).strong().color(p.text));
                 ui.label(egui::RichText::new("Write, compile and organise your thesis. Fully offline.").color(p.muted));
                 ui.add_space(28.0);
             });

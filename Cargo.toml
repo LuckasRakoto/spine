@@ -1,11 +1,11 @@
 [package]
-name = "thesis-studio"
+name = "spine"
 version = "0.1.0"
 edition = "2024"
 description = "Offline desktop app to write, compile and organise a LaTeX thesis"
 
 [[bin]]
-name = "thesis-studio"
+name = "spine"
 path = "src/main.rs"
 
 [dependencies]

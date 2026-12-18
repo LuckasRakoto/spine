@@ -159,10 +159,29 @@ impl WsState {
                             "Everything works offline. Only Push, Pull and Fetch in source control use the network.",
                             "Drop a PDF onto the window to add a paper, or a .bib file to import its entries.",
                             "Hover any icon in the sidebar to see what it does.",
-                            "Your notes, highlights and the library live in the thesis folder (.thesis/), so they travel with it.",
+                            "Your notes, highlights and the library live in the thesis folder (.spine/), so they travel with it.",
                         ] {
                             ui.label(format!("•  {tip}"));
                         }
+                        ui.add_space(16.0);
+                        ui.label(egui::RichText::new("Where settings are stored").strong());
+                        let global = crate::config::active_path(ui.ctx());
+                        let local = self.ws.meta_dir();
+                        egui::Grid::new("settings-paths").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+                            for (what, path, open) in [
+                                ("All theses (appearance, editor, shortcuts, vim, autosave)", global.clone(), global.parent().map(std::path::Path::to_path_buf)),
+                                ("This thesis (files, compiler, snippets, library, whiteboards)", local.clone(), Some(local.clone())),
+                            ] {
+                                ui.label(what);
+                                ui.label(egui::RichText::new(crate::new_thesis::pretty_path(&path)).monospace().small());
+                                if ui.add_enabled(open.as_ref().is_some_and(|d| d.exists()), egui::Button::new(crate::app::reveal_label()).small()).clicked()
+                                    && let Some(d) = open
+                                {
+                                    let _ = crate::fsutil::open_external(&d);
+                                }
+                                ui.end_row();
+                            }
+                        });
                     }
                     SettingsTab::Thesis => {
         section_title(ui, "Thesis", "Files of the thesis that is open.");

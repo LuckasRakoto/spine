@@ -1,5 +1,5 @@
 //! Project-wide snippets: reusable LaTeX fragments stored with the thesis in
-//! `.thesis/snippets.json` (so they travel with it and go into git).
+//! `.spine/snippets.json` (so they travel with it and go into git).
 //!
 //! A body may contain tab stops: `$1` … `$9`, `${1:default text}`, and `$0`
 //! for where the cursor ends. Type the trigger and press Tab (or pick it from

@@ -7,15 +7,17 @@
 //!   references.bib                generated from the library
 //!   papers/                       attached PDFs
 //!   build/                        compiler output
-//!   .thesis/settings.json         workspace settings
-//!   .thesis/library.json          papers, notes, annotations
+//!   .spine/ settings.json         workspace settings
+//!   .spine/ library.json          papers, notes, annotations
 //! ```
 
 use crate::compiler::CompileSettings;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const META_DIR: &str = ".thesis";
+pub const META_DIR: &str = ".spine";
+/// The folder's name before the app was called Spine; moved on open.
+pub const LEGACY_META_DIR: &str = ".thesis";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -63,6 +65,17 @@ pub fn is_text_file(path: &Path) -> bool {
         .is_some_and(|e| TEXT_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Theses made before the rename keep their data in `.thesis/`: move it to
+/// `.spine/`. If both exist, `.spine/` wins and `.thesis/` is left alone.
+pub fn migrate_meta_dir(root: &Path) -> Result<(), String> {
+    let old = root.join(LEGACY_META_DIR);
+    let new = root.join(META_DIR);
+    if old.is_dir() && !new.exists() {
+        std::fs::rename(&old, &new).map_err(|e| format!("Could not move {} to {}: {e}", old.display(), new.display()))?;
+    }
+    Ok(())
+}
+
 impl Workspace {
     pub fn meta_dir(&self) -> PathBuf {
         self.root.join(META_DIR)
@@ -96,6 +109,7 @@ impl Workspace {
             return Err(format!("{} is not a folder", root.display()));
         }
         let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        migrate_meta_dir(&root)?;
         let settings_path = root.join(META_DIR).join("settings.json");
         let mut settings = match std::fs::read_to_string(&settings_path) {
             Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: {e}", settings_path.display()))?,
@@ -108,8 +122,6 @@ impl Workspace {
         Ok(Self { root, settings })
     }
 
-    /// Create a new thesis skeleton in `root` (which may exist but must not
-    /// already contain a main.tex).
     /// Create a new thesis in `root` from `template`. Existing files are
     /// never overwritten; a folder that already has a main.tex is refused.
     pub fn create(root: &Path, title: &str, author: &str, template: Template) -> Result<Self, String> {
@@ -329,6 +341,21 @@ mod tests {
         assert!(ws.settings_path().is_file());
         assert!(ws.papers_dir().is_dir());
         assert!(Workspace::create(&root, "", "", Template::Thesis).is_err(), "refuses to overwrite");
+    }
+
+    #[test]
+    fn old_thesis_folder_is_moved_to_spine() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".thesis")).unwrap();
+        std::fs::write(dir.path().join(".thesis/library.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("main.tex"), "\\documentclass{report}").unwrap();
+        let ws = Workspace::open(dir.path()).unwrap();
+        assert!(ws.root.join(".spine/library.json").is_file());
+        assert!(!ws.root.join(".thesis").exists());
+        // both present: nothing is touched
+        std::fs::create_dir_all(dir.path().join(".thesis")).unwrap();
+        Workspace::open(dir.path()).unwrap();
+        assert!(dir.path().join(".thesis").is_dir() && dir.path().join(".spine/library.json").is_file());
     }
 
     #[test]

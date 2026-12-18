@@ -908,7 +908,7 @@ mod tests {
         assert!(pix.width() > 1000 && pix.height() > 1400);
         let dark = pix.data_as_u8_slice().chunks(4).filter(|p| p[0] < 128).count();
         assert!(dark > 100, "text should produce dark pixels, got {dark}");
-        if let Ok(dir) = std::env::var("THESIS_STUDIO_RENDER_DUMP") {
+        if let Ok(dir) = std::env::var("SPINE_RENDER_DUMP") {
             std::fs::write(Path::new(&dir).join("hayro_test.png"), pix.into_png().unwrap()).unwrap();
         }
     }

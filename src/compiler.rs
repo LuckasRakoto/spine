@@ -724,11 +724,11 @@ mod tests {
     fn mirrors_source_directories() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("chapters/part1")).unwrap();
-        std::fs::create_dir_all(dir.path().join(".thesis")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".spine")).unwrap();
         std::fs::create_dir_all(dir.path().join("papers")).unwrap();
         mirror_source_dirs(dir.path(), "build").unwrap();
         assert!(dir.path().join("build/chapters/part1").is_dir());
-        assert!(!dir.path().join("build/.thesis").exists());
+        assert!(!dir.path().join("build/.spine").exists());
         assert!(!dir.path().join("build/papers").exists());
         assert!(!dir.path().join("build/build").exists());
     }

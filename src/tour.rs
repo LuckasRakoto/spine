@@ -41,7 +41,7 @@ pub const STEPS: &[Step] = &[
     Step {
         view: Some(View::Write),
         anchor: None,
-        title: "Welcome to Thesis Studio",
+        title: "Welcome to Spine",
         body: "A one-minute tour of where everything is. Use the arrow keys or the buttons below. You can replay it any time from Settings > Help.",
     },
     Step {

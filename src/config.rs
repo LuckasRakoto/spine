@@ -1,6 +1,6 @@
 //! Global app preferences (theme, fonts, recent workspaces).
 //!
-//! Portable mode: if a `thesis-studio-data` folder or a `portable.txt` file
+//! Portable mode: if a `spine-data` folder or a `portable.txt` file
 //! sits next to the executable (or next to the macOS `.app`), preferences are
 //! stored there instead of the user's config directory, so the app can run
 //! from a USB stick without leaving anything behind.
@@ -8,7 +8,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const PORTABLE_DIR: &str = "thesis-studio-data";
+pub const PORTABLE_DIR: &str = "spine-data";
+/// Names used before the app was called Spine.
+const LEGACY_PORTABLE_DIR: &str = "thesis-studio-data";
+const LEGACY_CONFIG_DIR: &str = "thesis-studio";
 pub const PORTABLE_MARKER: &str = "portable.txt";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,7 +78,7 @@ impl AppConfig {
 /// Folders that may hold the portable marker for an executable in `exe_dir`.
 pub fn portable_bases(exe_dir: &Path) -> Vec<PathBuf> {
     let mut v = vec![exe_dir.to_path_buf()];
-    // macOS: <dir>/Thesis Studio.app/Contents/MacOS/thesis-studio
+    // macOS: <dir>/Spine.app/Contents/MacOS/spine
     if exe_dir.ends_with("Contents/MacOS")
         && let Some(outside_app) = exe_dir.parent().and_then(Path::parent).and_then(Path::parent) {
             v.push(outside_app.to_path_buf());
@@ -84,10 +87,34 @@ pub fn portable_bases(exe_dir: &Path) -> Vec<PathBuf> {
 }
 
 pub fn portable_data_dir(exe_dir: &Path) -> Option<PathBuf> {
-    portable_bases(exe_dir)
+    let base = portable_bases(exe_dir)
         .into_iter()
-        .find(|b| b.join(PORTABLE_DIR).is_dir() || b.join(PORTABLE_MARKER).is_file())
-        .map(|b| b.join(PORTABLE_DIR))
+        .find(|b| b.join(PORTABLE_DIR).is_dir() || b.join(LEGACY_PORTABLE_DIR).is_dir() || b.join(PORTABLE_MARKER).is_file())?;
+    let new = base.join(PORTABLE_DIR);
+    let old = base.join(LEGACY_PORTABLE_DIR);
+    if !new.exists() && old.is_dir() && std::fs::rename(&old, &new).is_err() {
+        return Some(old); // read-only stick: keep using the old folder
+    }
+    Some(new)
+}
+
+/// Copy preferences from the pre-Spine config folder the first time.
+fn migrate_config_dir(old: &Path, new: &Path) {
+    if new.join("config.json").exists() || !old.join("config.json").is_file() {
+        return;
+    }
+    if std::fs::create_dir_all(new).is_ok() {
+        let _ = std::fs::copy(old.join("config.json"), new.join("config.json"));
+    }
+}
+
+/// Remember which config file this run uses, for Settings > Help.
+pub fn set_active_path(ctx: &egui::Context, path: &Path) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("spine-config-path"), path.to_path_buf()));
+}
+
+pub fn active_path(ctx: &egui::Context) -> PathBuf {
+    ctx.data(|d| d.get_temp(egui::Id::unique("spine-config-path"))).unwrap_or_else(config_path)
 }
 
 /// Where `config.json` lives.
@@ -96,7 +123,12 @@ pub fn config_path() -> PathBuf {
     let dir = exe_dir
         .as_deref()
         .and_then(portable_data_dir)
-        .or_else(|| dirs::config_dir().map(|d| d.join("thesis-studio")))
+        .or_else(|| {
+            dirs::config_dir().map(|d| {
+                migrate_config_dir(&d.join(LEGACY_CONFIG_DIR), &d.join("spine"));
+                d.join("spine")
+            })
+        })
         .unwrap_or_else(|| PathBuf::from(PORTABLE_DIR));
     dir.join("config.json")
 }
@@ -118,10 +150,31 @@ mod tests {
     #[test]
     fn portable_detection_next_to_macos_bundle() {
         let dir = tempfile::tempdir().unwrap();
-        let exe_dir = dir.path().join("Thesis Studio.app/Contents/MacOS");
+        let exe_dir = dir.path().join("Spine.app/Contents/MacOS");
         std::fs::create_dir_all(&exe_dir).unwrap();
         std::fs::create_dir_all(dir.path().join(PORTABLE_DIR)).unwrap();
         assert_eq!(portable_data_dir(&exe_dir), Some(dir.path().join(PORTABLE_DIR)));
+    }
+
+    #[test]
+    fn old_names_are_migrated() {
+        let dir = tempfile::tempdir().unwrap();
+        // portable folder next to the app
+        let exe_dir = dir.path().join("bin");
+        std::fs::create_dir_all(exe_dir.join(LEGACY_PORTABLE_DIR)).unwrap();
+        std::fs::write(exe_dir.join(LEGACY_PORTABLE_DIR).join("config.json"), "{}").unwrap();
+        assert_eq!(portable_data_dir(&exe_dir), Some(exe_dir.join(PORTABLE_DIR)));
+        assert!(exe_dir.join(PORTABLE_DIR).join("config.json").is_file());
+        // user config folder: copied once, never over newer settings
+        let old = dir.path().join("old");
+        let new = dir.path().join("new");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.json"), "old").unwrap();
+        migrate_config_dir(&old, &new);
+        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), "old");
+        std::fs::write(new.join("config.json"), "newer").unwrap();
+        migrate_config_dir(&old, &new);
+        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), "newer");
     }
 
     #[test]

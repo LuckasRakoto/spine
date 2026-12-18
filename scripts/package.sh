@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build a release and assemble a portable folder in dist/:
 #
-#   dist/ThesisStudio/
-#     Thesis Studio.app        (macOS)  or  thesis-studio[.exe]
-#     portable.txt             keeps preferences in ./thesis-studio-data
+#   dist/Spine/
+#     Spine.app        (macOS)  or  spine[.exe]
+#     portable.txt             keeps preferences in ./spine-data
 #     tex/                     optional: put a portable TeX distribution here
 #
 # Copy the whole folder (plus your thesis folder) to a USB stick and it runs
@@ -13,14 +13,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --release
 
-name="thesis-studio"
-out="dist/ThesisStudio"
+name="spine"
+out="dist/Spine"
 rm -rf "$out"
 mkdir -p "$out/tex"
 
 case "$(uname -s)" in
   Darwin)
-    app="$out/Thesis Studio.app"
+    app="$out/Spine.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "target/release/$name" "$app/Contents/MacOS/$name"
     version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
@@ -29,10 +29,10 @@ case "$(uname -s)" in
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Thesis Studio</string>
-  <key>CFBundleDisplayName</key><string>Thesis Studio</string>
+  <key>CFBundleName</key><string>Spine</string>
+  <key>CFBundleDisplayName</key><string>Spine</string>
   <key>CFBundleExecutable</key><string>$name</string>
-  <key>CFBundleIdentifier</key><string>local.thesis-studio</string>
+  <key>CFBundleIdentifier</key><string>local.spine</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -51,14 +51,14 @@ PLIST
 esac
 
 cat > "$out/portable.txt" <<'TXT'
-This file switches Thesis Studio to portable mode: preferences are stored in
-the "thesis-studio-data" folder next to it instead of your user profile.
+This file switches Spine to portable mode: preferences are stored in
+the "spine-data" folder next to it instead of your user profile.
 Delete this file to use the normal per-user location.
 TXT
 
 cat > "$out/tex/README.txt" <<'TXT'
 Optional: put a portable TeX distribution here to compile on machines that
-have no TeX installed. Thesis Studio looks for binaries in tex/bin and in
+have no TeX installed. Spine looks for binaries in tex/bin and in
 tex/bin/<platform> (the TeX Live / TinyTeX layout), before the system TeX.
 
   TinyTeX:  download the TinyTeX archive for your OS (while online), unpack it
