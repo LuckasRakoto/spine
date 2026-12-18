@@ -885,6 +885,7 @@ impl ThesisApp {
 
     /// Construct with an explicit preferences file (used by tests).
     pub fn with_config(cc: &eframe::CreationContext<'_>, config_path: PathBuf, open: Option<PathBuf>) -> Self {
+        crate::theme::install_fonts(&cc.egui_ctx);
         let config = AppConfig::load(&config_path);
         let mut app = Self {
             config,

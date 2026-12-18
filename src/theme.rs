@@ -167,6 +167,25 @@ fn style(dark: bool, base: &egui::Style) -> egui::Style {
     s
 }
 
+/// Nunito (SIL OFL 1.1, see `assets/fonts/OFL-Nunito.txt`): a rounded,
+/// friendly sans used for all UI text. It is a variable font, shown at a
+/// medium weight so small labels stay sturdy. egui's own fonts remain as
+/// fallbacks for symbols Nunito lacks.
+const UI_FONT: &[u8] = include_bytes!("../assets/fonts/Nunito.ttf");
+const UI_FONT_WEIGHT: f32 = 500.0;
+
+/// Make Nunito the first choice for proportional text.
+pub fn install_fonts(ctx: &egui::Context) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, VariationCoords};
+    let mut data = egui::FontData::from_static(UI_FONT);
+    data.tweak.coords = VariationCoords::new([(b"wght", UI_FONT_WEIGHT)]);
+    ctx.add_font(FontInsert::new(
+        "Nunito",
+        data,
+        vec![InsertFontFamily { family: FontFamily::Proportional, priority: FontPriority::Highest }],
+    ));
+}
+
 /// Install both theme styles and select the preferred one.
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice, zoom: f32) {
     let base = ctx.style_of(Theme::Dark);
