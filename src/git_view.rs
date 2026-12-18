@@ -475,12 +475,12 @@ impl WsState {
         let staged_n = status.staged().count();
         let r = ui.add(
             egui::TextEdit::multiline(&mut self.git_ui.message)
-                .hint_text("Message (⌘Enter to commit)")
+                .hint_text(crate::keymap::fill(ui.ctx(), "Message ({key:commit} to commit)"))
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
         );
         let r = r.accessible_name("Commit message");
-        if r.has_focus() && ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter))) {
+        if r.has_focus() && crate::keymap::pressed(ui.ctx(), crate::keymap::Command::Commit) {
             self.git_ui.commit_requested = true;
         }
         let label = if staged_n > 0 { format!("Commit {staged_n} staged") } else { "Commit all".to_string() };

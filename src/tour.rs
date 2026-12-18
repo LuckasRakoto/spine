@@ -48,13 +48,13 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Write),
         anchor: Some(Anchor::SidebarMenu),
         title: "Menu",
-        body: "New, open and recent theses, Save all, Import .bib, Export PDF and Close live here. ⌘N and ⌘O work everywhere.",
+        body: "New, open and recent theses, Save all, Import .bib, Export PDF and Close live here. {key:new-thesis} and {key:open-thesis} work everywhere.",
     },
     Step {
         view: Some(View::Write),
         anchor: Some(Anchor::SidebarWrite),
         title: "Write",
-        body: "Your LaTeX editor with a live PDF preview (⌘1). Click the icon again to hide the file list and get more room.",
+        body: "Your LaTeX editor with a live PDF preview ({key:view-write}). Click the icon again to hide the file list and get more room.",
     },
     Step {
         view: Some(View::Write),
@@ -66,25 +66,25 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Write),
         anchor: Some(Anchor::Toolbar),
         title: "Compile and cite",
-        body: "Compile (⌘B) builds the PDF with the TeX installed on this computer, no internet needed. Cite (Shift+⌘C) inserts a reference from your library.",
+        body: "Compile ({key:compile}) builds the PDF with the TeX installed on this computer, no internet needed. Cite ({key:insert-citation}) inserts a reference from your library.",
     },
     Step {
         view: Some(View::Write),
         anchor: Some(Anchor::Editor),
         title: "The editor",
-        body: "Type \\cite{, \\ref{ or \\begin{ to get suggestions from your library and labels. ⌘S saves, and files also save themselves.",
+        body: "Type \\cite{, \\ref{ or \\begin{ to get suggestions from your library and labels. {key:save} saves, and files also save themselves.",
     },
     Step {
         view: Some(View::Write),
         anchor: Some(Anchor::Preview),
         title: "PDF preview",
-        body: "⌘J shows the cursor's position in the PDF. ⌘-click anywhere in the PDF to jump to that line in the source.",
+        body: "{key:show-in-pdf} shows the cursor's position in the PDF. ⌘-click anywhere in the PDF to jump to that line in the source.",
     },
     Step {
         view: Some(View::Library),
         anchor: Some(Anchor::SidebarLibrary),
         title: "Library",
-        body: "Every paper you read, with its BibTeX entry, your notes and the PDF (⌘2). references.bib is written from the library automatically.",
+        body: "Every paper you read, with its BibTeX entry, your notes and the PDF ({key:view-library}). references.bib is written from the library automatically.",
     },
     Step {
         view: Some(View::Library),
@@ -102,13 +102,13 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Git),
         anchor: Some(Anchor::SidebarGit),
         title: "Source control",
-        body: "Save snapshots (commits) of your thesis, see exactly what changed, roll back to any earlier version and push to a remote as a backup (⌘3).",
+        body: "Save snapshots (commits) of your thesis, see exactly what changed, roll back to any earlier version and push to a remote as a backup ({key:view-git}).",
     },
     Step {
         view: Some(View::Whiteboard),
         anchor: Some(Anchor::SidebarWhiteboard),
         title: "Whiteboard",
-        body: "Plan chapters and connect ideas with sticky notes, arrows, shapes and cards for papers from your library (⌘4). Start one from your outline.",
+        body: "Plan chapters and connect ideas with sticky notes, arrows, shapes and cards for papers from your library ({key:view-whiteboard}). Start one from your outline.",
     },
     Step {
         view: Some(View::Whiteboard),
@@ -244,7 +244,7 @@ pub fn show(ctx: &egui::Context, tour: &mut Tour, anchors: &Anchors) -> Option<T
                 ui.label(RichText::new(format!("{} of {}", tour.step + 1, STEPS.len())).small().color(p.muted));
                 ui.label(RichText::new(step.title).size(17.0).strong().color(p.text));
                 ui.add_space(2.0);
-                ui.label(RichText::new(step.body).color(p.text));
+                ui.label(RichText::new(crate::keymap::fill(ui.ctx(), step.body)).color(p.text));
                 ui.add_space(12.0);
                 // progress dots
                 let (dots, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());

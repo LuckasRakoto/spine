@@ -241,30 +241,7 @@ impl WsState {
 
                     }
                     SettingsTab::Shortcuts => {
-        section_title(ui, "Keyboard shortcuts", "On Windows and Linux, ⌘ means Ctrl.");
-        egui::Grid::new("shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-            let vim = cfg.vim_mode;
-            let rows: Vec<(&str, &str)> = vec![
-                if vim { (":w", "Save all (and compile, if enabled)") } else { ("⌘S", "Save all (and compile, if enabled)") },
-                ("⌘B / ⌘Enter", "Compile"),
-                ("⌘J", "Show cursor position in PDF"),
-                ("⌘-click in PDF", "Jump to source"),
-                if vim { ("/  ?  n  N  *  #", "Search forward, backward, next, previous, word") } else { ("⌘F, ⌘G, Shift+⌘G", "Find, next, previous") },
-                if vim { ("u  /  Ctrl+R", "Undo / redo") } else { ("⌘Z  /  Shift+⌘Z, ⌘Y", "Undo / redo") },
-                ("⌘/", "Toggle comment"),
-                ("Shift+⌘C", "Insert citation"),
-                ("Shift+⌘N", "Add paper"),
-                ("⌘N / ⌘O", "New thesis / open thesis"),
-                ("⌘1 … ⌘4", "Write / Library / Source control / Whiteboard"),
-                if vim { (":q  /  :wq", "Close tab / save and close") } else { ("⌘W", "Close tab") },
-                ("⌘ + scroll / pinch", "Zoom PDF"),
-            ];
-            for (k, v) in rows {
-                ui.monospace(k);
-                ui.label(v);
-                ui.end_row();
-            }
-        });
+        self.shortcuts_section(ui, cfg);
 
                     }
                 }
@@ -329,7 +306,7 @@ fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         ui.checkbox(&mut cfg.show_line_numbers, "Show line numbers");
         ui.end_row();
         ui.label("Saving");
-        ui.checkbox(&mut cfg.compile_on_save, "Compile when saving (⌘S, :w)");
+        ui.checkbox(&mut cfg.compile_on_save, crate::keymap::fill(ui.ctx(), "Compile when saving ({key:save}, or :w in vim mode)"));
         ui.end_row();
         ui.label("");
         ui.label(egui::RichText::new("Autosave never compiles; only an explicit save does.").small().color(theme::current(ui).muted));
@@ -342,10 +319,10 @@ fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
     let p = theme::current(ui);
     if cfg.vim_mode {
         ui.label(egui::RichText::new(
-            "While Vim mode is on, the editor's ⌘Z, Shift+⌘Z, ⌘S, ⌘F, ⌘G and ⌘W are off: use u, Ctrl+R, :w, / ? n N and :q. App shortcuts (⌘B, ⌘J, ⌘1 to ⌘4, Shift+⌘C, copy and paste) keep working.\n\nEsc or Ctrl+[ for Normal mode. Motions h j k l w b e 0 ^ $ gg G { } % f t F T ; ,  ·  operators d c y > < gu gU with motions and text objects (iw aw i{ a{ i( i[ i\" …)  ·  x X r s S D C J ~ p P o O i a I A v V  ·  u and Ctrl+R to undo/redo  ·  / ? n N * #  ·  :w :q :wq :x :<line>. Yanks also go to the system clipboard.",
+            "While Vim mode is on, the editor's Save, Undo, Redo, Find, Find next/previous and Close tab shortcuts are off: use :w, u, Ctrl+R, / ? n N and :q. Other shortcuts (Compile, Show in PDF, Go to…, Insert citation, copy and paste) keep working; change them in Settings > Shortcuts.\n\nEsc or Ctrl+[ for Normal mode. Motions h j k l w b e 0 ^ $ gg G { } % f t F T ; ,  ·  operators d c y > < gu gU with motions and text objects (iw aw i{ a{ i( i[ i\" …)  ·  x X r s S D C J ~ p P o O i a I A v V  ·  u and Ctrl+R to undo/redo  ·  / ? n N * #  ·  :w :q :wq :x :<line>. Yanks also go to the system clipboard.",
         ).small().color(p.muted));
     } else {
-        ui.label(egui::RichText::new("⌘Z undoes, Shift+⌘Z or ⌘Y redoes. Turn on Vim mode for modal editing.").small().color(p.muted));
+        ui.label(egui::RichText::new(crate::keymap::fill(ui.ctx(), "{key:undo} undoes, {key:redo} redoes. Turn on Vim mode for modal editing.")).small().color(p.muted));
     }
 }
 
@@ -359,4 +336,206 @@ fn collect_tex(nodes: &[crate::workspace::FileNode]) -> Vec<String> {
         }
     }
     v
+}
+
+/// Settings > Shortcuts state: which command waits for a key, the filter.
+#[derive(Default)]
+pub struct ShortcutsUi {
+    pub capture: Option<crate::keymap::Command>,
+    pub capture_hint: Option<String>,
+    pub filter: String,
+}
+
+const GROUPS: [&str; 5] = ["Editing", "Navigation", "Thesis", "Source control", "Whiteboard"];
+
+impl WsState {
+    /// Is the Shortcuts page waiting for a key? Clears a capture left
+    /// behind when the user went somewhere else.
+    pub fn capturing_shortcut(&mut self) -> bool {
+        if !(self.view == crate::app::View::Settings && self.settings_tab == SettingsTab::Shortcuts) {
+            self.shortcuts_ui.capture = None;
+        }
+        self.shortcuts_ui.capture.is_some()
+    }
+
+    /// The rebinding table.
+    fn shortcuts_section(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
+        use crate::keymap::{Binding, Command, Keymap, edit};
+        let p = theme::current(ui);
+        let ctx = ui.ctx().clone();
+        let mac = ctx.os().is_mac();
+        section_title(
+            ui,
+            "Keyboard shortcuts",
+            "Click + next to a command, then press the keys. Esc cancels.",
+        );
+
+        // A key press while capturing becomes the new binding.
+        if let Some(c) = self.shortcuts_ui.capture {
+            let pressed = ui.input_mut(|i| {
+                let found = i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                    _ => None,
+                });
+                if found.is_some() {
+                    // nothing else may react to these keys
+                    i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+                }
+                found
+            });
+            if let Some((key, m)) = pressed {
+                let plain = !m.any();
+                if key == egui::Key::Escape && plain {
+                    self.shortcuts_ui.capture = None;
+                    self.shortcuts_ui.capture_hint = None;
+                } else {
+                    let b = Binding::from_press(key, m, mac);
+                    if !b.usable() {
+                        self.shortcuts_ui.capture_hint = Some(format!(
+                            "{} is for typing. Add {} or Alt, or use a function key.",
+                            b.text(&ctx),
+                            if mac { "⌘, Ctrl" } else { "Ctrl" }
+                        ));
+                    } else {
+                        let stolen = edit::add(&mut cfg.keybindings, c, b);
+                        if !stolen.is_empty() {
+                            let names: Vec<&str> = stolen.iter().map(|o| o.label()).collect();
+                            self.toasts.info(format!("{} now runs {}; removed it from {}.", b.text(&ctx), c.label(), names.join(", ")));
+                        }
+                        self.shortcuts_ui.capture = None;
+                        self.shortcuts_ui.capture_hint = None;
+                    }
+                }
+            }
+        }
+
+        let km = Keymap::from_overrides(&cfg.keybindings);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.shortcuts_ui.filter).hint_text("Search commands or keys").desired_width(260.0))
+                .accessible_name("Search shortcuts");
+            let any_changed = !cfg.keybindings.is_empty();
+            if ui.add_enabled(any_changed, egui::Button::new("Reset all")).on_hover_text("Go back to the default shortcuts").clicked() {
+                cfg.keybindings.clear();
+                self.shortcuts_ui.capture = None;
+            }
+        });
+        if cfg.vim_mode {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("Vim mode is on: in the editor, Save, Undo, Redo, Find, Find next, Find previous and Close tab use vim's keys instead (:w, u, Ctrl+R, / n N, :q).")
+                    .small()
+                    .color(p.muted),
+            );
+        }
+        ui.add_space(10.0);
+
+        let filter = self.shortcuts_ui.filter.to_lowercase();
+        let mut action: Option<(Command, Option<Binding>, bool)> = None; // (command, binding to remove, reset)
+        for group in GROUPS {
+            let rows: Vec<Command> = Command::ALL
+                .iter()
+                .copied()
+                .filter(|c| c.group() == group)
+                .filter(|&c| {
+                    filter.is_empty()
+                        || c.label().to_lowercase().contains(&filter)
+                        || km.get(c).iter().any(|b| b.text(&ctx).to_lowercase().contains(&filter) || b.to_config().to_lowercase().contains(&filter))
+                })
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            ui.label(egui::RichText::new(group).strong());
+            ui.add_space(2.0);
+            egui::Grid::new(("shortcut-grid", group)).num_columns(3).spacing([16.0, 6.0]).min_col_width(60.0).show(ui, |ui| {
+                for c in rows {
+                    ui.allocate_ui_with_layout(egui::vec2(250.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_width(250.0);
+                        ui.add(egui::Label::new(c.label()).truncate());
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for &b in km.get(c) {
+                            let conflict = !km.conflicts(c, b).is_empty();
+                            let text = egui::RichText::new(b.text(&ctx)).monospace().color(if conflict { p.error } else { p.text });
+                            egui::Frame::new().fill(p.accent_soft).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let r = ui.label(text);
+                                if conflict {
+                                    let others: Vec<&str> = km.conflicts(c, b).iter().map(|o| o.label()).collect();
+                                    r.on_hover_text(format!("Also used by {}", others.join(", ")));
+                                }
+                                let x = ui.add(egui::Button::new(egui::RichText::new("×").small()).frame(false)).on_hover_text("Remove this shortcut");
+                                let x = x.accessible_name(format!("Remove {} from {}", b.text(&ctx), c.label()));
+                                if x.clicked() {
+                                    action = Some((c, Some(b), false));
+                                }
+                            });
+                        }
+                        if self.shortcuts_ui.capture == Some(c) {
+                            egui::Frame::new().stroke(egui::Stroke::new(1.0, p.accent)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                                ui.label(egui::RichText::new("Press keys…").color(p.accent));
+                            });
+                            if ui.small_button("Cancel").clicked() {
+                                self.shortcuts_ui.capture = None;
+                                self.shortcuts_ui.capture_hint = None;
+                            }
+                        } else {
+                            if km.get(c).is_empty() {
+                                ui.label(egui::RichText::new("none").color(p.muted));
+                            }
+                            let add = ui.small_button("+").on_hover_text("Add a shortcut");
+                            let add = add.accessible_name(format!("Add shortcut for {}", c.label()));
+                            if add.clicked() {
+                                self.shortcuts_ui.capture = Some(c);
+                                self.shortcuts_ui.capture_hint = None;
+                            }
+                        }
+                    });
+                    if km.is_default(c) {
+                        ui.label("");
+                    } else {
+                        let defaults: Vec<String> = c.defaults().iter().filter_map(|d| Binding::parse(d)).map(|b| b.text(&ctx)).collect();
+                        let r = ui.small_button("Reset").on_hover_text(format!("Back to {}", defaults.join(", ")));
+                        if r.accessible_name(format!("Reset {}", c.label())).clicked() {
+                            action = Some((c, None, true));
+                        }
+                    }
+                    ui.end_row();
+                    if self.shortcuts_ui.capture == Some(c)
+                        && let Some(h) = &self.shortcuts_ui.capture_hint
+                    {
+                        ui.label("");
+                        ui.label(egui::RichText::new(h).small().color(p.error));
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.add_space(10.0);
+        }
+        match action {
+            Some((c, Some(b), _)) => edit::remove(&mut cfg.keybindings, c, b),
+            Some((c, None, true)) => edit::reset(&mut cfg.keybindings, c),
+            _ => {}
+        }
+
+        ui.label(egui::RichText::new("Fixed").strong());
+        ui.add_space(2.0);
+        egui::Grid::new("fixed-shortcuts").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+            let cmd = if mac { "⌘" } else { "Ctrl" };
+            for (k, v) in [
+                (format!("{cmd}-click in the PDF"), "Jump to the source line"),
+                (format!("{cmd} + scroll, or pinch"), "Zoom the PDF"),
+                ("Up, Down, Tab, Enter, Esc".to_string(), "Choose, insert or dismiss a completion"),
+                ("Delete, Esc".to_string(), "Delete or deselect on the whiteboard"),
+            ] {
+                ui.allocate_ui_with_layout(egui::vec2(250.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(250.0);
+                    ui.label(egui::RichText::new(k).monospace());
+                });
+                ui.label(v);
+                ui.end_row();
+            }
+        });
+    }
 }

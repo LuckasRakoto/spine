@@ -123,7 +123,7 @@ impl WsState {
         let central = egui::CentralPanel::default().show(ui, |ui| {
             let Some(id) = self.lib_ui.selected.filter(|id| self.library.get(*id).is_some()) else {
                 ui.centered_and_justified(|ui| {
-                    ui.weak("Select a paper, or add one with “Add paper” (Shift+⌘N).\nYou can also drop PDF or .bib files onto the window.");
+                    ui.weak(crate::keymap::fill(ui.ctx(), "Select a paper, or add one with “Add paper” ({key:add-paper}).\nYou can also drop PDF or .bib files onto the window."));
                 });
                 return;
             };
@@ -140,7 +140,7 @@ impl WsState {
 
     fn paper_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let add = crate::icons::accent_button(ui, crate::icons::Icon::Plus, "Add paper").on_hover_text("Shift+⌘N");
+            let add = crate::icons::accent_button(ui, crate::icons::Icon::Plus, "Add paper").on_hover_text(crate::keymap::label(ui.ctx(), crate::keymap::Command::AddPaper));
             self.anchor(crate::tour::Anchor::AddPaper, add.rect);
             if add.clicked() {
                 self.form = Some(BibForm::new_paper());

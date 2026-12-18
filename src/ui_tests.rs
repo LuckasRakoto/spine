@@ -265,6 +265,20 @@ fn ui_screenshots() {
     h.state_mut().config.vim_mode = false;
     step_until(&mut h, Duration::from_millis(100), |_| false);
 
+    // Settings > Shortcuts with one changed command and one waiting for keys.
+    h.state_mut().config.keybindings.insert("compile".into(), vec!["Cmd+B".into(), "F5".into()]);
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.view = crate::app::View::Settings;
+        w.settings_tab = crate::settings_view::SettingsTab::Shortcuts;
+        w.shortcuts_ui.capture = Some(crate::keymap::Command::FindNext);
+    }
+    step_until(&mut h, Duration::from_millis(200), |_| false);
+    save(&mut h, "13-shortcuts");
+    h.state_mut().ws.as_mut().unwrap().shortcuts_ui.capture = None;
+    h.state_mut().config.keybindings.clear();
+    step_until(&mut h, Duration::from_millis(100), |_| false);
+
     // The same screens in light mode.
     h.get_by_label("Light mode").click();
     step_until(&mut h, Duration::from_millis(300), |_| false);
@@ -822,4 +836,75 @@ fn shift_shortcuts_are_not_swallowed() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
     h.run_steps(2);
     assert!(h.state().new_dialog.is_some(), "⌘N opens New thesis");
+}
+
+/// Settings > Shortcuts: add a key to a command, steal one from another
+/// command, reject plain letters, cancel with Esc, reset.
+#[test]
+fn rebinding_shortcuts() {
+    use crate::keymap::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    h.get_by_label("Shortcuts").click();
+    h.run_steps(2);
+
+    // F7 for "Go to Library".
+    h.get_by_label("Add shortcut for Go to Library").click();
+    h.run_steps(2);
+    assert!(crate::keymap::capturing(&h.ctx), "waiting for a key");
+    h.key_press(egui::Key::F7);
+    h.run_steps(2);
+    assert!(!crate::keymap::capturing(&h.ctx));
+    assert_eq!(h.state().config.keybindings.get("view-library"), Some(&vec!["Cmd+2".to_string(), "F7".to_string()]));
+    // and it works
+    h.get_by_label("Write").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::F7);
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().view, crate::app::View::Library);
+
+    // Taking ⌘S away from Save.
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    h.get_by_label("Add shortcut for Compile").click();
+    h.run_steps(2);
+    // a plain letter is refused and capture continues
+    h.key_press(egui::Key::K);
+    h.run_steps(2);
+    assert!(crate::keymap::capturing(&h.ctx));
+    assert!(!h.state().config.keybindings.contains_key("compile"));
+    // while capturing, ⌘S doesn't save — it becomes the binding
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run_steps(2);
+    let km = crate::keymap::Keymap::from_overrides(&h.state().config.keybindings);
+    assert!(km.get(Command::Save).is_empty(), "Save lost ⌘S");
+    assert_eq!(km.get(Command::Compile).len(), 3);
+    h.get_by_label("Reset Save all (and compile, if enabled)").click();
+    h.run_steps(2);
+    h.get_by_label("Reset Compile").click();
+    h.run_steps(2);
+    // Esc cancels a capture without binding anything.
+    h.get_by_label("Add shortcut for Quit").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!crate::keymap::capturing(&h.ctx));
+    // Removing a key.
+    let remove = format!("Remove {} from Save all (and compile, if enabled)", crate::keymap::label(&h.ctx, Command::Save));
+    h.get_by_label(&remove).click();
+    h.run_steps(2);
+    assert_eq!(h.state().config.keybindings.get("save"), Some(&vec![]));
+    h.get_by_label("Reset all").click();
+    h.run_steps(2);
+    assert!(h.state().config.keybindings.is_empty(), "{:?}", h.state().config.keybindings);
+    // Leaving the page drops a pending capture so shortcuts work again.
+    h.get_by_label("Add shortcut for Quit").click();
+    h.run_steps(2);
+    h.get_by_label("Write").click();
+    h.run_steps(3);
+    assert!(!crate::keymap::capturing(&h.ctx));
 }

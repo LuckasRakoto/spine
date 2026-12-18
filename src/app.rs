@@ -14,7 +14,7 @@ use crate::pdfview::PdfViewer;
 use crate::synctex::Synctex;
 use crate::texscan::{self, ScanResult};
 use crate::workspace::{FileNode, Workspace};
-use egui::{Key, KeyboardShortcut, Modifiers};
+use egui::Key;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -99,28 +99,18 @@ pub enum AppAction {
     Quit,
 }
 
-/// Like `consume_shortcut`, but Shift must match exactly: egui ignores
-/// an extra Shift, so ⌘G would otherwise also fire on Shift+⌘G.
-pub fn consume_exact(i: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
-    let shift = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers: m, .. } if *k == key && m.shift));
-    if shift != modifiers.shift {
-        return false;
-    }
-    i.consume_shortcut(&KeyboardShortcut::new(modifiers, key))
-}
-
-/// Platform text for a ⌘/Ctrl shortcut, e.g. "⌘N" or "Ctrl+N".
-fn shortcut_text(ctx: &egui::Context, modifiers: Modifiers, key: Key) -> String {
-    ctx.format_shortcut(&KeyboardShortcut::new(modifiers, key))
+/// Menu shortcut text for a command, e.g. "⌘N" or "Ctrl+N".
+fn shortcut_text(ctx: &egui::Context, c: crate::keymap::Command) -> String {
+    crate::keymap::label(ctx, c)
 }
 
 /// New / Open / Open recent: shared by the welcome screen and the thesis menu.
 fn file_menu_section(ui: &mut egui::Ui, recent: &[PathBuf], current: Option<&Path>, action: &mut Option<AppAction>) {
     let ctx = ui.ctx().clone();
-    if ui.add(egui::Button::new("New thesis…").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::N))).clicked() {
+    if ui.add(egui::Button::new("New thesis…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::NewThesis))).clicked() {
         *action = Some(AppAction::NewThesis);
     }
-    if ui.add(egui::Button::new("Open thesis…").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::O))).clicked() {
+    if ui.add(egui::Button::new("Open thesis…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::OpenThesis))).clicked() {
         *action = Some(AppAction::OpenThesis);
     }
     let others: Vec<&PathBuf> = recent.iter().filter(|p| Some(p.as_path()) != current).collect();
@@ -166,6 +156,7 @@ pub struct WsState {
     pub show_preview: bool,
     pub show_files: bool,
     pub settings_tab: crate::settings_view::SettingsTab,
+    pub shortcuts_ui: crate::settings_view::ShortcutsUi,
     pub preview: PdfViewer,
     pub synctex: Option<Synctex>,
     pub scan: ScanResult,
@@ -225,6 +216,7 @@ impl WsState {
             show_preview: true,
             show_files: true,
             settings_tab: Default::default(),
+            shortcuts_ui: Default::default(),
             preview: PdfViewer::new(ctx, "thesis-preview"),
             synctex: None,
             scan: ScanResult::default(),
@@ -541,24 +533,32 @@ impl WsState {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let shift_cmd = Modifiers::COMMAND | Modifiers::SHIFT;
-        // In source control ⌘Enter commits (handled by the message box).
-        let cmd_enter_compiles = self.view != View::Git;
+        use crate::keymap::{Command as C, consume};
+        if crate::keymap::capturing(ctx) {
+            return;
+        }
+        let km = crate::keymap::active(ctx);
+        let mac = ctx.os().is_mac();
+        // In source control the commit box owns Commit's keys (⌘Enter).
+        let commit_keys: Vec<_> = if self.view == View::Git { km.get(C::Commit).to_vec() } else { Vec::new() };
         let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git) = ctx.input_mut(|i| {
+            let compile = km.get(C::Compile).iter().filter(|b| !commit_keys.contains(b)).any(|&b| {
+                let one = crate::keymap::Keymap::single(b);
+                consume(i, &one, C::Compile, mac)
+            });
             (
-                consume_exact(i, Modifiers::COMMAND, Key::S),
-                consume_exact(i, Modifiers::COMMAND, Key::B)
-                    || (cmd_enter_compiles && consume_exact(i, Modifiers::COMMAND, Key::Enter)),
-                consume_exact(i, Modifiers::COMMAND, Key::F),
-                consume_exact(i, Modifiers::COMMAND, Key::G),
-                consume_exact(i, shift_cmd, Key::G),
-                consume_exact(i, Modifiers::COMMAND, Key::W),
-                consume_exact(i, shift_cmd, Key::C),
-                consume_exact(i, Modifiers::COMMAND, Key::J),
-                consume_exact(i, Modifiers::COMMAND, Key::Num2),
-                consume_exact(i, Modifiers::COMMAND, Key::Num1),
-                consume_exact(i, shift_cmd, Key::N),
-                consume_exact(i, Modifiers::COMMAND, Key::Num3),
+                consume(i, &km, C::Save, mac),
+                compile,
+                consume(i, &km, C::Find, mac),
+                consume(i, &km, C::FindNext, mac),
+                consume(i, &km, C::FindPrevious, mac),
+                consume(i, &km, C::CloseTab, mac),
+                consume(i, &km, C::InsertCitation, mac),
+                consume(i, &km, C::ShowInPdf, mac),
+                consume(i, &km, C::ViewLibrary, mac),
+                consume(i, &km, C::ViewWrite, mac),
+                consume(i, &km, C::AddPaper, mac),
+                consume(i, &km, C::ViewGit, mac),
             )
         });
         if git {
@@ -635,7 +635,7 @@ impl WsState {
                     Icon::Write,
                     self.view == View::Write,
                     "Write",
-                    "Editor, outline and PDF preview · ⌘1\nClick again to show or hide the files panel",
+                    &crate::keymap::fill(ui.ctx(), "Editor, outline and PDF preview · {key:view-write}\nClick again to show or hide the files panel"),
                 );
                 self.anchor(Anchor::SidebarWrite, write.rect);
                 if write.clicked() {
@@ -649,7 +649,7 @@ impl WsState {
                     Icon::Library,
                     self.view == View::Library,
                     "Library",
-                    &format!("{} papers, notes and annotations · ⌘2", self.library.papers.len()),
+                    &crate::keymap::fill(ui.ctx(), &format!("{} papers, notes and annotations · {{key:view-library}}", self.library.papers.len())),
                 );
                 self.anchor(Anchor::SidebarLibrary, library.rect);
                 if library.clicked() {
@@ -657,12 +657,13 @@ impl WsState {
                 }
                 let changes = self.git.change_count();
                 let desc = if self.git.repo.is_none() {
-                    "Turn on version history · ⌘3".to_string()
+                    "Turn on version history · {key:view-git}".to_string()
                 } else if changes > 0 {
-                    format!("{changes} uncommitted change(s) · commit, roll back, push · ⌘3")
+                    format!("{changes} uncommitted change(s) · commit, roll back, push · {{key:view-git}}")
                 } else {
-                    "Commit, roll back and sync with a remote · ⌘3".to_string()
+                    "Commit, roll back and sync with a remote · {key:view-git}".to_string()
                 };
+                let desc = crate::keymap::fill(ui.ctx(), &desc);
                 let git = icons::sidebar_button(ui, Icon::Git, self.view == View::Git, "Source control", &desc);
                 icons::badge(ui, git.rect, changes);
                 self.anchor(Anchor::SidebarGit, git.rect);
@@ -672,10 +673,11 @@ impl WsState {
                 }
                 let boards = self.boards.boards.len();
                 let board_desc = if boards == 0 {
-                    "Sketch ideas with notes, arrows and papers · ⌘4".to_string()
+                    "Sketch ideas with notes, arrows and papers · {key:view-whiteboard}".to_string()
                 } else {
-                    format!("{boards} board(s) for notes, arrows and papers · ⌘4")
+                    format!("{boards} board(s) for notes, arrows and papers · {{key:view-whiteboard}}")
                 };
+                let board_desc = crate::keymap::fill(ui.ctx(), &board_desc);
                 let board = icons::sidebar_button(ui, Icon::Whiteboard, self.view == View::Whiteboard, "Whiteboard", &board_desc);
                 self.anchor(Anchor::SidebarWhiteboard, board.rect);
                 if board.clicked() {
@@ -708,7 +710,7 @@ impl WsState {
         file_menu_section(ui, &cfg.recent_workspaces, Some(&self.ws.root), action);
         ui.separator();
         let dirty = self.editor.any_dirty();
-        let save = egui::Button::new(if dirty { "Save all" } else { "Save all (nothing to save)" }).shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::S));
+        let save = egui::Button::new(if dirty { "Save all" } else { "Save all (nothing to save)" }).shortcut_text(shortcut_text(&ctx, crate::keymap::Command::Save));
         if ui.add_enabled(dirty || self.library_dirty.is_some(), save).clicked() {
             self.save_all();
             self.save_library_now();
@@ -720,7 +722,7 @@ impl WsState {
             self.left_tab = LeftTab::Files;
             self.new_file_name = Some("chapters/new-chapter.tex".into());
         }
-        if ui.add(egui::Button::new("Add paper…").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND | Modifiers::SHIFT, Key::N))).clicked() {
+        if ui.add(egui::Button::new("Add paper…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::AddPaper))).clicked() {
             self.view = View::Library;
             self.form = Some(BibForm::new_paper());
         }
@@ -744,7 +746,7 @@ impl WsState {
         if ui.button("Close thesis").clicked() {
             *action = Some(AppAction::CloseWorkspace);
         }
-        if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(&ctx, Modifiers::COMMAND, Key::Q))).clicked() {
+        if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::Quit))).clicked() {
             *action = Some(AppAction::Quit);
         }
     }
@@ -861,7 +863,7 @@ impl WsState {
                     }
                 }
                 if matches.is_empty() {
-                    ui.weak("No papers match. Add papers in the Library (⌘2).");
+                    ui.weak(crate::keymap::fill(ui.ctx(), "No papers match. Add papers in the Library ({key:view-library})."));
                 }
             });
             if ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1031,6 +1033,8 @@ pub struct ThesisApp {
     close_dialog: bool,
     allow_close: bool,
     applied_style: Option<(crate::theme::ThemeChoice, u32)>,
+    /// The keymap built from `config.keybindings` (rebuilt when they change).
+    keymap: (std::collections::BTreeMap<String, Vec<String>>, crate::keymap::Keymap),
 }
 
 impl ThesisApp {
@@ -1049,6 +1053,7 @@ impl ThesisApp {
             new_dialog: None,
             toasts: Toasts::default(),
             close_dialog: false,
+            keymap: Default::default(),
             allow_close: false,
             applied_style: None,
         };
@@ -1126,17 +1131,16 @@ impl ThesisApp {
         if busy {
             return None;
         }
-        ctx.input_mut(|i| {
-            if consume_exact(i, Modifiers::COMMAND, Key::N) {
-                Some(AppAction::NewThesis)
-            } else if consume_exact(i, Modifiers::COMMAND, Key::O) {
-                Some(AppAction::OpenThesis)
-            } else if consume_exact(i, Modifiers::COMMAND, Key::Q) {
-                Some(AppAction::Quit)
-            } else {
-                None
-            }
-        })
+        use crate::keymap::{Command, pressed};
+        if pressed(ctx, Command::NewThesis) {
+            Some(AppAction::NewThesis)
+        } else if pressed(ctx, Command::OpenThesis) {
+            Some(AppAction::OpenThesis)
+        } else if pressed(ctx, Command::Quit) {
+            Some(AppAction::Quit)
+        } else {
+            None
+        }
     }
 
     fn save_config(&mut self) {
@@ -1171,7 +1175,7 @@ impl ThesisApp {
                         ui.set_min_width(220.0);
                         file_menu_section(ui, &self.config.recent_workspaces, None, &mut action);
                         ui.separator();
-                        if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(ui.ctx(), Modifiers::COMMAND, Key::Q))).clicked() {
+                        if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(ui.ctx(), crate::keymap::Command::Quit))).clicked() {
                             action = Some(AppAction::Quit);
                         }
                     });
@@ -1312,6 +1316,12 @@ impl eframe::App for ThesisApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.apply_style(&ctx);
+        if self.keymap.0 != self.config.keybindings {
+            self.keymap = (self.config.keybindings.clone(), crate::keymap::Keymap::from_overrides(&self.config.keybindings));
+        }
+        crate::keymap::install(&ctx, &self.keymap.1);
+        let capturing = self.ws.as_mut().is_some_and(|w| w.capturing_shortcut());
+        crate::keymap::set_capturing(&ctx, capturing);
         self.handle_close_request(&ctx);
         let before = self.config.clone();
         let shortcut = self.global_shortcuts(&ctx);

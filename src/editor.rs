@@ -4,7 +4,7 @@
 
 use crate::highlight::CachedHighlighter;
 use egui::text::{CCursor, CCursorRange};
-use egui::{Key, KeyboardShortcut, Modifiers};
+use egui::{Key, Modifiers};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
@@ -491,7 +491,7 @@ impl Editor {
                         if r.middle_clicked() {
                             close = Some(i);
                         }
-                        if ui.small_button("×").on_hover_text("Close (⌘W)").clicked() {
+                        if ui.small_button("×").on_hover_text(crate::keymap::hint(ui.ctx(), "Close", crate::keymap::Command::CloseTab)).clicked() {
                             close = Some(i);
                         }
                     });
@@ -522,10 +522,10 @@ impl Editor {
             let doc = &self.docs[idx];
             let n = count_matches(&doc.text, &self.find.query, self.find.case_sensitive);
             ui.weak(format!("{n} found"));
-            if ui.button("⏶").on_hover_text("Previous (Shift+⌘G)").clicked() || (enter && shift) {
+            if ui.button("⏶").on_hover_text(crate::keymap::hint(ui.ctx(), "Previous", crate::keymap::Command::FindPrevious)).clicked() || (enter && shift) {
                 select = find(&doc.text, &self.find.query, doc.cursor.saturating_sub(1), self.find.case_sensitive, true);
             }
-            if ui.button("⏷").on_hover_text("Next (⌘G / Enter)").clicked() || (enter && !shift) {
+            if ui.button("⏷").on_hover_text(crate::keymap::hint(ui.ctx(), "Next (Enter)", crate::keymap::Command::FindNext)).clicked() || (enter && !shift) {
                 select = find(&doc.text, &self.find.query, doc.cursor, self.find.case_sensitive, false);
             }
             if enter {
@@ -612,13 +612,8 @@ impl Editor {
         // Undo / redo with our own history (egui's undo can't see changes
         // the app makes, so its shortcuts are taken first).
         if has_focus {
-            let (undo, redo) = ui.input_mut(|i| {
-                // Redo first: ⌘Z would also match Shift+⌘Z.
-                let redo = i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z))
-                    || i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y));
-                let undo = i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z));
-                (undo, redo)
-            });
+            let redo = crate::keymap::pressed(ui.ctx(), crate::keymap::Command::Redo);
+            let undo = crate::keymap::pressed(ui.ctx(), crate::keymap::Command::Undo);
             // In vim mode u / Ctrl+R replace these; the keys are swallowed.
             if self.vim.is_none() {
                 if undo {
@@ -682,7 +677,7 @@ impl Editor {
         let insert_like = vim_mode.is_none_or(|(m, _)| m == crate::vim::Mode::Insert);
 
         // Comment toggling (⌘/) works on the selection.
-        let toggle = ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash)));
+        let toggle = has_focus && crate::keymap::pressed(ui.ctx(), crate::keymap::Command::ToggleComment);
 
         // Completion popup state (computed from last frame's cursor).
         let ctx_info = if latex { completion_context(&doc.text, doc.cursor) } else { None };

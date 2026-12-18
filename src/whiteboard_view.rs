@@ -255,7 +255,7 @@ impl WsState {
 
     /// Debounced autosave; called every frame.
     pub fn tick_boards(&mut self, ctx: &egui::Context) {
-        if ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Num4))) {
+        if self.form.is_none() && crate::keymap::pressed(ctx, crate::keymap::Command::ViewWhiteboard) {
             self.view = crate::app::View::Whiteboard;
         }
         if let Some(t) = self.board_ui.dirty {
@@ -498,10 +498,10 @@ impl WsState {
                 if ui.add_enabled_ui(has_sel, |ui| icons::icon_button(ui, Icon::Close, "Delete selection (Delete key)")).inner.clicked() {
                     self.delete_selection();
                 }
-                if ui.add_enabled_ui(can_redo, |ui| icons::icon_button(ui, Icon::Redo, "Redo (Shift+⌘Z)")).inner.clicked() {
+                if ui.add_enabled_ui(can_redo, |ui| icons::icon_button(ui, Icon::Redo, &crate::keymap::hint(ui.ctx(), "Redo", crate::keymap::Command::Redo))).inner.clicked() {
                     self.board_redo();
                 }
-                if ui.add_enabled_ui(can_undo, |ui| icons::icon_button(ui, Icon::Undo, "Undo (⌘Z)")).inner.clicked() {
+                if ui.add_enabled_ui(can_undo, |ui| icons::icon_button(ui, Icon::Undo, &crate::keymap::hint(ui.ctx(), "Undo", crate::keymap::Command::Undo))).inner.clicked() {
                     self.board_undo();
                 }
             });
@@ -1092,13 +1092,13 @@ impl WsState {
         if ui.memory(|m| m.focused().is_some()) || self.board_ui.editing.is_some() || self.form.is_some() || self.board_ui.paper_picker.is_some() {
             return;
         }
+        use crate::keymap::{Command as C, pressed};
         use egui::{Key, KeyboardShortcut, Modifiers};
         let cmd = Modifiers::COMMAND;
-        let (undo, redo, dup, all, del, esc) = ui.input_mut(|i| {
+        let ctx = ui.ctx().clone();
+        let (redo, undo, dup) = (pressed(&ctx, C::Redo), pressed(&ctx, C::Undo), pressed(&ctx, C::Duplicate));
+        let (all, del, esc) = ui.input_mut(|i| {
             (
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Z)) || i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Y)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::D)),
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::A)),
                 i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
                 i.key_pressed(Key::Escape),

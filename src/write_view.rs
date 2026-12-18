@@ -60,7 +60,7 @@ impl WsState {
                     self.sync_from_pdf(page, x, y);
                 }
                 if self.preview.path().is_none() {
-                    ui.weak("Compile (⌘B) to see the PDF here. ⌘-click in the PDF jumps to the source.");
+                    ui.weak(crate::keymap::fill(ui.ctx(), "Compile ({key:compile}) to see the PDF here. ⌘-click in the PDF jumps to the source."));
                 }
             });
             self.anchor(crate::tour::Anchor::Preview, preview.response.rect);
@@ -71,18 +71,18 @@ impl WsState {
                     if icons::accent_button(ui, Icon::Stop, "Stop").on_hover_text("Cancel the running compile").clicked() {
                         self.cancel_compile();
                     }
-                } else if icons::accent_button(ui, Icon::Play, "Compile").on_hover_text("Save all and compile (⌘B)").clicked() {
+                } else if icons::accent_button(ui, Icon::Play, "Compile").on_hover_text(crate::keymap::fill(ui.ctx(), "Save all and compile ({key:compile})")).clicked() {
                     self.compile(ui.ctx());
                 }
                 ui.add_space(4.0);
                 let flat = |ui: &mut egui::Ui, text: &str, hint: &str| ui.add(egui::Button::new(text).frame_when_inactive(false)).on_hover_text(hint);
-                if flat(ui, "Cite", "Insert a citation from the library (Shift+⌘C)").clicked() {
+                if flat(ui, "Cite", &crate::keymap::fill(ui.ctx(), "Insert a citation from the library ({key:insert-citation})")).clicked() {
                     self.cite_picker = Some(String::new());
                 }
-                if flat(ui, "Show in PDF", "Jump to the cursor position in the PDF (⌘J)").clicked() {
+                if flat(ui, "Show in PDF", &crate::keymap::fill(ui.ctx(), "Jump to the cursor position in the PDF ({key:show-in-pdf})")).clicked() {
                     self.sync_to_pdf();
                 }
-                if flat(ui, "Find", "Find and replace (⌘F)").clicked() {
+                if flat(ui, "Find", &crate::keymap::fill(ui.ctx(), "Find and replace ({key:find})")).clicked() {
                     self.editor.open_find();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -94,7 +94,19 @@ Use `\bibliography{references}` (BibTeX/natbib) or
 
 ## Keyboard shortcuts
 
-On Windows and Linux, `⌘` means `Ctrl`.
+On Windows and Linux, `⌘` means `Ctrl`. These are the defaults. You can
+change any of them in Settings > Shortcuts:
+- Click **+** next to a command and press the new keys. Esc cancels.
+- A shortcut needs ⌘, Ctrl or Alt, unless it's a function key, because plain
+  letters are for typing.
+- Taking a key that another command already uses moves it, and a message
+  says which command lost it.
+- **×** removes a key, **Reset** restores a command's defaults, and
+  **Reset all** restores every command.
+- Menus, tooltips and the tour always show your current keys.
+
+Your changes are saved as overrides in the app config (`keybindings`), so a
+command you never touched picks up any new default in later versions.
 
 | Shortcut | Action |
 | --- | --- |
