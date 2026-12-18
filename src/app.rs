@@ -1261,6 +1261,10 @@ impl ThesisApp {
                 }
                 Err(e) => self.toasts.error(e),
             },
+            crate::new_thesis::DialogResult::Cloned(root) => {
+                self.new_dialog = None;
+                self.open_workspace(ctx, &root);
+            }
         }
     }
 

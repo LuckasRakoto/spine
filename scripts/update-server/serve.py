@@ -186,15 +186,40 @@ a {{ color:var(--accent); }} ul {{ margin:6px 0 0; padding-left:20px; }} li {{ m
 <header><img src="/icon.png" alt=""><div><h1>Spine</h1><div>{status}</div></div></header>
 <section><h2>macOS and Linux</h2>
 <div class="muted">Paste in Terminal. On a Mac it installs Spine.app in Applications; on Linux in ~/.local, with a menu entry.</div>
-<pre id="sh">{esc(sh)}</pre><button onclick="copy('sh', this)">Copy</button></section>
+<pre id="sh">{esc(sh)}</pre><button type="button" onclick="copyCommand('sh', this)">Copy</button></section>
 <section><h2>Windows</h2>
 <div class="muted">Paste in PowerShell. It installs Spine for your user, with a Start menu entry and an uninstaller in Settings &gt; Apps.</div>
-<pre id="ps">{esc(ps)}</pre><button onclick="copy('ps', this)">Copy</button></section>
+<pre id="ps">{esc(ps)}</pre><button type="button" onclick="copyCommand('ps', this)">Copy</button></section>
 <section><h2>Downloads</h2>{downloads}
 <p class="muted">The commands above are easier: a Mac blocks apps downloaded with a browser until you allow them in System Settings &gt; Privacy &amp; Security.</p></section>
 <p class="muted">Once installed, Spine updates itself: Settings &gt; Help &gt; Check for updates.</p>
 </main><script>
-function copy(id, b) {{ navigator.clipboard.writeText(document.getElementById(id).textContent).then(() => {{ b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }}); }}
+// The clipboard API can be missing or refused (browser, focus, permission):
+// then select the command and use the older copy command, and if that fails
+// too, leave it selected for Ctrl+C / Cmd+C.
+function copyCommand(id, button) {{
+  const pre = document.getElementById(id);
+  const done = (ok) => {{
+    button.textContent = ok ? "Copied" : "Selected: press Ctrl+C";
+    setTimeout(() => button.textContent = "Copy", 2500);
+  }};
+  const fallback = () => {{
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    let ok = false;
+    try {{ ok = document.execCommand("copy"); }} catch (e) {{}}
+    if (ok) sel.removeAllRanges();
+    done(ok);
+  }};
+  if (navigator.clipboard && window.isSecureContext) {{
+    navigator.clipboard.writeText(pre.textContent).then(() => done(true), fallback);
+  }} else {{
+    fallback();
+  }}
+}}
 </script></body></html>
 """
 

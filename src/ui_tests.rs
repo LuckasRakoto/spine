@@ -342,6 +342,15 @@ fn ui_screenshots() {
     h.get_by_label("Write").click();
     step_until(&mut h, Duration::from_millis(500), |_| false);
     save(&mut h, "8-write-light");
+
+    // New thesis: cloning from git.
+    let mut d = crate::new_thesis::NewThesisDialog::new(&[]);
+    d.mode = crate::new_thesis::Mode::Clone;
+    d.url = "git@github.com:me/phd-thesis.git".into();
+    d.clone_name = "phd-thesis".into();
+    h.state_mut().new_dialog = Some(d);
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "9-new-thesis-clone");
 }
 
 /// Every non-ASCII character in UI strings must be drawable by the bundled
@@ -1284,4 +1293,50 @@ fn typing_past_the_edge_starts_a_new_line() {
     // (The last line ends with the space typed last.)
     let stray: Vec<_> = lines[..lines.len() - 1].iter().filter(|l| l.starts_with(' ') || l.ends_with(' ')).collect();
     assert!(stray.is_empty() && !lines[lines.len() - 1].starts_with(' '), "no stray spaces at the breaks: {lines:?}");
+}
+
+#[test]
+fn new_thesis_can_be_cloned_from_git() {
+    let Some(bin) = crate::git::find_git() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let base = crate::fsutil::canonicalize(dir.path()).unwrap();
+    // A thesis in a repository somewhere else (a local path stands in for a server).
+    let source = base.join("src/phd-thesis");
+    std::fs::create_dir_all(&source).unwrap();
+    let g = crate::git::Git::init(bin, &source).unwrap();
+    g.set_identity("Test Writer", "test@example.invalid").unwrap();
+    g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    std::fs::write(source.join("main.tex"), "\\documentclass{report}\n\\begin{document}\nCloned\n\\end{document}\n").unwrap();
+    g.commit("first", true).unwrap();
+    let parent = base.join("theses");
+    std::fs::create_dir(&parent).unwrap();
+
+    let cfg = dir.path().join("config.json");
+    crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, tour_seen: true, ..Default::default() }.save(&cfg).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| ThesisApp::with_config(cc, cfg, None));
+    h.run_steps(2);
+    h.get_by_label("New thesis…").click();
+    h.run_steps(2);
+    h.state_mut().new_dialog.as_mut().unwrap().parent = parent.clone();
+    // Let the modal stop re-centring before clicking in it.
+    h.run_steps(3);
+    h.get_by_label("Clone from git").click();
+    h.run_steps(3);
+    assert_eq!(h.state().new_dialog.as_ref().unwrap().mode, crate::new_thesis::Mode::Clone);
+    h.get_by_label("Repository address").click();
+    h.get_by_label("Repository address").type_text(&source.to_string_lossy());
+    h.run_steps(2);
+    assert_eq!(h.state().new_dialog.as_ref().unwrap().clone_name, "phd-thesis", "folder name follows the address");
+    h.get_by_label("Clone").click();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while h.state().ws.is_none() {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for the clone");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(1);
+    }
+    let root = parent.join("phd-thesis");
+    assert!(h.state().new_dialog.is_none());
+    assert_eq!(h.state().ws.as_ref().unwrap().ws.root, root);
+    assert!(std::fs::read_to_string(root.join("main.tex")).unwrap().contains("Cloned"));
+    assert!(root.join(".git").exists(), "a repository, ready to push and pull");
 }

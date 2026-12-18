@@ -222,6 +222,34 @@ pub fn is_plausible_remote_url(url: &str) -> bool {
         || (url.len() > 2 && url.as_bytes()[1] == b':') // C:\path on Windows
 }
 
+/// The folder a clone of `url` gets by default: the repository's name.
+pub fn repo_folder_name(url: &str) -> String {
+    let url = url.trim().trim_end_matches(['/', '\\']);
+    let last = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    if name.is_empty() || name.starts_with('.') || name.contains(['@', '?', '#']) { "thesis".into() } else { name.to_string() }
+}
+
+/// git's message for a failed clone, with what to do about the common ones.
+fn explain_clone_error(err: &str) -> String {
+    let last = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("The clone failed.").trim();
+    let last = last.strip_prefix("fatal: ").unwrap_or(last);
+    let lower = err.to_lowercase();
+    if lower.contains("could not read username") || lower.contains("authentication failed") || lower.contains("terminal prompts disabled") {
+        "Git couldn't sign in to this repository. Use its SSH address (git@…), or clone it once in a terminal so git saves your sign-in, then try again.".into()
+    } else if lower.contains("host key verification failed") {
+        "This server isn't trusted yet. Connect to it once in a terminal (for example ssh -T git@github.com) and answer yes, then try again.".into()
+    } else if lower.contains("permission denied (publickey)") {
+        "The server didn't accept your SSH key. Check that it's added to your account there.".into()
+    } else if lower.contains("not found") || lower.contains("does not exist") || lower.contains("does not appear to be a git repository") {
+        format!("No repository at that address, or no access to it. ({last})")
+    } else if lower.contains("could not resolve host") {
+        "Couldn't reach the server. Check the address and your internet connection.".into()
+    } else {
+        last.to_string()
+    }
+}
+
 /// "3 minutes ago" style text.
 pub fn relative_time(now: u64, then: u64) -> String {
     let d = now.saturating_sub(then);
@@ -341,6 +369,48 @@ impl Git {
             std::fs::write(&ignore, GITIGNORE).map_err(|e| e.to_string())?;
         }
         Git::open(bin, dir).ok_or_else(|| "repository was not created".to_string())
+    }
+
+    /// Clone `url` into `dest`, which must not exist yet or be empty.
+    /// Setting `cancel` stops it; a folder the clone created is then
+    /// removed, as it is when the clone fails.
+    pub fn clone_repo(bin: &Path, url: &str, dest: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        let existed = dest.exists();
+        let parent = dest.parent().ok_or("No folder to clone into")?;
+        let mut cmd = Git::new(bin.to_path_buf(), parent.to_path_buf()).command(&["clone", "--", url.trim()]);
+        cmd.arg(dest).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("could not run git: {e}"))?;
+        // Read errors as they come, so a chatty git never blocks on a full pipe.
+        let mut stderr = child.stderr.take();
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(e) = stderr.as_mut() {
+                let _ = std::io::Read::read_to_string(e, &mut s);
+            }
+            s
+        });
+        let status = loop {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Err(e) => return Err(e.to_string()),
+            }
+        };
+        let err = reader.join().unwrap_or_default();
+        let ok = status.is_some_and(|s| s.success());
+        if !ok && !existed {
+            let _ = std::fs::remove_dir_all(dest);
+        }
+        match status {
+            None => Err("Cancelled.".into()),
+            Some(_) if ok => Ok(()),
+            Some(_) => Err(explain_clone_error(err.trim())),
+        }
     }
 
     pub fn status(&self) -> Result<RepoStatus, String> {
@@ -708,6 +778,7 @@ impl GitState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn parses_status_with_branch_tracking_and_renames() {
@@ -906,6 +977,58 @@ mod tests {
         // and the uncommitted edit is in the stash
         assert!(g.run(&["stash", "list"]).unwrap().contains("before rollback"));
         assert!(g.rollback("--hard").is_err());
+    }
+
+    #[test]
+    fn repo_folder_names() {
+        assert_eq!(repo_folder_name("https://github.com/me/my-thesis.git"), "my-thesis");
+        assert_eq!(repo_folder_name("git@github.com:me/thesis.git"), "thesis");
+        assert_eq!(repo_folder_name("https://gitlab.com/group/sub/phd/"), "phd");
+        assert_eq!(repo_folder_name("/Volumes/USB/backup.git"), "backup");
+        assert_eq!(repo_folder_name(r"C:\Users\me\thesis.git"), "thesis");
+        assert_eq!(repo_folder_name("git@host:repo"), "repo");
+        assert_eq!(repo_folder_name("https://x.org/?q=1"), "thesis");
+        assert_eq!(repo_folder_name(""), "thesis");
+    }
+
+    #[test]
+    fn clone_errors_say_what_to_do() {
+        assert!(explain_clone_error("fatal: could not read Username for 'https://github.com': terminal prompts disabled").contains("SSH address"));
+        assert!(explain_clone_error("Host key verification failed.\nfatal: Could not read from remote repository.").contains("trusted"));
+        assert!(explain_clone_error("remote: Repository not found.\nfatal: repository 'https://github.com/x/y.git/' not found").starts_with("No repository"));
+        assert!(explain_clone_error("fatal: unable to access 'https://nope.invalid/': Could not resolve host: nope.invalid").contains("reach"));
+        assert_eq!(explain_clone_error("fatal: something else"), "something else");
+    }
+
+    #[test]
+    fn clone_a_repository_and_clean_up_after_a_failure() {
+        let Some((_d, g)) = repo() else { return };
+        write(&g, "main.tex", "\\documentclass{article}\n");
+        g.commit("first", true).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let out = crate::fsutil::canonicalize(out.path()).unwrap();
+        let no = AtomicBool::new(false);
+
+        let dest = out.join("copy");
+        Git::clone_repo(&g.bin, &g.dir.to_string_lossy(), &dest, &no).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("main.tex")).unwrap(), "\\documentclass{article}\n");
+        assert!(Git::open(g.bin.clone(), &dest).is_some(), "a repository, with its history");
+
+        // A bad address: an error, and no half-made folder left behind.
+        let missing = out.join("missing");
+        let e = Git::clone_repo(&g.bin, &out.join("nothing-here").to_string_lossy(), &missing, &no).unwrap_err();
+        assert!(e.starts_with("No repository"), "{e}");
+        assert!(!missing.exists());
+        // Cancelled: the same.
+        let cancelled = out.join("cancelled");
+        let yes = AtomicBool::new(true);
+        assert_eq!(Git::clone_repo(&g.bin, &g.dir.to_string_lossy(), &cancelled, &yes).unwrap_err(), "Cancelled.");
+        assert!(!cancelled.exists());
+        // A folder that was already there (empty) is kept on failure.
+        let kept = out.join("kept");
+        std::fs::create_dir(&kept).unwrap();
+        assert!(Git::clone_repo(&g.bin, &out.join("nothing-here").to_string_lossy(), &kept, &no).is_err());
+        assert!(kept.is_dir());
     }
 
     #[test]
