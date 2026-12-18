@@ -200,6 +200,40 @@ fn ui_screenshots() {
     save(&mut h, "1-write-file-menu");
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
+    // Typing past the edge with "Start a new line…" on.
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.editor.hard_wrap = true;
+        let notes = w.ws.root.join("notes.tex");
+        std::fs::write(&notes, "").unwrap();
+        w.open_file(&notes, None);
+    }
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    for c in "Spine starts a new line by itself when the text reaches the edge of the editor. % and a comment that keeps going past the edge stays a comment. ".repeat(2).chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    h.run_steps(3);
+    save(&mut h, "1-write-hard-wrap");
+    h.state_mut().ws.as_mut().unwrap().editor.hard_wrap = false;
+    // Vim normal mode: the block cursor only, no thin caret beside it.
+    // (The app keeps the editor in step with this preference.)
+    h.state_mut().config.vim_mode = true;
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    for k in ["g", "g", "w", "w"] {
+        h.event(egui::Event::Text(k.into()));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    save(&mut h, "1-write-vim-normal");
+    h.state_mut().config.vim_mode = false;
+    h.run_steps(2);
 
     h.get_by_label("Library").click();
     let id = h.state().ws.as_ref().unwrap().library.papers[0].id;
@@ -1215,4 +1249,39 @@ fn main_file_can_be_the_open_file() {
     let s = &h.state().ws.as_ref().unwrap().ws.settings;
     assert!(!s.compile_open_file);
     assert_eq!(s.main_file, "poster.tex");
+}
+
+/// Settings > Editor > "Start a new line when typing reaches the edge":
+/// typing a long paragraph key by key leaves real line breaks, each line
+/// within the editor's width, and the words are all still there.
+#[test]
+fn typing_past_the_edge_starts_a_new_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("notes.tex"), "").unwrap();
+    let config = crate::config::AppConfig { hard_wrap: true, tour_seen: true, theme: crate::theme::ThemeChoice::Dark, ..Default::default() };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    let typed = "The quick brown fox jumps over the lazy dog. ".repeat(6);
+    for c in typed.chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    h.run_steps(2);
+    let text = editor_text(&h);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.len() >= 3, "broken into lines: {text:?}");
+    let widest = lines.iter().map(|l| l.chars().count()).max().unwrap();
+    let narrowest_full = lines[..lines.len() - 1].iter().map(|l| l.chars().count()).min().unwrap();
+    assert!(widest - narrowest_full < 12, "lines fill the width evenly: {lines:?}");
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(words(&text), words(&typed), "no word lost or split");
+    // (The last line ends with the space typed last.)
+    let stray: Vec<_> = lines[..lines.len() - 1].iter().filter(|l| l.starts_with(' ') || l.ends_with(' ')).collect();
+    assert!(stray.is_empty() && !lines[lines.len() - 1].starts_with(' '), "no stray spaces at the breaks: {lines:?}");
 }

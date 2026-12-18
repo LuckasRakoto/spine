@@ -363,7 +363,12 @@ fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         ui.add(egui::Slider::new(&mut cfg.editor_font_size, 9.0..=28.0).fixed_decimals(0));
         ui.end_row();
         ui.label("");
-        ui.checkbox(&mut cfg.word_wrap, "Wrap long lines");
+        ui.checkbox(&mut cfg.word_wrap, "Wrap long lines on screen");
+        ui.end_row();
+        ui.label("");
+        ui.checkbox(&mut cfg.hard_wrap, "Start a new line when typing reaches the edge").on_hover_text(
+            "In .tex files, adds a real line break at the last space, as if you pressed Enter. LaTeX reads a single line break as a space, so the PDF doesn't change. A comment continues with %.",
+        );
         ui.end_row();
         ui.label("");
         ui.checkbox(&mut cfg.show_line_numbers, "Show line numbers");

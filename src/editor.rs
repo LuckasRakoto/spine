@@ -353,6 +353,8 @@ pub struct Editor {
     pub font_size: f32,
     pub wrap: bool,
     pub line_numbers: bool,
+    /// Typing past the editor's width starts a new line (in .tex files).
+    pub hard_wrap: bool,
     /// Tab the user asked to close while it has unsaved changes.
     pub confirm_close: Option<usize>,
     env_items: Vec<(String, String)>,
@@ -375,6 +377,7 @@ impl Editor {
             font_size,
             wrap,
             line_numbers,
+            hard_wrap: false,
             confirm_close: None,
             vim: None,
             confirm_close_pending: None,
@@ -649,6 +652,7 @@ impl Editor {
         let font_size = self.font_size;
         let wrap = self.wrap;
         let line_numbers = self.line_numbers;
+        let hard_wrap = self.hard_wrap;
         let env_items = &self.env_items;
         let doc = &mut self.docs[idx];
         let id = doc.id();
@@ -855,15 +859,27 @@ impl Editor {
         }
         let mut scroll_to: Option<usize> = None;
         let mut output = None;
+        // How many characters fit on a line, for the automatic line break.
+        let cols = {
+            let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
+            ((ui.available_width() - gutter - 6.0 - 14.0) / char_w).floor().max(20.0) as usize
+        };
         egui::ScrollArea::both().id_salt(("editor-scroll", idx, &doc.path)).auto_shrink([false, false]).show(ui, |ui| {
+            // Vim normal / visual mode shows a block cursor (drawn below)
+            // instead of the text box's thin, blinking caret.
+            let caret_color = ui.visuals().text_cursor.stroke.color;
+            if vim_mode.is_some_and(|(mode, _)| mode != crate::vim::Mode::Insert) {
+                ui.visuals_mut().text_cursor.stroke = egui::Stroke::NONE;
+            }
             let te = egui::TextEdit::multiline(&mut doc.text)
                 .id(id)
                 .code_editor()
                 .lock_focus(true)
                 .desired_width(if wrap { ui.available_width() } else { f32::INFINITY })
                 .desired_rows(40)
-                .frame(egui::Frame::NONE)
-                .margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 })
+                // The margin goes in the frame: egui ignores .margin() when a
+                // frame is given, and the line numbers are drawn in it.
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 }))
                 .layouter(&mut layouter);
             let out = te.show(ui);
             let _ = out.response.response.clone().accessible_name(format!("Editor: {}", doc.rel));
@@ -924,8 +940,7 @@ impl Editor {
                 let r = out.galley.pos_from_cursor(CCursor::new(ci)).translate(out.galley_pos.to_vec2());
                 let w = font_size * 0.6;
                 let block = egui::Rect::from_min_size(r.min, egui::vec2(w, r.height().max(font_size)));
-                let color = ui.visuals().text_cursor.stroke.color;
-                ui.painter().rect_filled(block, 1.0, color.gamma_multiply(0.55));
+                ui.painter().rect_filled(block, 1.0, caret_color.gamma_multiply(0.55));
             }
             output = Some(out);
         });
@@ -960,6 +975,23 @@ impl Editor {
             }
         } else if let Some(b) = scroll_to {
             doc.cursor = char_to_byte(&doc.text, b);
+        }
+
+        // Typing past the edge starts a new line (its own undo step).
+        let typed = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) if !t.is_empty())));
+        let tex = doc.path.extension().is_some_and(|e| e == "tex" || e == "ltx");
+        if hard_wrap
+            && tex
+            && typed
+            && out.response.changed()
+            && doc.snippet.is_none()
+            && let Some((text, cursor)) = break_long_line(&doc.text, doc.cursor, cols)
+        {
+            track(doc, Instant::now());
+            doc.text = text;
+            doc.cursor = cursor;
+            doc.pending_select = Some(cursor..cursor);
+            track(doc, Instant::now());
         }
 
         // Draw the completion popup under the cursor; a click accepts too.
@@ -1024,6 +1056,51 @@ fn track(doc: &mut Document, now: Instant) {
     {
         doc.snippet = None;
     }
+}
+
+/// The line at `cursor` (a byte offset) is longer than `cols` characters:
+/// break it at its last space within `cols`, like pressing Enter there.
+/// The new line keeps the indentation, and continues a `%` comment so its
+/// text doesn't end up in the PDF. Returns the new text and cursor, or
+/// None when the line fits or has no space to break at.
+fn break_long_line(text: &str, cursor: usize, cols: usize) -> Option<(String, usize)> {
+    let cursor = cursor.min(text.len());
+    let start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[cursor..].find('\n').map_or(text.len(), |i| cursor + i);
+    let line = &text[start..end];
+    if line.chars().count() <= cols {
+        return None;
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    // Where a comment starts: the first % not escaped as \%.
+    let comment = line.char_indices().find(|&(i, c)| c == '%' && !line[..i].ends_with('\\')).map(|(i, _)| i);
+    // Don't break inside the indentation or a leading "% ".
+    let lead = match comment {
+        Some(c) if c == indent => indent + line[indent..].len() - line[indent..].trim_start_matches(['%', ' ']).len(),
+        _ => indent,
+    };
+    let at = line.char_indices().take(cols + 1).filter(|&(i, c)| c == ' ' && i > lead).map(|(i, _)| i).last()?;
+    // Drop the spaces around the break.
+    let a = line[..at].trim_end_matches(' ').len();
+    let b = at + line[at..].len() - line[at..].trim_start_matches(' ').len();
+    if a <= lead {
+        return None;
+    }
+    let mut prefix = line[..indent].to_string();
+    if comment.is_some_and(|c| c < a) {
+        prefix.push_str("% ");
+    }
+    let (a, b) = (start + a, start + b);
+    let new = format!("{}\n{prefix}{}", &text[..a], &text[b..]);
+    let added = 1 + prefix.len();
+    let cursor = if cursor >= b {
+        cursor - (b - a) + added
+    } else if cursor > a {
+        a + added
+    } else {
+        cursor
+    };
+    Some((new, cursor))
 }
 
 /// Apply undo (or redo) to `doc`.
@@ -1102,6 +1179,42 @@ fn take_vim_keys(ui: &egui::Ui, vim: &crate::vim::Vim) -> Vec<crate::vim::Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_break_at_the_last_space() {
+        let brk = |t: &str, cols| {
+            let (text, c) = break_long_line(t, t.len(), cols)?;
+            Some((text, c))
+        };
+        // Fits: nothing to do. No space: nothing to do.
+        assert_eq!(brk("short line", 20), None);
+        assert_eq!(brk("averyveryverylongword", 10), None);
+        // Breaks at the last space within the width; the cursor stays at the end.
+        let (t, c) = brk("one two three four", 13).unwrap();
+        assert_eq!(t, "one two three\nfour");
+        assert_eq!(c, t.len());
+        // The space just typed at the edge: a new, empty line to type on.
+        let (t, c) = brk("one two three ", 13).unwrap();
+        assert_eq!((t.as_str(), c), ("one two three\n", 14));
+        // Indentation is kept.
+        assert_eq!(brk("  \\item one two three", 15).unwrap().0, "  \\item one two\n  three");
+        // A comment continues as a comment, whether it starts the line or not.
+        assert_eq!(brk("% one two three four", 15).unwrap().0, "% one two three\n% four");
+        assert_eq!(brk("Text here % note that goes on", 22).unwrap().0, "Text here % note that\n% goes on");
+        // ... but text before the comment breaks as text, and \% isn't a comment.
+        assert_eq!(brk("one two three % note", 10).unwrap().0, "one two\nthree % note");
+        assert_eq!(brk("costs 5\\% more than that", 15).unwrap().0, "costs 5\\% more\nthan that");
+        // Only the line with the cursor; others are left alone.
+        let text = "first line is long enough\nshort";
+        assert_eq!(break_long_line(text, text.len(), 10), None);
+        // Accents count as one character each.
+        assert_eq!(brk("été déjà là bas", 11).unwrap().0, "été déjà là\nbas");
+        // A cursor before the break doesn't move; after it, it follows its text.
+        let (t, c) = break_long_line("aaa bbb ccc", 1, 8).unwrap();
+        assert_eq!((t.as_str(), c), ("aaa bbb\nccc", 1));
+        let (t, c) = break_long_line("aaa bbb ccc", 10, 8).unwrap();
+        assert_eq!(&t[c..], "c");
+    }
 
     #[test]
     fn char_byte_conversion() {
