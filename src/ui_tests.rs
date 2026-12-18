@@ -670,6 +670,9 @@ fn new_thesis_dialog_and_menu() {
     h.run_steps(2);
     assert!(h.state().new_dialog.is_some());
     h.state_mut().new_dialog.as_mut().unwrap().parent = parent.clone();
+    // The modal re-centres for a couple of frames while its grid measures
+    // the (Nunito) text; click only once it has stopped moving.
+    h.run_steps(3);
     h.get_by_label("Thesis title").click();
     h.get_by_label("Thesis title").type_text("Quiet Work");
     h.run_steps(2);
