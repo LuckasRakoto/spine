@@ -230,6 +230,31 @@ pub fn repo_folder_name(url: &str) -> String {
     if name.is_empty() || name.starts_with('.') || name.contains(['@', '?', '#']) { "thesis".into() } else { name.to_string() }
 }
 
+/// Name of Spine's merge driver in git's config and attributes.
+const MERGE_DRIVER: &str = "spine-json";
+
+/// This program, to register as git's merge driver. Not in tests: there it
+/// is the test runner, which can't merge.
+pub fn merge_driver_exe() -> Option<PathBuf> {
+    if cfg!(test) { None } else { std::env::current_exe().ok() }
+}
+
+/// git's message for a failed pull, with what to do about the common ones.
+fn explain_pull_error(err: &str) -> String {
+    let lower = err.to_lowercase();
+    if lower.contains("untracked working tree files would be overwritten") {
+        let files: Vec<&str> = err.lines().filter(|l| l.starts_with('\t')).map(str::trim).collect();
+        format!(
+            "The remote has files that also exist here without being committed: {}. Commit them, or move them away, then pull again.",
+            if files.is_empty() { "see Changes".to_string() } else { files.join(", ") }
+        )
+    } else if lower.contains("you have unmerged files") || lower.contains("not concluded your merge") {
+        "A merge is waiting: fix the files marked with a conflict (!), then commit, then pull again.".into()
+    } else {
+        explain_clone_error(err)
+    }
+}
+
 /// git's message for a failed clone, with what to do about the common ones.
 fn explain_clone_error(err: &str) -> String {
     let last = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("The clone failed.").trim();
@@ -545,15 +570,84 @@ impl Git {
         .map(|_| format!("Pushed {branch}"))
     }
 
-    /// Fast-forward only, so a pull never creates merge conflicts.
-    pub fn pull(&self) -> Result<String, String> {
-        self.run(&["pull", "-q", "--ff-only"]).map(|_| "Up to date with the remote".to_string()).map_err(|e| {
-            if e.contains("Not possible to fast-forward") || e.contains("diverg") {
-                format!("Your branch and the remote both have new commits, so they can't be combined automatically.\n{e}")
-            } else {
-                e
+    /// Get the remote's new commits without losing anything here: changes
+    /// not committed yet are set aside and put back (`--autostash`), commits
+    /// on both sides are merged, and Spine's own files in `.spine/` are
+    /// merged by Spine (see `install_merge_driver`). Where both sides changed
+    /// the same lines, both versions are left in the file, marked, and the
+    /// error says which files: fix them, then commit.
+    pub fn pull(&self, driver: Option<&Path>) -> Result<String, String> {
+        if let Some(exe) = driver {
+            self.install_merge_driver(exe)?;
+        }
+        self.run(&["fetch", "-q"])?;
+        let st = self.status()?;
+        if st.upstream.is_none() {
+            return Err("This branch isn't linked to a remote branch yet: push it once first.".into());
+        }
+        if st.behind == 0 {
+            return Ok("Already up to date".into());
+        }
+        let merge = st.ahead > 0;
+        let args: &[&str] = if merge { &["pull", "-q", "--no-rebase", "--no-edit", "--autostash"] } else { &["pull", "-q", "--ff-only", "--autostash"] };
+        let pulled = self.run(args);
+        let after = self.status()?;
+        let conflicted: Vec<String> = after.changes.iter().filter(|c| c.is_conflicted()).map(|c| c.path.clone()).collect();
+        if conflicted.is_empty() {
+            let kept = if st.changes.is_empty() { "" } else { " Your changes that weren't committed are kept." };
+            return match pulled {
+                Ok(_) if merge => Ok(format!("Pulled {} new commit(s) and combined them with yours.{kept}", st.behind)),
+                Ok(_) => Ok(format!("Pulled {} new commit(s).{kept}", st.behind)),
+                Err(e) => Err(explain_pull_error(&e)),
+            };
+        }
+        if !self.merge_in_progress() {
+            // Putting the uncommitted changes back met the remote's: the files
+            // hold both versions now. Make them ordinary changes, and drop the
+            // copy git kept aside, which the markers hold too (unless a file
+            // couldn't take markers, e.g. a binary one).
+            let _ = self.run(&["reset", "-q"]);
+            let all_marked = conflicted.iter().all(|p| std::fs::read_to_string(self.dir.join(p)).is_ok_and(|t| t.contains("<<<<<<<")));
+            if all_marked {
+                let _ = self.run(&["stash", "drop", "-q"]);
             }
-        })
+        }
+        let list = conflicted.join(", ");
+        Err(format!(
+            "Pulled, but here and on the remote the same lines changed in {list}. Both versions are in the file now, between <<<<<<< and >>>>>>> lines: keep what you want, delete the marker lines, then commit."
+        ))
+    }
+
+    /// A merge stopped on conflicts, waiting for a commit.
+    fn merge_in_progress(&self) -> bool {
+        self.run(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
+    }
+
+    /// Let Spine merge its own files in `.spine/` (git calls
+    /// `<exe> merge-json BASE OURS THEIRS`), so they never stop a pull or a
+    /// merge. Only in this clone: `.git/info/attributes` and `.git/config`.
+    pub fn install_merge_driver(&self, exe: &Path) -> Result<(), String> {
+        let attrs = self.run(&["rev-parse", "--git-path", "info/attributes"])?;
+        let attrs = self.dir.join(attrs.trim());
+        let line = format!("**/.spine/*.json merge={MERGE_DRIVER}");
+        let current = std::fs::read_to_string(&attrs).unwrap_or_default();
+        if !current.lines().any(|l| l.trim() == line) {
+            if let Some(dir) = attrs.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
+            std::fs::write(&attrs, format!("{current}{sep}# Spine merges its library and settings itself.\n{line}\n")).map_err(|e| e.to_string())?;
+        }
+        // git runs the driver through sh: forward slashes work everywhere.
+        let exe = exe.to_string_lossy();
+        let exe = exe.strip_prefix(r"\\?\").unwrap_or(&exe).replace('\\', "/");
+        let command = format!("\"{exe}\" {} %O %A %B", crate::json_merge::DRIVER_ARG);
+        let key = format!("merge.{MERGE_DRIVER}.driver");
+        if self.run(&["config", "--get", &key]).map(|v| v.trim().to_string()).ok().as_deref() != Some(command.as_str()) {
+            self.run(&["config", &key, &command])?;
+            self.run(&["config", &format!("merge.{MERGE_DRIVER}.name"), "Spine's library and settings"])?;
+        }
+        Ok(())
     }
 
     pub fn fetch(&self) -> Result<String, String> {
@@ -642,6 +736,10 @@ impl GitState {
     pub fn new(workspace: &Path) -> Self {
         let bin = find_git();
         let repo = bin.clone().and_then(|b| Git::open(b, workspace));
+        // So that git in a terminal merges .spine files too, not only Pull.
+        if let (Some(g), Some(exe)) = (repo.clone(), merge_driver_exe()) {
+            std::thread::spawn(move || g.install_merge_driver(&exe));
+        }
         let (tx, rx) = channel();
         GitState {
             bin,
@@ -1058,11 +1156,154 @@ mod tests {
         assert_eq!(g.status().unwrap().ahead, 1);
         g.push("usb", &g.status().unwrap()).unwrap();
         g.fetch().unwrap();
-        g.pull().unwrap();
+        assert_eq!(g.pull(None).unwrap(), "Already up to date");
         assert_eq!(g.status().unwrap().ahead, 0);
 
         g.remove_remote("usb").unwrap();
         assert!(g.remotes().unwrap().is_empty());
+    }
+
+    /// The app binary next to the test binary, to act as the merge driver;
+    /// None when it isn't built, or is older than the merge code (an old
+    /// Spine would open a window instead of merging).
+    fn spine_binary() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let name = if cfg!(windows) { "spine.exe" } else { "spine" };
+        let bin = exe.ancestors().skip(1).take(3).map(|d| d.join(name)).find(|p| p.is_file())?;
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/json_merge.rs");
+        (modified(&bin)? >= modified(&source)?).then_some(bin)
+    }
+
+    /// A remote, a clone `a` with one commit pushed and a clone `b` of it.
+    fn two_clones() -> Option<(tempfile::TempDir, Git, Git)> {
+        let bin = find_git()?;
+        let dir = tempfile::tempdir().unwrap();
+        let base = crate::fsutil::canonicalize(dir.path()).unwrap();
+        let remote = base.join("remote.git");
+        let setup = |g: &Git| {
+            g.set_identity("Test Writer", "test@example.invalid").unwrap();
+            g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+            g.run(&["config", "core.autocrlf", "false"]).unwrap();
+        };
+        Git::new(bin.clone(), base.clone()).run(&["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]).unwrap();
+        std::fs::create_dir(base.join("a")).unwrap();
+        let a = Git::init(bin.clone(), &base.join("a")).unwrap();
+        setup(&a);
+        a.add_remote("origin", remote.to_str().unwrap()).unwrap();
+        write(&a, "ch.tex", "line1\nline2\nline3\nline4\nline5\n");
+        write(&a, ".spine/library.json", "{\n  \"papers\": [\n    {\"id\": 1, \"notes\": \"\"}\n  ],\n  \"next_id\": 2\n}\n");
+        a.commit("base", true).unwrap();
+        a.push("origin", &a.status().unwrap()).unwrap();
+        let no = AtomicBool::new(false);
+        Git::clone_repo(&bin, remote.to_str().unwrap(), &base.join("b"), &no).unwrap();
+        let b = Git::open(bin, &base.join("b")).unwrap();
+        setup(&b);
+        Some((dir, a, b))
+    }
+
+    fn read(g: &Git, rel: &str) -> String {
+        std::fs::read_to_string(g.dir.join(rel)).unwrap().replace('\r', "")
+    }
+
+    fn library(g: &Git) -> serde_json::Value {
+        serde_json::from_str(&read(g, ".spine/library.json")).unwrap()
+    }
+
+    #[test]
+    fn pull_keeps_uncommitted_work_and_merges_spine_files() {
+        let Some(spine) = spine_binary() else { return };
+        let Some((_d, a, b)) = two_clones() else { return };
+        // There: notes on paper 1 and line 1, pushed.
+        write(&a, ".spine/library.json", "{\n  \"papers\": [\n    {\"id\": 1, \"notes\": \"from a\"}\n  ],\n  \"next_id\": 2\n}\n");
+        write(&a, "ch.tex", "line1 a\nline2\nline3\nline4\nline5\n");
+        a.commit("a", true).unwrap();
+        a.push("origin", &a.status().unwrap()).unwrap();
+        // Here, not committed: a new paper and line 5. A plain pull refuses.
+        write(&b, ".spine/library.json", "{\n  \"papers\": [\n    {\"id\": 1, \"notes\": \"\"},\n    {\"id\": 2, \"notes\": \"from b\"}\n  ],\n  \"next_id\": 3\n}\n");
+        write(&b, "ch.tex", "line1\nline2\nline3\nline4\nline5 b\n");
+        assert!(b.run(&["pull", "-q", "--ff-only"]).unwrap_err().contains("would be overwritten"));
+
+        let msg = b.pull(Some(&spine)).unwrap();
+        assert!(msg.starts_with("Pulled 1 new commit") && msg.contains("kept"), "{msg}");
+        assert_eq!(read(&b, "ch.tex"), "line1 a\nline2\nline3\nline4\nline5 b\n", "both edits");
+        assert_eq!(library(&b), serde_json::json!({"papers": [{"id": 1, "notes": "from a"}, {"id": 2, "notes": "from b"}], "next_id": 3}));
+        let st = b.status().unwrap();
+        assert_eq!(st.behind, 0);
+        assert!(st.changes.iter().all(|c| !c.is_conflicted()) && st.changes.len() == 2, "still uncommitted: {:?}", st.changes);
+        assert!(b.run(&["stash", "list"]).unwrap().trim().is_empty(), "nothing left aside");
+    }
+
+    #[test]
+    fn pull_combines_commits_on_both_sides() {
+        let Some(spine) = spine_binary() else { return };
+        let Some((_d, a, b)) = two_clones() else { return };
+        // Both add a paper (the same id) and edit different lines, and commit.
+        write(&a, ".spine/library.json", "{\n  \"papers\": [\n    {\"id\": 1, \"notes\": \"\"},\n    {\"id\": 2, \"notes\": \"a's\"}\n  ],\n  \"next_id\": 3\n}\n");
+        write(&a, "ch.tex", "line1 a\nline2\nline3\nline4\nline5\n");
+        a.commit("a", true).unwrap();
+        a.push("origin", &a.status().unwrap()).unwrap();
+        write(&b, ".spine/library.json", "{\n  \"papers\": [\n    {\"id\": 1, \"notes\": \"\"},\n    {\"id\": 2, \"notes\": \"b's\"}\n  ],\n  \"next_id\": 3\n}\n");
+        write(&b, "ch.tex", "line1\nline2\nline3\nline4\nline5 b\n");
+        b.commit("b", true).unwrap();
+
+        let msg = b.pull(Some(&spine)).unwrap();
+        assert!(msg.contains("combined"), "{msg}");
+        assert_eq!(read(&b, "ch.tex"), "line1 a\nline2\nline3\nline4\nline5 b\n");
+        let lib = library(&b);
+        let notes: Vec<&str> = lib["papers"].as_array().unwrap().iter().map(|p| p["notes"].as_str().unwrap()).collect();
+        assert_eq!(notes, ["", "a's", "b's"], "both new papers, each with its own id: {lib}");
+        assert_eq!(lib["next_id"], 4);
+        let st = b.status().unwrap();
+        assert!(st.changes.is_empty() && st.ahead == 2 && st.behind == 0, "a merge commit to push: {st:?}");
+    }
+
+    #[test]
+    fn pull_marks_lines_changed_on_both_sides() {
+        let Some(spine) = spine_binary() else { return };
+        let Some((_d, a, b)) = two_clones() else { return };
+        write(&a, "ch.tex", "line1\nline2 a\nline3\nline4\nline5\n");
+        a.commit("a", true).unwrap();
+        a.push("origin", &a.status().unwrap()).unwrap();
+        // Not committed here: the same line.
+        write(&b, "ch.tex", "line1\nline2 b\nline3\nline4\nline5\n");
+        let e = b.pull(Some(&spine)).unwrap_err();
+        assert!(e.contains("ch.tex") && e.contains("<<<<<<<"), "{e}");
+        let text = read(&b, "ch.tex");
+        assert!(text.contains("<<<<<<<") && text.contains("line2 a") && text.contains("line2 b"), "{text}");
+        let st = b.status().unwrap();
+        assert_eq!(st.behind, 0, "pulled");
+        assert!(st.changes.iter().all(|c| !c.is_conflicted()), "an ordinary change now: {:?}", st.changes);
+        assert!(b.run(&["stash", "list"]).unwrap().trim().is_empty(), "the markers hold both versions");
+
+        // Committed on both sides: a merge waits for the fix and a commit.
+        write(&b, "ch.tex", "line1\nline2 b\nline3\nline4\nline5\n");
+        b.commit("b", true).unwrap();
+        write(&a, "ch.tex", "line1\nline2 a2\nline3\nline4\nline5\n");
+        a.run(&["pull", "-q"]).ok();
+        a.commit("a2", true).unwrap();
+        a.push("origin", &a.status().unwrap()).unwrap();
+        let e = b.pull(Some(&spine)).unwrap_err();
+        assert!(e.contains("ch.tex"), "{e}");
+        write(&b, "ch.tex", "line1\nline2 both\nline3\nline4\nline5\n");
+        b.commit("Combine", true).unwrap();
+        let st = b.status().unwrap();
+        assert!(st.changes.is_empty() && st.behind == 0, "{st:?}");
+    }
+
+    #[test]
+    fn merge_driver_is_registered_once() {
+        let Some((_d, g)) = repo() else { return };
+        let exe = Path::new(r"C:\Program Files\Spine\spine.exe");
+        g.install_merge_driver(exe).unwrap();
+        g.install_merge_driver(exe).unwrap();
+        let attrs = read(&g, ".git/info/attributes");
+        assert_eq!(attrs.matches("merge=spine-json").count(), 1, "{attrs}");
+        let driver = g.run(&["config", "--get", "merge.spine-json.driver"]).unwrap();
+        assert_eq!(driver.trim(), "\"C:/Program Files/Spine/spine.exe\" merge-json %O %A %B");
+        let check = g.run(&["check-attr", "merge", "--", ".spine/library.json", "sub/.spine/settings.json", "main.tex"]).unwrap();
+        assert!(check.contains(".spine/library.json: merge: spine-json") && check.contains("sub/.spine/settings.json: merge: spine-json"), "{check}");
+        assert!(check.contains("main.tex: merge: unspecified"), "{check}");
     }
 
     #[test]

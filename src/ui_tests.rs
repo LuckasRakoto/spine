@@ -1303,6 +1303,49 @@ fn typing_past_the_edge_starts_a_new_line() {
     assert!(stray.is_empty() && !lines[lines.len() - 1].starts_with(' '), "no stray spaces at the breaks: {lines:?}");
 }
 
+/// Press and release the mouse at `pos`, as a real click does (an
+/// accessibility click, `node.click()`, skips hit testing).
+fn mouse_click(h: &mut Harness<'static, ThesisApp>, pos: egui::Pos2) {
+    h.hover_at(pos);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn source_control_diff_opens_with_the_mouse() {
+    let Some(bin) = crate::git::find_git() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let g = crate::git::Git::init(bin, &root).unwrap();
+    g.set_identity("A. Student", "student@example.invalid").unwrap();
+    g.run(&["config", "commit.gpgsign", "false"]).unwrap();
+    g.commit("Set up the thesis", true).unwrap();
+    std::fs::write(root.join("chapters/results.tex"), "\\chapter{Results}\nAccuracy improves by 3 points.\n").unwrap();
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    h.get_by_label("Source control").click();
+    step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.git.change_count() == 1));
+    h.run_steps(3);
+
+    let row = h.get_by_label("chapters/results.tex").rect();
+    mouse_click(&mut h, row.left_center() + egui::vec2(40.0, 0.0));
+    assert_eq!(
+        h.state().ws.as_ref().unwrap().git_ui.selection,
+        Some(crate::git_view::GitSelection::File { path: "chapters/results.tex".into(), staged: false }),
+        "clicking a changed file selects it"
+    );
+    let has_diff = |a: &ThesisApp| a.ws.as_ref().is_some_and(|w| w.git_ui.diff.as_ref().is_some_and(|(_, d)| d.as_ref().is_ok_and(|d| d.contains("+Accuracy improves"))));
+    assert!(step_until(&mut h, Duration::from_secs(5), has_diff), "and loads its diff: {:?}", h.state().ws.as_ref().unwrap().git_ui.diff);
+
+    let commit = h.get_by_label("Set up the thesis").rect();
+    mouse_click(&mut h, commit.center());
+    assert!(matches!(h.state().ws.as_ref().unwrap().git_ui.selection, Some(crate::git_view::GitSelection::Commit { .. })), "clicking a commit selects it");
+}
+
 #[test]
 fn settings_from_the_welcome_screen() {
     let dir = tempfile::tempdir().unwrap();

@@ -670,9 +670,11 @@ impl WsState {
                     self.git.run_op(ctx, "Push", move |g| g.push(&name, &st));
                 }
                 let can_pull = status.upstream.is_some() && !busy("Pull");
-                if ui.add_enabled_ui(can_pull, |ui| icons::secondary_button(ui, Icon::Download, "Pull")).inner.on_hover_text("Download new commits (only when it needs no merging)").on_disabled_hover_text("Push once first to link the branch").clicked() {
+                let pull_hint = "Download new commits. Changes you haven't committed are kept, commits on both sides are combined, and Spine merges its library and settings itself.";
+                if ui.add_enabled_ui(can_pull, |ui| icons::secondary_button(ui, Icon::Download, "Pull")).inner.on_hover_text(pull_hint).on_disabled_hover_text("Push once first to link the branch").clicked() {
                     self.before_git_change();
-                    self.git.run_op(ctx, "Pull", |g| g.pull());
+                    let driver = git::merge_driver_exe();
+                    self.git.run_op(ctx, "Pull", move |g| g.pull(driver.as_deref()));
                 }
                 if ui.add_enabled_ui(!busy("Fetch"), |ui| icons::secondary_button(ui, Icon::Refresh, "Fetch")).inner.on_hover_text("Check the remote for new commits").clicked() {
                     self.git.run_op(ctx, "Fetch", |g| g.fetch());

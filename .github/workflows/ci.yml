@@ -42,9 +42,10 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
       # The app alone, as releases build it: test-only libraries can switch
-      # on features the release would lack (Linux window backends did).
-      - name: Check the app builds without test libraries
-        run: cargo check --locked --bins
+      # on features the release would lack (Linux window backends did). The
+      # pull tests also use this binary as git's merge driver.
+      - name: Build the app without test libraries
+        run: cargo build --locked --bins
 
       - name: Check the Windows installer script parses
         if: runner.os == 'Windows'

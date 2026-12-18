@@ -22,6 +22,7 @@ mod keymap;
 mod snippets;
 mod icons;
 mod job;
+mod json_merge;
 mod library;
 mod library_view;
 mod logparse;
@@ -42,6 +43,11 @@ mod workspace;
 mod write_view;
 
 fn main() -> eframe::Result {
+    // git runs `spine merge-json BASE OURS THEIRS` to merge .spine files.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == json_merge::DRIVER_ARG) {
+        std::process::exit(json_merge::driver(&args[2..]));
+    }
     // Optional first argument: a folder or file to open (the spine command).
     let open = cli::arg();
     // The version an update replaced, if any.
