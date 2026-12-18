@@ -23,7 +23,7 @@ esac
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-echo "Downloading Spine $VERSION…"
+echo "Downloading Spine ${VERSION}..."
 curl -fL --progress-bar -H "Authorization: Bearer $TOKEN" -o "$tmp/spine.archive" "$BASE/$FILE"
 if command -v shasum >/dev/null 2>&1; then
   got="$(shasum -a 256 "$tmp/spine.archive" | cut -d' ' -f1)"
@@ -41,7 +41,7 @@ case "$(uname -s)" in
     dest="$apps/Spine.app"
     # Ask a running Spine to quit, so it saves its work first.
     if pgrep -x spine >/dev/null 2>&1; then
-      echo "Closing Spine…"
+      echo "Closing Spine..."
       osascript -e 'tell application "Spine" to quit' >/dev/null 2>&1 || true
       i=0; while pgrep -x spine >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
       pgrep -x spine >/dev/null 2>&1 && die "Spine is still open. Quit it, then run this again."
