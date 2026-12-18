@@ -99,8 +99,8 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 /// The manifest, if its signature checks out with `public_key`.
 fn verified_manifest(json: &[u8], signature: &str, public_key: &str) -> Result<Manifest, String> {
-    let pk = minisign_verify::PublicKey::decode(public_key.trim()).map_err(|e| format!("bad update key: {e}"))?;
-    let sig = minisign_verify::Signature::decode(signature.trim()).map_err(|_| "The update's signature is unreadable.".to_string())?;
+    let pk = minisign_verify::PublicKey::decode(public_key.replace('\r', "").trim()).map_err(|e| format!("bad update key: {e}"))?;
+    let sig = minisign_verify::Signature::decode(signature.replace('\r', "").trim()).map_err(|_| "The update's signature is unreadable.".to_string())?;
     pk.verify(json, &sig, false)
         .map_err(|_| "The update's signature doesn't match. It was not made by the release workflow, so it won't be installed.".to_string())?;
     serde_json::from_slice(json).map_err(|e| format!("The update description is unreadable: {e}"))
@@ -435,6 +435,9 @@ mod tests {
         assert!(verified_manifest(TEST_MANIFEST, TEST_SIG, PUBLIC_KEY).is_err());
         // The real key is a valid minisign key.
         assert!(minisign_verify::PublicKey::decode(PUBLIC_KEY.trim()).is_ok());
+        // Keys and signatures with Windows line endings still work.
+        let crlf = |s: &str| s.replace('\n', "\r\n");
+        assert!(verified_manifest(TEST_MANIFEST, &crlf(TEST_SIG), &crlf(TEST_KEY)).is_ok());
     }
 
     #[test]

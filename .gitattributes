@@ -1,0 +1,6 @@
+# Signed files and keys must reach every checkout byte for byte: Windows
+# checkouts would otherwise turn their line endings into CRLF.
+assets/update-key.pub -text
+assets/test/** -text
+# Shell scripts run on macOS and Linux only.
+*.sh text eol=lf
