@@ -105,6 +105,11 @@ change any of them in Settings > Shortcuts:
   **Reset all** restores every command.
 - Menus, tooltips and the tour always show your current keys.
 
+This page sets the app's shortcuts only. Vim mode's own keys (motions,
+operators, `:w`, `u`, `Ctrl+R`, `/` and so on) are fixed and can't be rebound.
+While Vim mode is on, the page marks the commands vim takes over in the
+editor (for example "vim: :w" next to Save).
+
 Your changes are saved as overrides in the app config (`keybindings`), so a
 command you never touched picks up any new default in later versions.
 

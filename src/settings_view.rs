@@ -319,7 +319,7 @@ fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
     let p = theme::current(ui);
     if cfg.vim_mode {
         ui.label(egui::RichText::new(
-            "While Vim mode is on, the editor's Save, Undo, Redo, Find, Find next/previous and Close tab shortcuts are off: use :w, u, Ctrl+R, / ? n N and :q. Other shortcuts (Compile, Show in PDF, Go to…, Insert citation, copy and paste) keep working; change them in Settings > Shortcuts.\n\nEsc or Ctrl+[ for Normal mode. Motions h j k l w b e 0 ^ $ gg G { } % f t F T ; ,  ·  operators d c y > < gu gU with motions and text objects (iw aw i{ a{ i( i[ i\" …)  ·  x X r s S D C J ~ p P o O i a I A v V  ·  u and Ctrl+R to undo/redo  ·  / ? n N * #  ·  :w :q :wq :x :<line>. Yanks also go to the system clipboard.",
+            "Vim's keys are fixed: they can't be changed in Settings > Shortcuts, which only sets the app's shortcuts. While Vim mode is on, the editor's Save, Undo, Redo, Find, Find next/previous and Close tab shortcuts are off: use :w, u, Ctrl+R, / ? n N and :q. Other shortcuts (Compile, Show in PDF, Go to…, Insert citation, copy and paste) keep working.\n\nEsc or Ctrl+[ for Normal mode. Motions h j k l w b e 0 ^ $ gg G { } % f t F T ; ,  ·  operators d c y > < gu gU with motions and text objects (iw aw i{ a{ i( i[ i\" …)  ·  x X r s S D C J ~ p P o O i a I A v V  ·  u and Ctrl+R to undo/redo  ·  / ? n N * #  ·  :w :q :wq :x :<line>. Yanks also go to the system clipboard.",
         ).small().color(p.muted));
     } else {
         ui.label(egui::RichText::new(crate::keymap::fill(ui.ctx(), "{key:undo} undoes, {key:redo} redoes. Turn on Vim mode for modal editing.")).small().color(p.muted));
@@ -344,6 +344,21 @@ pub struct ShortcutsUi {
     pub capture: Option<crate::keymap::Command>,
     pub capture_hint: Option<String>,
     pub filter: String,
+}
+
+/// The vim key that takes over a command in the editor while Vim mode is on.
+fn vim_replacement(c: crate::keymap::Command) -> Option<&'static str> {
+    use crate::keymap::Command::*;
+    Some(match c {
+        Save => ":w",
+        Undo => "u",
+        Redo => "Ctrl+R",
+        Find => "/",
+        FindNext => "n",
+        FindPrevious => "N",
+        CloseTab => ":q",
+        _ => return None,
+    })
 }
 
 const GROUPS: [&str; 5] = ["Editing", "Navigation", "Thesis", "Source control", "Whiteboard"];
@@ -419,14 +434,20 @@ impl WsState {
                 self.shortcuts_ui.capture = None;
             }
         });
-        if cfg.vim_mode {
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new("Vim mode is on: in the editor, Save, Undo, Redo, Find, Find next, Find previous and Close tab use vim's keys instead (:w, u, Ctrl+R, / n N, :q).")
-                    .small()
-                    .color(p.muted),
-            );
-        }
+        // Vim's keys are not part of this table: say so plainly.
+        ui.add_space(8.0);
+        egui::Frame::new().fill(p.accent_soft).corner_radius(6.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new("Vim keys are not changed here").strong());
+            let text = if cfg.vim_mode {
+                "This page sets the app's shortcuts only. Vim mode's keys (h j k l, w b e, d c y, :w, u, Ctrl+R, / n N and the rest) are fixed and can't be rebound. \
+                 Vim mode is on, so in the editor the commands marked \"vim\" below use vim's key instead of the shortcut shown."
+            } else {
+                "This page sets the app's shortcuts only. Vim mode's keys (h j k l, w b e, d c y, :w, u, Ctrl+R, / n N and the rest) are fixed and can't be rebound. \
+                 Vim mode is off; turn it on in Settings > Editor."
+            };
+            ui.label(egui::RichText::new(text).small());
+        });
         ui.add_space(10.0);
 
         let filter = self.shortcuts_ui.filter.to_lowercase();
@@ -452,6 +473,12 @@ impl WsState {
                     ui.allocate_ui_with_layout(egui::vec2(250.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_width(250.0);
                         ui.add(egui::Label::new(c.label()).truncate());
+                        if cfg.vim_mode
+                            && let Some(k) = vim_replacement(c)
+                        {
+                            ui.label(egui::RichText::new(format!("vim: {k}")).small().monospace().color(p.accent))
+                                .on_hover_text(format!("In the editor with Vim mode on, use {k}. The shortcut still works elsewhere, where it applies."));
+                        }
                     });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;

@@ -901,6 +901,14 @@ fn rebinding_shortcuts() {
     h.get_by_label("Reset all").click();
     h.run_steps(2);
     assert!(h.state().config.keybindings.is_empty(), "{:?}", h.state().config.keybindings);
+    // The page says vim's keys aren't edited here, and marks what vim takes over.
+    h.get_by_label("Vim keys are not changed here");
+    assert!(h.query_by_label("vim: :w").is_none());
+    h.state_mut().config.vim_mode = true;
+    h.run_steps(2);
+    h.get_by_label("vim: :w");
+    h.state_mut().config.vim_mode = false;
+    h.run_steps(2);
     // Leaving the page drops a pending capture so shortcuts work again.
     h.get_by_label("Add shortcut for Quit").click();
     h.run_steps(2);
