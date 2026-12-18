@@ -298,6 +298,16 @@ pub fn backup_branch_name(now: u64) -> String {
 /// Lines of gitignore the app adds when it initialises a repository.
 pub const GITIGNORE: &str = "# LaTeX build output\nbuild/\n*.aux\n*.log\n*.out\n*.toc\n*.lof\n*.lot\n*.bbl\n*.blg\n*.bcf\n*.run.xml\n*.fls\n*.fdb_latexmk\n*.synctex.gz\n*.bak\n.DS_Store\n";
 
+/// Written into new repositories (and existing ones without a
+/// `.gitattributes`): git stores and checks out LF everywhere, so a thesis
+/// edited on both Windows and macOS doesn't show unchanged files as modified.
+pub const GITATTRIBUTES: &str = "# Same line endings (LF) on Windows, macOS and Linux, so switching\n# computers does not mark unchanged files as modified.\n* text=auto eol=lf\n*.pdf binary\n*.png binary\n*.jpg binary\n*.jpeg binary\n";
+
+/// Paths in `git diff --numstat -z` output.
+fn parse_numstat_paths(out: &str) -> std::collections::HashSet<String> {
+    out.split('\0').filter_map(|e| e.splitn(3, '\t').nth(2)).filter(|p| !p.is_empty()).map(str::to_string).collect()
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -393,6 +403,7 @@ impl Git {
         if !ignore.exists() {
             std::fs::write(&ignore, GITIGNORE).map_err(|e| e.to_string())?;
         }
+        g.ensure_gitattributes()?;
         Git::open(bin, dir).ok_or_else(|| "repository was not created".to_string())
     }
 
@@ -438,8 +449,29 @@ impl Git {
         }
     }
 
+    /// Status, without files whose only change is their line endings (CRLF
+    /// against LF, e.g. after switching between Windows and macOS): their
+    /// diff is empty, so listing them only gets in the way.
     pub fn status(&self) -> Result<RepoStatus, String> {
-        self.run(&["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"]).map(|s| parse_status(&s))
+        let mut st = self.run(&["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"]).map(|s| parse_status(&s))?;
+        let eol_candidate = |c: &FileChange| c.index == ' ' && c.worktree == 'M';
+        if st.changes.iter().any(eol_candidate)
+            && let Ok(out) = self.run(&["diff", "--no-ext-diff", "--no-renames", "--ignore-cr-at-eol", "--numstat", "-z"])
+        {
+            let real = parse_numstat_paths(&out);
+            st.changes.retain(|c| !eol_candidate(c) || real.contains(&c.path));
+        }
+        Ok(st)
+    }
+
+    /// Write Spine's `.gitattributes` (LF line endings everywhere) at the
+    /// repository root, unless the repository already has one.
+    pub fn ensure_gitattributes(&self) -> Result<(), String> {
+        let path = self.dir.join(".gitattributes");
+        if path.exists() {
+            return Ok(());
+        }
+        std::fs::write(&path, GITATTRIBUTES).map_err(|e| e.to_string())
     }
 
     pub fn log(&self, limit: usize) -> Result<Vec<Commit>, String> {
@@ -737,8 +769,13 @@ impl GitState {
         let bin = find_git();
         let repo = bin.clone().and_then(|b| Git::open(b, workspace));
         // So that git in a terminal merges .spine files too, not only Pull.
-        if let (Some(g), Some(exe)) = (repo.clone(), merge_driver_exe()) {
-            std::thread::spawn(move || g.install_merge_driver(&exe));
+        if let Some(g) = repo.clone() {
+            std::thread::spawn(move || {
+                let _ = g.ensure_gitattributes();
+                if let Some(exe) = merge_driver_exe() {
+                    let _ = g.install_merge_driver(&exe);
+                }
+            });
         }
         let (tx, rx) = channel();
         GitState {
@@ -994,7 +1031,8 @@ mod tests {
         let st = g.status().unwrap();
         assert!(st.unborn);
         let paths: Vec<_> = st.changes.iter().map(|c| c.path.as_str()).collect();
-        assert_eq!(paths, vec![".gitignore", "main.tex"], "build/ is ignored");
+        assert_eq!(paths, vec![".gitattributes", ".gitignore", "main.tex"], "build/ is ignored");
+        assert_eq!(std::fs::read_to_string(g.dir.join(".gitattributes")).unwrap(), GITATTRIBUTES);
 
         g.stage(&["main.tex".into()]).unwrap();
         let st = g.status().unwrap();
@@ -1315,5 +1353,44 @@ mod tests {
         assert_eq!(found.dir, g.dir);
         let not_repo = tempfile::tempdir().unwrap();
         assert!(Git::open(g.bin.clone(), not_repo.path()).is_none());
+    }
+
+    #[test]
+    fn line_ending_only_changes_are_hidden() {
+        let Some((_d, g)) = repo() else { return };
+        write(&g, "a.tex", "one\ntwo\n");
+        write(&g, "b.tex", "one\ntwo\n");
+        g.commit("Start", true).unwrap();
+        assert!(g.status().unwrap().changes.is_empty());
+        // As a Windows checkout or editor would write them.
+        write(&g, "a.tex", "one\r\ntwo\r\n");
+        write(&g, "b.tex", "one\r\nthree\r\n");
+        let st = g.status().unwrap();
+        let paths: Vec<_> = st.changes.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, vec!["b.tex"], "a.tex only changed its line endings");
+        // Staged changes and new files are never hidden.
+        write(&g, "c.tex", "new\r\n");
+        g.stage(&["a.tex".into()]).unwrap();
+        let st = g.status().unwrap();
+        let paths: Vec<_> = st.changes.iter().map(|c| c.path.as_str()).collect();
+        assert!(paths.contains(&"b.tex") && paths.contains(&"c.tex"));
+    }
+
+    #[test]
+    fn gitattributes_is_written_only_when_missing() {
+        let Some((_d, g)) = repo() else { return };
+        write(&g, ".gitattributes", "*.tex text\n");
+        g.ensure_gitattributes().unwrap();
+        assert_eq!(read(&g, ".gitattributes"), "*.tex text\n");
+        std::fs::remove_file(g.dir.join(".gitattributes")).unwrap();
+        g.ensure_gitattributes().unwrap();
+        assert_eq!(read(&g, ".gitattributes"), GITATTRIBUTES);
+    }
+
+    #[test]
+    fn numstat_paths() {
+        let got = parse_numstat_paths("1\t2\ta.tex\0-\t-\tfig.png\x000\t0\tdir/run.sh\0");
+        assert_eq!(got.len(), 3);
+        assert!(got.contains("a.tex") && got.contains("fig.png") && got.contains("dir/run.sh"));
     }
 }
