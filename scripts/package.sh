@@ -8,10 +8,15 @@
 #
 # Copy the whole folder (plus your thesis folder) to a USB stick and it runs
 # on another machine of the same OS without installing anything.
+#
+# SPINE_SKIP_BUILD=1 packages the binary already in target/release (the
+# release workflow builds it itself, e.g. as a universal macOS binary).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-cargo build --release
+if [ -z "${SPINE_SKIP_BUILD:-}" ]; then
+  cargo build --release
+fi
 
 name="spine"
 out="dist/Spine"

@@ -1,0 +1,135 @@
+name: Release
+
+# Push a tag like v0.2.0 to build Spine for macOS, Windows and Linux and
+# publish a GitHub Release with the three downloads. "Run workflow" on the
+# Actions tab builds the same files without releasing (they appear as
+# artifacts of the run).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Tag matches Cargo.toml
+        shell: bash
+        run: |
+          version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match the version in Cargo.toml ($version). Bump Cargo.toml, commit, then tag v$version."
+            exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-universal
+            os: macos-latest
+          - name: windows-x64
+            os: windows-latest
+          # The oldest supported runner: the binary then also runs on older
+          # Linux distributions (it needs a glibc at least this recent).
+          - name: linux-x64
+            os: ubuntu-22.04
+    env:
+      ARCHIVE: Spine-${{ needs.version.outputs.version }}-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.name }}
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+
+      # One binary for Apple Silicon and Intel Macs.
+      - name: Build (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create -output target/release/spine \
+            target/aarch64-apple-darwin/release/spine \
+            target/x86_64-apple-darwin/release/spine
+          lipo -info target/release/spine
+
+      - name: Build
+        if: runner.os != 'macOS'
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: bash
+        env:
+          SPINE_SKIP_BUILD: "1"
+        run: ./scripts/package.sh
+
+      - name: Archive (macOS)
+        if: runner.os == 'macOS'
+        # ditto keeps the .app bundle's structure and permissions.
+        run: ditto -c -k --keepParent dist/Spine "$ARCHIVE.zip"
+
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/Spine -DestinationPath "$env:ARCHIVE.zip"
+
+      - name: Archive (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf "$ARCHIVE.tar.gz" -C dist Spine
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: ${{ env.ARCHIVE }}.*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [version, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la artifacts
+          # A tag with a hyphen (v0.2.0-beta.1) becomes a pre-release.
+          pre=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then pre="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --title "Spine ${{ needs.version.outputs.version }}" \
+            --generate-notes $pre
