@@ -1,3 +1,7 @@
+# Text files keep LF endings on every machine, Windows included, so a file
+# saved on Windows doesn't show every line as changed. Git still detects
+# binary files (fonts, images) and leaves them alone.
+* text=auto eol=lf
 # Signed files and keys must reach every checkout byte for byte: Windows
 # checkouts would otherwise turn their line endings into CRLF.
 assets/update-key.pub -text
