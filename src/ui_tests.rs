@@ -1367,6 +1367,50 @@ fn typing_past_the_edge_starts_a_new_line() {
     assert!(stray.is_empty() && !lines[lines.len() - 1].starts_with(' '), "no stray spaces at the breaks: {lines:?}");
 }
 
+/// Enter in a list adds the next `\item`; Enter on an empty one leaves the
+/// list; Shift+Enter is a plain new line.
+#[test]
+fn enter_in_a_list_adds_the_next_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let start = "\\begin{itemize}\n  \\item First\n\\end{itemize}\n";
+    std::fs::write(root.join("list.tex"), start).unwrap();
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("list.tex"), None);
+    h.run_steps(2);
+    h.get_by_label("Editor: list.tex").click();
+    h.run_steps(2);
+    let end_of_first = start.find(" First").unwrap() + " First".len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end_of_first..end_of_first);
+    h.run_steps(2);
+    let type_text = |h: &mut Harness<'static, ThesisApp>, s: &str| {
+        for c in s.chars() {
+            h.event(egui::Event::Text(c.to_string()));
+            h.step();
+        }
+    };
+
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    type_text(&mut h, "Second");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "\\begin{itemize}\n  \\item First\n  \\item Second\n  \\item \n\\end{itemize}\n");
+    // Enter on the empty item takes it away again.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "\\begin{itemize}\n  \\item First\n  \\item Second\n\n\\end{itemize}\n");
+    // Back in an item, Shift+Enter gives a plain new line.
+    let end_of_second = editor_text(&h).find("Second").unwrap() + "Second".len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end_of_second..end_of_second);
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "\\begin{itemize}\n  \\item First\n  \\item Second\n\n\n\\end{itemize}\n");
+}
+
 /// Press and release the mouse at `pos`, as a real click does (an
 /// accessibility click, `node.click()`, skips hit testing).
 fn mouse_click(h: &mut Harness<'static, ThesisApp>, pos: egui::Pos2) {

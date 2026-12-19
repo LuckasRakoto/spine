@@ -6,7 +6,9 @@ and no services: everything lives in your thesis folder.
 
 - **LaTeX editor**: syntax highlighting, tabs, line numbers, find & replace,
   `⌘/` comment toggling, autosave, and completion for `\cite{…}` (from your
-  library), `\ref{…}` (from your labels) and `\begin{…}`.
+  library), `\ref{…}` (from your labels) and `\begin{…}`. In a list, Enter
+  starts the next `\item` (Enter on an empty `\item` leaves the list, and
+  `Shift+Enter` is a plain new line).
 - **Compiler**: uses your local TeX (latexmk → pdflatex/xelatex/lualatex +
   BibTeX/Biber, or Tectonic). Errors and warnings link to the file and line.
 - **PDF preview** next to the editor, with SyncTeX (like Overleaf):
