@@ -1,53 +1,65 @@
 name: Release
 
-# Push a tag like v0.1.0-beta.11 on main to build Spine for macOS, Windows
-# and Linux and publish it as a GitHub Release and on the update server:
-#   git tag v0.1.0-beta.11 && git push origin v0.1.0-beta.11
-# The version comes from the tag (the build writes it into Cargo.toml), so
-# no version-bump commit is needed. Commits on main aren't released or
-# tested again: CI already passed on their pull request.
+# Every push to main (a merged pull request) is built for macOS, Windows and
+# Linux and published as a GitHub Release and on the update server. CI isn't
+# run again: it already passed on the pull request. The version is picked
+# automatically:
+#   - Cargo.toml's version, if no release has it yet (bump it by hand to
+#     start a new line, e.g. 0.2.0-beta.1 or 1.0.0);
+#   - otherwise the last release's version with its last number + 1
+#     (0.1.0-beta.11 -> 0.1.0-beta.12, 1.0.0 -> 1.0.1).
+# The build writes the version into Cargo.toml, so no bump commit is needed.
 # "Run workflow" on the Actions tab builds the same files without releasing
 # (they appear as artifacts of the run).
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
-# One release at a time.
+# One release at a time, so two quick merges don't pick the same version.
 concurrency:
   group: release
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
-  # The tagged commit, or the one picked in "Run workflow".
+  # The pushed commit, or the one picked in "Run workflow".
   SHA: ${{ github.sha }}
 
 jobs:
   version:
-    name: Read version
-    # Our own server (self-hosted runner). The builds stay on GitHub's
-    # machines: a Mac is needed for macOS, and Ubuntu 22.04 keeps the Linux
-    # binary running on older distributions (levps's glibc is too recent).
-    runs-on: levps
+    name: Pick version
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: v
-        name: Version from the tag
+        name: Next version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            # "Run workflow" (nothing is released): Cargo.toml's version.
-            version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
-          fi
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::$GITHUB_REF_NAME isn't a version tag like v0.1.0-beta.11 or v1.0.0."
-            exit 1
-          fi
+          git fetch --tags --force --quiet
+          version="$(python3 - <<'PY'
+          import re, subprocess
+          def key(v):
+              core, _, pre = v.partition("-")
+              parts = [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")] if pre else None
+              # A version without a pre-release comes after its pre-releases.
+              return (tuple(int(n) for n in core.split(".")), parts is None, parts or [])
+          semver = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
+          tags = subprocess.run(["git", "tag", "--list", "v*"], capture_output=True, text=True, check=True).stdout.split()
+          released = [t[1:] for t in tags if semver.match(t[1:])]
+          cargo = re.search(r'^version\s*=\s*"([^"]+)"', open("Cargo.toml").read(), re.M).group(1)
+          latest = max(released, key=key, default=None)
+          if latest is None or key(cargo) > key(latest):
+              print(cargo)
+          else:
+              m = re.match(r"^(.*?)(\d+)$", latest)
+              print(f"{m.group(1)}{int(m.group(2)) + 1}" if m else f"{latest}.1")
+          PY
+          )"
           echo "Version: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -146,16 +158,14 @@ jobs:
   release:
     name: Publish release
     needs: [version, build]
-    if: github.ref_type == 'tag'
-    runs-on: levps
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      # The job's temp folder starts empty each run; the workspace on levps
-      # would keep an earlier release's files.
       - uses: actions/download-artifact@v4
         with:
-          path: ${{ runner.temp }}/artifacts
+          path: artifacts
           merge-multiple: true
 
       - name: Create the GitHub Release
@@ -163,13 +173,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
-        working-directory: ${{ runner.temp }}
         run: |
           ls -la artifacts
           # A version with a hyphen (0.2.0-beta.1) becomes a pre-release.
           pre=""
           if [[ "$VERSION" == *-* ]]; then pre="--prerelease"; fi
+          # Creates the tag v$VERSION on the pushed commit.
           gh release create "v$VERSION" artifacts/* \
+            --target "$SHA" \
             --title "Spine $VERSION" \
             --generate-notes $pre
 
@@ -179,8 +190,8 @@ jobs:
   updates:
     name: Publish to the update server
     needs: [version, build]
-    if: github.ref_type == 'tag'
-    runs-on: levps
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -234,15 +245,23 @@ jobs:
           DEPLOY_KEY: ${{ secrets.SPINE_DEPLOY_KEY }}
           KNOWN_HOSTS: ${{ secrets.SPINE_DEPLOY_KNOWN_HOSTS }}
           TARGET: ${{ secrets.SPINE_DEPLOY_TARGET }}
-        # Key files in the job's temp folder, removed after the job: on levps
-        # ~/.ssh is the server user's own.
         run: |
           key="$RUNNER_TEMP/spine_deploy"
           hosts="$RUNNER_TEMP/spine_known_hosts"
           install -m 600 /dev/null "$key"
           printf '%s\n' "$DEPLOY_KEY" > "$key"
           printf '%s\n' "$KNOWN_HOSTS" > "$hosts"
-          ssh_cmd="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
+          ssh_cmd="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts -o ConnectTimeout=30"
+          # The VPS sometimes doesn't answer in time (0.1.0-beta.9 was lost
+          # that way): try each copy a few times before giving up.
+          send() {
+            for attempt in 1 2 3 4 5; do
+              rsync -a -e "$ssh_cmd" "$@" "$TARGET:./" && return 0
+              echo "::warning::Upload attempt $attempt failed; retrying in $((attempt * 20))s."
+              sleep $((attempt * 20))
+            done
+            return 1
+          }
           # The version's files first, the manifest pointing at them last.
-          rsync -a -e "$ssh_cmd" "upload/$VERSION" "$TARGET:./"
-          rsync -a -e "$ssh_cmd" upload/latest.json upload/latest.json.minisig "$TARGET:./"
+          send "upload/$VERSION"
+          send upload/latest.json upload/latest.json.minisig
