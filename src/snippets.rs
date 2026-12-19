@@ -2,8 +2,8 @@
 //! `.spine/snippets.json` (so they travel with it and go into git).
 //!
 //! A body may contain tab stops: `$1` … `$9`, `${1:default text}`, and `$0`
-//! for where the cursor ends. Type the trigger and press Tab (or pick it from
-//! the Snippets menu); Tab and Shift+Tab then move between the stops.
+//! for where the cursor ends. Type the trigger and press Tab or Enter (or pick
+//! it from the Snippets menu); Tab and Shift+Tab then move between the stops.
 //! A `$` not followed by a digit or `{digit` is ordinary text, so inline math
 //! like `$x$` needs no escaping.
 
