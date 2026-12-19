@@ -1933,6 +1933,34 @@ fn passages_can_be_added_to_ask_ai() {
     assert_eq!(sent, vec!["notes.tex, line 1", "notes.tex, line 3"]);
 }
 
+/// The AI keys (one per provider) survive using the app and starting it again.
+#[test]
+fn ai_keys_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let ai = crate::ai::AiSettings { api_key: "sk-or-v1-keep".into(), groq_key: "gsk_keep".into(), ..Default::default() };
+    let config = crate::config::AppConfig { tour_seen: true, ai: ai.clone(), ..Default::default() };
+    let cfg = dir.path().join("config.json");
+    let keys = |path: &Path| {
+        let c = crate::config::AppConfig::load(path);
+        (c.ai.api_key, c.ai.groq_key)
+    };
+    let expected = ("sk-or-v1-keep".to_string(), "gsk_keep".to_string());
+    for round in 0..2 {
+        let mut h = if round == 0 { harness_with(dir.path(), root.clone(), config.clone()) } else {
+            let (cfg, root) = (cfg.clone(), root.clone());
+            Harness::builder().with_size(egui::vec2(1500.0, 950.0)).build_eframe(move |cc| ThesisApp::with_config(cc, cfg, Some(root)))
+        };
+        h.run_steps(5);
+        assert_eq!(h.state().config.ai, ai, "round {round}: loaded");
+        h.state_mut().config.word_wrap = !h.state().config.word_wrap;
+        h.run_steps(3);
+        assert_eq!(keys(&cfg), expected, "round {round}: saved after a change");
+        h.state_mut().shutdown_for_test();
+        assert_eq!(keys(&cfg), expected, "round {round}: saved on quit");
+    }
+}
+
 /// Without an API key, Ask AI says where to add one.
 #[test]
 fn ask_ai_without_a_key_points_to_settings() {
