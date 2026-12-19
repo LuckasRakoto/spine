@@ -624,6 +624,53 @@ fn whiteboard_ui_flow() {
     h.run_steps(2);
     assert_eq!(crate::whiteboard_view::board_of(ws(&h)).get(note.id).unwrap().bounds(), before, "undo restores the position");
 
+    // Drag the pointer from one screen point to another.
+    fn drag(h: &mut Harness<'static, ThesisApp>, from: egui::Pos2, to: egui::Pos2) {
+        h.hover_at(from);
+        h.run_steps(1);
+        h.drag_at(from);
+        h.run_steps(1);
+        for i in 1..=6 {
+            h.hover_at(from + (to - from) * (i as f32 / 6.0));
+            h.run_steps(1);
+        }
+        h.drop_at(to);
+        h.run_steps(2);
+    }
+    let to_screen = |h: &Harness<'static, ThesisApp>, q: [f32; 2]| {
+        let b = crate::whiteboard_view::board_of(ws(h));
+        canvas.min + egui::vec2(b.pan[0] + q[0] * b.zoom, b.pan[1] + q[1] * b.zoom)
+    };
+
+    // Resize the note from the bottom-right handle of its selection box.
+    h.state_mut().ws.as_mut().unwrap().board_ui.selected = vec![note.id];
+    h.run_steps(2);
+    let corner = to_screen(&h, before.max) + egui::vec2(6.0, 6.0);
+    drag(&mut h, corner, corner + egui::vec2(60.0, 40.0));
+    let resized = crate::whiteboard_view::board_of(ws(&h)).get(note.id).unwrap().bounds();
+    assert_eq!(resized.min, before.min, "the opposite corner stays put");
+    assert!(resized.width() > before.width() + 40.0 && resized.height() > before.height() + 25.0, "note resized: {before:?} -> {resized:?}");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(crate::whiteboard_view::board_of(ws(&h)).get(note.id).unwrap().bounds(), before, "undo restores the size");
+
+    // Dragging over empty space selects what is inside, without panning.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(ws(&h).board_ui.selected.is_empty());
+    let pan = crate::whiteboard_view::board_of(ws(&h)).pan;
+    let (a, z) = (to_screen(&h, before.min) - egui::vec2(20.0, 20.0), to_screen(&h, before.max) + egui::vec2(20.0, 20.0));
+    drag(&mut h, a, z);
+    assert_eq!(ws(&h).board_ui.selected, vec![note.id], "area selection picks the note");
+    assert_eq!(crate::whiteboard_view::board_of(ws(&h)).pan, pan, "dragging empty space doesn't pan");
+
+    // Arrow keys nudge the selection.
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert_eq!(crate::whiteboard_view::board_of(ws(&h)).get(note.id).unwrap().bounds().min[0], before.min[0] + 1.0);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+
     // Pin a paper from the library, then double-click it to open it.
     let paper = ws(&h).library.papers[0].clone();
     h.get_by_label("Paper").click();
@@ -678,14 +725,14 @@ fn whiteboard_screenshots() {
         w.board_from_outline();
         let paper = w.library.papers[0].id;
         let b = w.boards.active_mut().unwrap();
-        b.add([70, 120, 235], ItemKind::Ellipse { rect: BRect::from_points([60.0, 260.0], [300.0, 380.0]), width: 2.0 });
-        b.add(crate::whiteboard_view::INK, ItemKind::Text { pos: [100.0, 300.0], text: "Core argument".into(), size: 22.0 });
+        let ellipse = b.add([70, 120, 235], ItemKind::Ellipse { rect: BRect::from_points([60.0, 260.0], [300.0, 380.0]), width: 2.0 });
+        let text = b.add(crate::whiteboard_view::INK, ItemKind::Text { pos: [100.0, 300.0], text: "Core argument".into(), size: 22.0 });
         b.add([230, 70, 70], ItemKind::Arrow { from: [300.0, 320.0], to: [420.0, 420.0], width: 2.0 });
         b.add(crate::whiteboard_view::INK, ItemKind::Paper { rect: BRect::from_min_size([420.0, 400.0], [240.0, 116.0]), paper_id: paper });
         b.add([60, 180, 100], ItemKind::Stroke { points: (0..40).map(|i| [700.0 + i as f32 * 6.0, 420.0 + (i as f32 * 0.4).sin() * 20.0]).collect(), width: 4.0 });
         b.add([160, 90, 220], ItemKind::Rect { rect: BRect::from_points([690.0, 380.0], [960.0, 470.0]), width: 2.0 });
-        let id = b.items[0].id;
-        w.board_ui.selected = vec![id];
+        // Two items selected: one box with eight resize handles.
+        w.board_ui.selected = vec![ellipse, text];
     }
     step_until(&mut h, Duration::from_millis(300), |_| false);
     h.render().unwrap().save(out.join("whiteboard-dark.png")).unwrap();
