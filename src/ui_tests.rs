@@ -1124,6 +1124,17 @@ fn snippets_from_settings_to_editor() {
     h.run_steps(2);
     let text = editor_text(&h);
     assert!(text.contains("  a+b\n  \\label{eq:sum}\n\\end{equation}"), "{text}");
+    // Shift+Tab goes back a stop, Tab forward again.
+    let selected = |h: &Harness<'static, ThesisApp>| {
+        let d = h.state().ws.as_ref().unwrap().editor.active_doc().unwrap();
+        d.text[d.selection.clone()].to_string()
+    };
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(selected(&h), "a+b");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(selected(&h), "sum");
     // Tab to $0 ends the snippet; then the menu inserts one too.
     h.key_press(egui::Key::Tab);
     h.run_steps(2);
@@ -1774,6 +1785,117 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     h.get_by_label("New chat").click();
     h.run_steps(2);
     assert!(h.state().ws.as_ref().unwrap().assistant.messages.is_empty());
+}
+
+/// Settings > Editor: Tab inserts spaces, as many as chosen; Tab and
+/// Shift+Tab indent and outdent selected lines.
+#[test]
+fn tab_inserts_spaces_when_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("notes.tex"), "one\ntwo\nthree\n").unwrap();
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    let text = |h: &Harness<'static, ThesisApp>| h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().text.clone();
+    let caret = |h: &mut Harness<'static, ThesisApp>, at: std::ops::Range<usize>| {
+        h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(at);
+        h.run_steps(2);
+    };
+
+    // A tab, as before.
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    caret(&mut h, 0..0);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(text(&h), "\tone\ntwo\nthree\n");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(text(&h), "one\ntwo\nthree\n", "Shift+Tab takes it away");
+
+    // Spaces, 4 of them.
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    h.get_by_label("Editor").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Spaces per Tab").is_none(), "only with spaces");
+    h.get_by_label("Inserts spaces").click();
+    h.run_steps(2);
+    assert!(h.state().config.indent_with_spaces);
+    let number = |h: &Harness<'static, ThesisApp>| {
+        let n = h.get_all_by_label("Spaces per Tab").find(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton);
+        n.expect("the number").rect().center()
+    };
+    // Click the number to type one.
+    let at = number(&h);
+    h.event(egui::Event::PointerMoved(at));
+    h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.step();
+    h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("4".into()));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().config.indent_spaces, 4);
+
+    h.get_by_label("Write").click();
+    h.run_steps(3);
+    caret(&mut h, 2..2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(text(&h), "on  e\ntwo\nthree\n", "to the next multiple of 4");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(text(&h), "one\ntwo\nthree\n", "one undo step");
+
+    // The selected lines, all at once; Shift+Tab takes them back.
+    caret(&mut h, 1..9);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(text(&h), "    one\n    two\n    three\n");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(text(&h), "        one\n        two\n        three\n", "the lines are still selected");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(text(&h), "one\ntwo\nthree\n");
+
+    // The guides can be turned off.
+    assert!(h.state().ws.as_ref().unwrap().editor.indent_guides);
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    // (Settings opens where it was left, on Editor.)
+    h.get_by_label("Show indentation guides").click();
+    h.run_steps(2);
+    assert!(!h.state().ws.as_ref().unwrap().editor.indent_guides);
+}
+
+#[test]
+#[ignore = "needs a GPU; writes target/ui-screenshots/indent-guides-*.png"]
+fn indent_guides_screenshots() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-screenshots");
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, theme) in [("dark", crate::theme::ThemeChoice::Dark), ("light", crate::theme::ThemeChoice::Light)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = demo_workspace(dir.path());
+        std::fs::write(
+            root.join("notes.tex"),
+            "\\section{Results}\n\\begin{itemize}\n  \\item The first finding, which is long enough to wrap onto a second row on screen so the guides stop there.\n  \\item A nested list:\n  \\begin{enumerate}\n    \\item one\n\n    \\item two\n    \\begin{equation}\n      E = mc^2\n    \\end{equation}\n  \\end{enumerate}\n\\end{itemize}\n",
+        )
+        .unwrap();
+        let mut h = harness_with_theme(dir.path(), root, theme);
+        h.run_steps(3);
+        let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+        h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+        h.run_steps(3);
+        h.render().unwrap().save(out.join(format!("indent-guides-{name}.png"))).unwrap();
+    }
 }
 
 #[test]

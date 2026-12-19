@@ -34,6 +34,11 @@ pub struct AppConfig {
     pub show_line_numbers: bool,
     /// Typing past the editor's width starts a new line (a real line break).
     pub hard_wrap: bool,
+    /// Tab inserts spaces (`indent_spaces` of them) instead of a tab.
+    pub indent_with_spaces: bool,
+    pub indent_spaces: u8,
+    /// Vertical lines at each level of indentation in the editor.
+    pub indent_guides: bool,
     /// Shortcuts the user changed: command id → bindings ("Cmd+Shift+G").
     /// Commands not listed use their defaults.
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
@@ -56,6 +61,10 @@ impl Default for AppConfig {
             word_wrap: true,
             show_line_numbers: true,
             hard_wrap: false,
+            indent_with_spaces: false,
+            // As in the environments the editor completes.
+            indent_spaces: 2,
+            indent_guides: true,
             keybindings: Default::default(),
             ai: Default::default(),
         }

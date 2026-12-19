@@ -8,7 +8,9 @@ and no services: everything lives in your thesis folder.
   `⌘/` comment toggling, autosave, and completion for `\cite{…}` (from your
   library), `\ref{…}` (from your labels) and `\begin{…}`. In a list, Enter
   starts the next `\item` (Enter on an empty `\item` leaves the list, and
-  `Shift+Enter` is a plain new line).
+  `Shift+Enter` is a plain new line). Indentation guides show which lines go
+  together. Tab inserts a tab, or spaces (1 to 8, in Settings > Editor); with
+  lines selected, Tab indents them all and `Shift+Tab` takes a level away.
 - **Compiler**: uses your local TeX (latexmk → pdflatex/xelatex/lualatex +
   BibTeX/Biber, or Tectonic). Errors and warnings link to the file and line.
   Glossaries and acronyms (the `glossaries` package with `\makeglossaries`)
