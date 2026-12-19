@@ -78,7 +78,7 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Write),
         anchor: Some(Anchor::Preview),
         title: "PDF preview",
-        body: "{key:show-in-pdf} shows the cursor's position in the PDF. ⌘-click anywhere in the PDF to jump to that line in the source.",
+        body: "{key:show-in-pdf} shows the cursor's position in the PDF. Double-click anywhere in the PDF to jump to that line in the source, or double-click a line of the source to find it in the PDF.",
     },
     Step {
         view: Some(View::Library),

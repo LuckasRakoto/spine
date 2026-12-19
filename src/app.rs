@@ -558,20 +558,34 @@ impl WsState {
 
     /// Jump from the editor cursor to the matching place in the PDF.
     pub fn sync_to_pdf(&mut self) {
-        let Some(doc) = self.editor.active_doc() else { return };
+        if self.editor.active_doc().is_some() && !self.forward_sync() {
+            self.toasts.info("No position found — compile first (SyncTeX is generated on compile).");
+        }
+    }
+
+    /// Show the cursor's position in the PDF, without a message when there is
+    /// none (not compiled yet, a file not in the thesis…). False if there is none.
+    pub fn forward_sync(&mut self) -> bool {
+        let Some(doc) = self.editor.active_doc() else { return false };
         let (path, line) = (doc.path.clone(), doc.cursor_line());
         match self.synctex.as_ref().and_then(|s| s.forward(&path, line)) {
             Some((page, _x, y)) => {
                 self.show_preview = true;
                 self.preview.scroll_to(page, y, true);
+                true
             }
-            None => self.toasts.info("No position found — compile first (SyncTeX is generated on compile)."),
+            None => false,
         }
     }
 
     pub fn sync_from_pdf(&mut self, page: usize, x: f32, y: f32) {
         match self.synctex.as_ref().and_then(|s| s.inverse(page, x, y)) {
-            Some((file, line)) => self.open_file(&file, Some(line)),
+            Some((file, line)) => {
+                self.open_file(&file, Some(line));
+                if let Some(i) = self.editor.find_doc(&file) {
+                    self.editor.docs[i].flash = Some((line, Instant::now()));
+                }
+            }
             None => self.toasts.info("No source position found for that spot."),
         }
     }

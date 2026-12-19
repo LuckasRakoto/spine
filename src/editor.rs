@@ -245,6 +245,8 @@ pub struct Document {
     pub snippet: Option<crate::snippets::Session>,
     /// Undo/redo for this file.
     pub history: crate::history::History,
+    /// A 1-based line to highlight briefly (after a jump from the PDF), and since when.
+    pub flash: Option<(usize, Instant)>,
 }
 
 impl Document {
@@ -265,6 +267,7 @@ impl Document {
             completion_dismissed_at: None,
             snippet: None,
             history: crate::history::History::new(&text.replace("\r\n", "\n")),
+            flash: None,
         })
     }
 
@@ -347,6 +350,8 @@ pub struct EditorResponse {
     pub save_requested: bool,
     /// Something to tell the user (unsupported vim command, …).
     pub message: Option<String>,
+    /// A LaTeX line was double-clicked: show the cursor's position in the PDF.
+    pub sync_to_pdf: bool,
 }
 
 pub struct Editor {
@@ -913,6 +918,24 @@ impl Editor {
                 }
             }
 
+            // The line a jump from the PDF landed on, fading out.
+            if let Some((line, t0)) = doc.flash {
+                const FLASH_SECS: f32 = 1.5;
+                let age = t0.elapsed().as_secs_f32();
+                if age > FLASH_SECS {
+                    doc.flash = None;
+                } else {
+                    let start = line_start_byte(&doc.text, line);
+                    let end = doc.text[start..].find('\n').map_or(doc.text.len(), |n| start + n);
+                    let pos = |b: usize| out.galley.pos_from_cursor(CCursor::new(byte_to_char(&doc.text, b))).translate(out.galley_pos.to_vec2());
+                    let (a, b) = (pos(start), pos(end));
+                    let clip = ui.clip_rect();
+                    let rect = egui::Rect::from_min_max(egui::pos2(clip.min.x, a.min.y), egui::pos2(clip.max.x, b.max.y));
+                    let fade = 1.0 - age / FLASH_SECS;
+                    ui.painter().rect_filled(rect, 0.0, ui.visuals().selection.bg_fill.gamma_multiply(0.6 * fade));
+                    ui.ctx().request_repaint();
+                }
+            }
             if let Some(sel) = &pending {
                 let b = byte_to_char(&doc.text, sel.end.min(doc.text.len()));
                 scroll_to = Some(b);
@@ -978,6 +1001,11 @@ impl Editor {
             }
         } else if let Some(b) = scroll_to {
             doc.cursor = char_to_byte(&doc.text, b);
+        }
+        // Double-click still selects the word; in a LaTeX file it also shows
+        // that place in the PDF (like Overleaf). The cursor is on the clicked line by now.
+        if latex && out.response.response.double_clicked() {
+            resp.sync_to_pdf = true;
         }
 
         // Typing past the edge starts a new line (its own undo step).

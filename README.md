@@ -9,8 +9,9 @@ and no services: everything lives in your thesis folder.
   library), `\ref{…}` (from your labels) and `\begin{…}`.
 - **Compiler**: uses your local TeX (latexmk → pdflatex/xelatex/lualatex +
   BibTeX/Biber, or Tectonic). Errors and warnings link to the file and line.
-- **PDF preview** next to the editor, with SyncTeX: `⌘J` jumps from the cursor
-  to the PDF, `⌘`-click in the PDF jumps to the source.
+- **PDF preview** next to the editor, with SyncTeX (like Overleaf):
+  double-click a line of the source to find it in the PDF, and double-click
+  in the PDF to jump to that line of the source. `⌘J` and `⌘`-click do the same.
 - **Paper library**: add papers through a form that follows the BibTeX entry
   type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
   generated automatically.

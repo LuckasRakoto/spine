@@ -77,10 +77,17 @@ fn harness_with_theme(dir: &Path, root: PathBuf, theme: crate::theme::ThemeChoic
 }
 
 fn harness_with(dir: &Path, root: PathBuf, config: crate::config::AppConfig) -> Harness<'static, ThesisApp> {
+    harness_with_step(dir, root, config, 0.25)
+}
+
+/// `step_dt` is the simulated time of one frame (kittest's default is 0.25 s;
+/// double-clicks need less, as kittest runs a frame for each event).
+fn harness_with_step(dir: &Path, root: PathBuf, config: crate::config::AppConfig, step_dt: f32) -> Harness<'static, ThesisApp> {
     let cfg = dir.join("config.json");
     config.save(&cfg).unwrap();
     Harness::builder()
         .with_size(egui::vec2(1500.0, 950.0))
+        .with_step_dt(step_dt)
         .build_eframe(move |cc| ThesisApp::with_config(cc, cfg, Some(root)))
 }
 
@@ -1370,6 +1377,61 @@ fn mouse_click(h: &mut Harness<'static, ThesisApp>, pos: egui::Pos2) {
         h.step();
     }
     h.run_steps(2);
+}
+
+/// Two clicks at `pos` in quick succession. kittest runs a frame for each
+/// event, so the harness needs a short step (see [`harness_with_step`]) for
+/// the four events to fit in egui's 0.3 s double-click window.
+fn mouse_double_click(h: &mut Harness<'static, ThesisApp>, pos: egui::Pos2) {
+    h.hover_at(pos);
+    h.run_steps(2);
+    for pressed in [true, false, true, false] {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    h.step();
+    h.run_steps(2);
+}
+
+/// Like Overleaf: double-click in the PDF jumps to the source line (and
+/// highlights it), double-click on a source line shows it in the PDF.
+#[test]
+fn double_click_syncs_between_source_and_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let config = crate::config::AppConfig { tour_seen: true, ..Default::default() };
+    let mut h = harness_with_step(dir.path(), root.clone(), config, 1.0 / 60.0);
+    h.run_steps(3);
+    let w = h.state().ws.as_ref().unwrap();
+    if crate::compiler::resolve(&w.ws.settings.compile, &w.toolchain).is_err() {
+        return; // no TeX here
+    }
+    assert!(compile_and_wait(&mut h), "compile finished");
+    assert!(step_until(&mut h, Duration::from_secs(10), |a| a.ws.as_ref().is_some_and(|w| w.synctex.is_some() && w.preview.page_count() > 0)));
+    h.run_steps(5);
+
+    // PDF → source: double-click inside the first page of the preview.
+    let preview = h.state().ws.as_ref().unwrap().anchors[&crate::tour::Anchor::Preview];
+    let on_page = egui::pos2(preview.center().x, preview.top() + 260.0);
+    {
+        let doc = h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap();
+        doc.flash = None;
+    }
+    mouse_double_click(&mut h, on_page);
+    let ws = h.state().ws.as_ref().unwrap();
+    let doc = ws.editor.active_doc().unwrap();
+    let (line, _) = doc.flash.expect("the source line is highlighted");
+    assert_eq!(doc.cursor_line(), line, "the cursor is on the line the PDF came from");
+    assert!(ws.toasts.0.is_empty(), "no message");
+
+    // Source → PDF: double-click a word in the file the jump opened.
+    let label = format!("Editor: {}", doc.rel);
+    assert!(ws.preview.flash().is_none());
+    let editor = h.get_by_label(&label).rect();
+    // Let the last click age, or egui counts the next two as a triple-click.
+    h.run_steps(30);
+    mouse_double_click(&mut h, egui::pos2(editor.left() + 70.0, editor.top() + 40.0));
+    let ws = h.state().ws.as_ref().unwrap();
+    assert!(ws.preview.flash().is_some(), "the PDF shows the line");
 }
 
 #[test]

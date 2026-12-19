@@ -246,7 +246,8 @@ enum Drag {
 
 #[derive(Default)]
 pub struct PdfResponse {
-    /// Cmd/Ctrl-click on a page: (page, x, y) in PDF points.
+    /// Cmd/Ctrl-click on a page, or a double-click in the thesis preview:
+    /// (page, x, y) in PDF points.
     pub sync_click: Option<(usize, f32, f32)>,
     /// The annotations of the paper were changed.
     pub annotations_changed: bool,
@@ -350,6 +351,12 @@ impl PdfViewer {
         if flash {
             self.flash = Some((page, y, Instant::now()));
         }
+    }
+
+    /// The forward-search marker being shown: (page, y).
+    #[cfg(test)]
+    pub fn flash(&self) -> Option<(usize, f32)> {
+        self.flash.map(|(page, y, _)| (page, y))
     }
 
     pub fn open_annotation(&mut self, page: usize, id: u64, y: f32) {
@@ -614,6 +621,14 @@ impl PdfViewer {
                         self.editing = None;
                     }
                 }
+            // In the thesis preview (no paper to annotate), a double-click
+            // jumps to the source, like Overleaf.
+            if !annotating
+                && response.double_clicked()
+                && let Some(hit) = pointer.and_then(page_under)
+            {
+                resp.sync_click = Some(hit);
+            }
 
             if response.drag_started()
                 && let Some((page, x, y)) = pointer.and_then(page_under) {
