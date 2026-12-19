@@ -346,6 +346,12 @@ fn ui_screenshots() {
     h.get_by_label("Library").click();
     step_until(&mut h, Duration::from_millis(500), |_| false);
     save(&mut h, "7-library-light");
+    // A paper kept only for reading, selected.
+    let pdf = dir.path().join("graph_neural-networks.pdf");
+    std::fs::write(&pdf, b"%PDF-1.4\n%%EOF\n").unwrap();
+    h.state_mut().ws.as_mut().unwrap().add_pdfs(std::slice::from_ref(&pdf));
+    step_until(&mut h, Duration::from_millis(300), |_| false);
+    save(&mut h, "7b-library-not-in-bib-light");
     h.get_by_label("Write").click();
     step_until(&mut h, Duration::from_millis(500), |_| false);
     save(&mut h, "8-write-light");
@@ -1931,6 +1937,99 @@ fn passages_can_be_added_to_ask_ai() {
     assert!(w.assistant.pinned.is_empty(), "used up by the question");
     let sent: Vec<&str> = w.assistant.messages[0].attachments.iter().map(|a| a.label.as_str()).collect();
     assert_eq!(sent, vec!["notes.tex, line 1", "notes.tex, line 3"]);
+}
+
+/// A file dropped onto the window in a test.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// PDFs dropped onto the window are kept for reading, out of the .bib, until
+/// added there (with the form) or cited; an uncited reference can go back.
+#[test]
+fn pdfs_can_be_kept_for_reading_outside_the_bib() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let downloads = dir.path().join("downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    let pdfs = [downloads.join("deep_reading-notes.pdf"), downloads.join("Graph Survey.pdf")];
+    for p in &pdfs {
+        std::fs::write(p, b"%PDF-1.4\n%%EOF\n").unwrap();
+    }
+    let mut h = harness_with(dir.path(), root.clone(), crate::config::AppConfig { tour_seen: true, ..Default::default() });
+    h.run_steps(3);
+    let before = h.state().ws.as_ref().unwrap().library.papers.len();
+    for p in &pdfs {
+        h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(p.clone())));
+    }
+    h.run_steps(3);
+    let bib = || std::fs::read_to_string(root.join("references.bib")).unwrap_or_default();
+    let paper = |h: &Harness<'static, ThesisApp>, key: &str| h.state().ws.as_ref().unwrap().library.papers.iter().find(|p| p.entry.key == key).cloned().unwrap();
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        assert_eq!(w.view, View::Library);
+        assert_eq!(w.library.papers.len(), before + 2);
+        w.save_library_now();
+    }
+    for key in ["deep", "graph"] {
+        let p = paper(&h, key);
+        assert!(p.floating, "{key} is only for reading");
+        assert!(root.join(p.pdf.as_deref().unwrap()).is_file(), "{key}: the PDF is copied into the thesis");
+        assert!(!bib().contains(&format!("{{{key},")), "{key} isn't in the .bib");
+    }
+    assert!(bib().contains("vaswani2017attention"), "the references still are");
+
+    // The filter shows just them.
+    h.state_mut().ws.as_mut().unwrap().lib_ui.cite_filter = crate::library_view::CiteFilter::NotInBib;
+    h.run_steps(2);
+    h.get_by_label(&format!("2 of {} papers", before + 2));
+    h.get_all_by_label("not in .bib").next().expect("marked in the list");
+
+    // Add one to the .bib with the form.
+    let deep = paper(&h, "deep").id;
+    h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(deep);
+    h.run_steps(2);
+    // (The toast mentions the button too.)
+    h.get_all_by_label_contains("Add to .bib").find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).expect("the button").click();
+    h.run_steps(2);
+    h.get_by_label("Add to the .bib");
+    // Give the form time to open fully before clicking in it.
+    h.run_steps(40);
+    h.get_by_label("💾 Save").click();
+    h.run_steps(2);
+    let w = h.state_mut().ws.as_mut().unwrap();
+    assert!(w.form.is_none(), "saved");
+    assert!(!w.library.get(deep).unwrap().floating);
+    w.save_library_now();
+    assert!(bib().contains("{deep,"), "{}", bib());
+
+    // The other one is cited in the thesis: it goes in the .bib by itself.
+    let intro = root.join("chapters/introduction.tex");
+    let text = std::fs::read_to_string(&intro).unwrap();
+    std::fs::write(&intro, format!("{text}Graphs \\cite{{graph}}.\n")).unwrap();
+    h.state_mut().ws.as_mut().unwrap().request_scan();
+    let cited = step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.library.papers.iter().any(|p| p.entry.key == "graph" && !p.floating)));
+    assert!(cited, "a cited paper joins the .bib");
+    h.state_mut().ws.as_mut().unwrap().save_library_now();
+    assert!(bib().contains("{graph,"));
+
+    // An uncited reference can go back to being only for reading.
+    h.state_mut().ws.as_mut().unwrap().lib_ui.cite_filter = crate::library_view::CiteFilter::All;
+    h.run_steps(2);
+    h.get_by_label("Out of .bib").click();
+    h.run_steps(2);
+    let w = h.state_mut().ws.as_mut().unwrap();
+    assert!(w.library.get(deep).unwrap().floating);
+    w.save_library_now();
+    assert!(!bib().contains("{deep,"));
 }
 
 /// The AI keys (one per provider) survive using the app and starting it again.

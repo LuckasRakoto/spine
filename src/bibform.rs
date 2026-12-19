@@ -25,6 +25,8 @@ pub struct BibForm {
     pub tags_text: String,
     /// PDF to copy into the papers folder on save.
     pub pdf_source: Option<PathBuf>,
+    /// Saving puts a paper kept only for reading in the .bib.
+    pub to_bib: bool,
     paste: String,
     paste_message: Option<String>,
     new_field: String,
@@ -53,6 +55,7 @@ impl BibForm {
             auto_key: true,
             tags_text: String::new(),
             pdf_source: None,
+            to_bib: false,
             paste: String::new(),
             paste_message: None,
             new_field: String::new(),
@@ -61,15 +64,10 @@ impl BibForm {
         }
     }
 
-    /// New paper with a PDF already chosen (e.g. dropped onto the window).
-    pub fn with_pdf(path: PathBuf) -> Self {
-        let mut f = Self::new_paper();
-        if let Some(stem) = path.file_stem() {
-            let guess = stem.to_string_lossy().replace(['_', '-'], " ");
-            f.entry.set("title", guess.trim());
-        }
-        f.pdf_source = Some(path);
-        f
+    /// A paper kept only for reading, to fill in as a reference: saving puts
+    /// it in the .bib. Its key follows the details until edited by hand.
+    pub fn to_bib(paper: &Paper) -> Self {
+        Self { to_bib: true, auto_key: true, ..Self::edit(paper) }
     }
 
     /// New paper pre-filled with a key (e.g. a citation missing from the library).
@@ -129,12 +127,16 @@ impl BibForm {
     pub fn show(&mut self, ctx: &egui::Context, lib: &Library) -> FormResult {
         let mut result = FormResult::Open;
         let title = match self.mode {
+            _ if self.to_bib => "Add to the .bib",
             FormMode::New => "Add paper",
             FormMode::Edit(_) => "Edit reference",
         };
         let modal = egui::Modal::new(egui::Id::unique("bib-form")).show(ctx, |ui| {
             ui.set_width(640.0);
             ui.heading(title);
+            if self.to_bib {
+                ui.weak("Fill in what LaTeX needs to cite it (authors, year, venue…), or paste its BibTeX. Saving puts it in the .bib.");
+            }
             ui.add_space(4.0);
             let max_h = ctx.content_rect().height() * 0.75;
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
@@ -467,9 +469,11 @@ mod tests {
 
     #[test]
     fn constructors() {
-        let f = BibForm::with_pdf(PathBuf::from("/x/attention_is-all.pdf"));
+        let mut lib = Library::default();
+        let id = lib.add_floating(std::path::Path::new("/x/attention_is-all.pdf"));
+        let f = BibForm::to_bib(lib.get(id).unwrap());
+        assert!(f.to_bib && f.auto_key && f.mode == FormMode::Edit(id));
         assert_eq!(f.entry.get("title"), "attention is all");
-        assert!(f.pdf_source.is_some());
         let f = BibForm::with_key("missing2021");
         assert_eq!(f.entry.key, "missing2021");
         assert!(!f.auto_key);
