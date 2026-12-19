@@ -439,7 +439,6 @@ impl WsState {
         let mut delete = None;
         let mut close = false;
         let anim_time = ui.style().animation_time;
-        let p_colors = crate::theme::current(ui);
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, ids.len(), |ui, range| {
             for id in &ids[range] {
@@ -460,7 +459,9 @@ impl WsState {
                     let r = ui.interact(button, egui::Id::unique(("paper-swipe-delete", *id)), egui::Sense::click());
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Delete paper"));
                     let painter = ui.painter().with_clip_rect(clip);
-                    painter.rect_filled(button, 4.0, if r.hovered() { p_colors.error.gamma_multiply(0.85) } else { p_colors.error });
+                    // A deep red in both themes, for white text (Mail's).
+                    let red = Color32::from_rgb(214, 48, 49);
+                    painter.rect_filled(button, 4.0, if r.hovered() { Color32::from_rgb(190, 36, 38) } else { red });
                     if button.width() > 40.0 {
                         painter.text(button.center(), egui::Align2::CENTER_CENTER, "Delete", egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE);
                     }
@@ -998,6 +999,123 @@ impl WsState {
 mod tests {
     use super::*;
     use crate::bibtex::BibEntry;
+
+    mod swipe {
+        use super::super::{RowSwipe, SWIPE_REVEAL, Wheel};
+        use egui::{MouseWheelSource as Source, MouseWheelUnit as Unit, TouchPhase as Phase, pos2, vec2};
+
+        /// Two papers, 1 and 2, one above the other.
+        fn list() -> RowSwipe {
+            RowSwipe {
+                rows: vec![(1, egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 60.0))), (2, egui::Rect::from_min_size(pos2(0.0, 60.0), vec2(300.0, 60.0)))],
+                ..Default::default()
+            }
+        }
+
+        fn ev(phase: Phase, dx: f32, dy: f32, source: Source) -> Wheel {
+            Wheel { delta: vec2(dx, dy), phase, source, unit: Unit::Point }
+        }
+
+        /// Fingers on paper `row` move by `dx` in three steps, then lift.
+        fn swipe(s: &mut RowSwipe, row: u64, dx: f32, t: f64) {
+            let at = Some(pos2(150.0, row as f32 * 60.0 - 30.0));
+            s.input(&[ev(Phase::Start, 0.0, 0.0, Source::Trackpad)], at, t);
+            for i in 0..3 {
+                s.input(&[ev(Phase::Move, dx / 3.0, 0.0, Source::Trackpad)], at, t + 0.01 * (i + 1) as f64);
+                if dx.abs() > 18.0 {
+                    assert!(s.dragging(row).is_some() || i == 0, "follows the fingers");
+                }
+            }
+            s.input(&[ev(Phase::End, 0.0, 0.0, Source::Trackpad)], at, t + 0.05);
+        }
+
+        #[test]
+        fn a_swipe_left_shows_delete_and_right_hides_it() {
+            let mut s = list();
+            let at = Some(pos2(150.0, 30.0));
+            s.input(&[ev(Phase::Start, 0.0, 0.0, Source::Trackpad)], at, 0.0);
+            s.input(&[ev(Phase::Move, -50.0, 2.0, Source::Trackpad)], at, 0.01);
+            assert_eq!(s.dragging(1), Some(-50.0));
+            assert_eq!(s.dragging(2), None);
+            assert!(s.holds_scroll(), "the list doesn't scroll meanwhile");
+            s.input(&[ev(Phase::Move, -500.0, 0.0, Source::Trackpad)], at, 0.02);
+            assert_eq!(s.dragging(1), Some(-SWIPE_REVEAL - 40.0), "only so far");
+            s.input(&[ev(Phase::End, 0.0, 0.0, Source::Trackpad)], at, 0.03);
+            assert_eq!(s.open, Some(1));
+            assert_eq!(s.dragging(1), None);
+            // Its momentum doesn't scroll the list, until it ends.
+            s.input(&[ev(Phase::Start, -20.0, 0.0, Source::Momentum)], at, 0.04);
+            assert!(s.holds_scroll());
+            assert_eq!(s.open, Some(1), "momentum doesn't move the row");
+            s.input(&[ev(Phase::End, 0.0, 0.0, Source::Momentum)], at, 0.2);
+            assert!(!s.holds_scroll());
+
+            swipe(&mut s, 1, 60.0, 1.0);
+            assert_eq!(s.open, None, "swiped back");
+        }
+
+        #[test]
+        fn a_short_swipe_settles_closed() {
+            let mut s = list();
+            swipe(&mut s, 1, -30.0, 0.0);
+            assert_eq!(s.open, None, "less than 40% of the button");
+            swipe(&mut s, 1, -40.0, 1.0);
+            assert_eq!(s.open, Some(1));
+            // A small swipe left on the open paper keeps it open.
+            swipe(&mut s, 1, -10.0, 2.0);
+            assert_eq!(s.open, Some(1));
+        }
+
+        #[test]
+        fn scrolling_the_list_isnt_a_swipe_and_hides_delete() {
+            let mut s = list();
+            swipe(&mut s, 1, -90.0, 0.0);
+            assert_eq!(s.open, Some(1));
+            let at = Some(pos2(150.0, 90.0));
+            s.input(&[ev(Phase::Start, 0.0, 0.0, Source::Trackpad)], at, 1.0);
+            s.input(&[ev(Phase::Move, 3.0, -40.0, Source::Trackpad)], at, 1.01);
+            assert_eq!(s.dragging(2), None);
+            assert!(!s.holds_scroll(), "the list scrolls");
+            assert_eq!(s.open, None);
+            s.input(&[ev(Phase::End, 0.0, 0.0, Source::Trackpad)], at, 1.02);
+            assert!(!s.holds_scroll(), "and its momentum too");
+            // Swiping another paper hides the first one's button.
+            swipe(&mut s, 1, -90.0, 2.0);
+            swipe(&mut s, 2, -90.0, 3.0);
+            assert_eq!(s.open, Some(2));
+            // Not over a paper: nothing to swipe.
+            let below = Some(pos2(150.0, 500.0));
+            s.input(&[ev(Phase::Start, 0.0, 0.0, Source::Trackpad), ev(Phase::Move, -90.0, 0.0, Source::Trackpad)], below, 4.0);
+            assert!(!s.holds_scroll());
+        }
+
+        #[test]
+        fn wheels_dont_swipe_and_touchpads_without_phases_do() {
+            let mut s = list();
+            let at = Some(pos2(150.0, 30.0));
+            for t in 0..3 {
+                s.input(&[Wheel { delta: vec2(-40.0, 0.0), phase: Phase::Move, source: Source::Wheel, unit: Unit::Line }], at, t as f64 * 0.01);
+            }
+            assert_eq!(s.dragging(1), None);
+            assert_eq!(s.open, None);
+            // No phases (some touchpads): it ends when the events stop.
+            for t in 0..3 {
+                s.input(&[ev(Phase::Move, -30.0, 0.0, Source::Unknown)], at, 1.0 + t as f64 * 0.01);
+            }
+            assert_eq!(s.dragging(1), Some(-90.0));
+            assert!(s.waiting());
+            s.input(&[], at, 1.1);
+            assert!(s.dragging(1).is_some(), "still under way");
+            s.input(&[], at, 1.3);
+            assert_eq!(s.open, Some(1));
+            assert!(!s.holds_scroll(), "no momentum to hold back");
+            // A sticky hold never outlives a slow release: it times out.
+            swipe(&mut s, 2, -90.0, 2.0);
+            assert!(s.holds_scroll());
+            s.input(&[], at, 4.0);
+            assert!(!s.holds_scroll());
+        }
+    }
 
     fn lib() -> Library {
         let mut lib = Library::default();

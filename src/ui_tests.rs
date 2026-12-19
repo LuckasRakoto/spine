@@ -1787,6 +1787,77 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     assert!(h.state().ws.as_ref().unwrap().assistant.messages.is_empty());
 }
 
+/// Library: two fingers left on a paper show its Delete button, which asks
+/// before deleting; Esc hides the button again.
+#[test]
+fn swiping_a_paper_left_offers_to_delete_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.get_by_label("Library").click();
+    h.run_steps(3);
+    let swipe = |h: &mut Harness<'static, ThesisApp>, title: &str, dx: f32| {
+        let at = h.get_by_label_contains(title).rect().center();
+        h.event(egui::Event::PointerMoved(at));
+        h.step();
+        let wheel = |phase, dx| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(dx, 0.0),
+            phase,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Default::default(),
+        };
+        h.event(wheel(egui::TouchPhase::Start, 0.0));
+        h.step();
+        for _ in 0..3 {
+            h.event(wheel(egui::TouchPhase::Move, dx / 3.0));
+            h.step();
+        }
+        h.event(wheel(egui::TouchPhase::End, 0.0));
+        h.run_steps(3);
+    };
+    let has = |h: &Harness<'static, ThesisApp>, key: &str| h.state().ws.as_ref().unwrap().library.papers.iter().any(|p| p.entry.key == key);
+
+    assert!(h.query_by_label("Delete paper").is_none());
+    swipe(&mut h, "Deep learning", -90.0);
+    assert_eq!(h.state().ws.as_ref().unwrap().lib_ui.swipe.open, h.state().ws.as_ref().unwrap().library.papers.iter().find(|p| p.entry.key == "lecun2015deep").map(|p| p.id));
+    // Esc hides it.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Delete paper").is_none());
+
+    swipe(&mut h, "Deep learning", -90.0);
+    h.get_by_label("Delete paper").click();
+    h.run_steps(3);
+    h.get_by_label_contains("from the library?");
+    assert!(has(&h, "lecun2015deep"), "not before it's confirmed");
+    h.get_by_label("Delete").click();
+    h.run_steps(3);
+    assert!(!has(&h, "lecun2015deep"));
+    assert!(has(&h, "vaswani2017attention"), "only that one");
+    assert!(h.query_by_label("Delete paper").is_none());
+}
+
+#[test]
+#[ignore = "needs a GPU; writes target/ui-screenshots/library-swipe-*.png"]
+fn library_swipe_screenshots() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-screenshots");
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, theme) in [("dark", crate::theme::ThemeChoice::Dark), ("light", crate::theme::ThemeChoice::Light)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = demo_workspace(dir.path());
+        let mut h = harness_with_theme(dir.path(), root, theme);
+        h.run_steps(3);
+        h.get_by_label("Library").click();
+        h.run_steps(3);
+        let id = h.state().ws.as_ref().unwrap().library.papers.iter().find(|p| p.entry.key == "lecun2015deep").unwrap().id;
+        h.state_mut().ws.as_mut().unwrap().lib_ui.swipe.open = Some(id);
+        h.run_steps(10);
+        h.render().unwrap().save(out.join(format!("library-swipe-{name}.png"))).unwrap();
+    }
+}
+
 /// Settings > Editor: Tab inserts spaces, as many as chosen; Tab and
 /// Shift+Tab indent and outdent selected lines.
 #[test]
