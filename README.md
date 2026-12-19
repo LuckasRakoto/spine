@@ -34,7 +34,12 @@ and no services: everything lives in your thesis folder.
   is CRLF against LF are not listed, so switching between Windows and macOS
   doesn't mark unchanged files as modified.
 - **Whiteboards**: sticky notes, text, shapes, arrows, free drawing and cards
-  for library papers, with undo/redo, zoom and pan. A board can be started
+  for library papers, with undo/redo, zoom and pan. Select anything (drag over
+  empty space to select an area), move it, and resize it from the eight
+  handles of the selection box (Shift keeps the proportions, Alt resizes from
+  the centre); arrows are reshaped by dragging their ends. Arrow keys nudge,
+  right-click to duplicate, delete or bring to front. Pan with the scroll
+  wheel, Space-drag, middle-drag or the hand tool (H). A board can be started
   from the thesis outline. Saved in `.spine/whiteboards.json`.
 - **Snippets** for each thesis: reusable LaTeX with places to fill in
   (`$1`, `${1:default}`, `$0`). Type a trigger and press Tab, or pick one from

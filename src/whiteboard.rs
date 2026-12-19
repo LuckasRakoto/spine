@@ -73,6 +73,96 @@ pub fn dist_to_polyline(p: Point, pts: &[Point]) -> f32 {
 /// Smallest size of resizable items, in board units.
 pub const MIN_SIZE: f32 = 24.0;
 
+/// The eight resize handles around a selection box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handle {
+    NW,
+    N,
+    NE,
+    E,
+    SE,
+    S,
+    SW,
+    W,
+}
+
+impl Handle {
+    pub const ALL: [Handle; 8] = [Handle::NW, Handle::N, Handle::NE, Handle::E, Handle::SE, Handle::S, Handle::SW, Handle::W];
+    pub const CORNERS: [Handle; 4] = [Handle::NW, Handle::NE, Handle::SE, Handle::SW];
+
+    /// Where the handle sits on the box: 0 is the left/top edge, 1 the
+    /// right/bottom edge and 0.5 the middle.
+    pub fn anchor(self) -> [f32; 2] {
+        match self {
+            Handle::NW => [0.0, 0.0],
+            Handle::N => [0.5, 0.0],
+            Handle::NE => [1.0, 0.0],
+            Handle::E => [1.0, 0.5],
+            Handle::SE => [1.0, 1.0],
+            Handle::S => [0.5, 1.0],
+            Handle::SW => [0.0, 1.0],
+            Handle::W => [0.0, 0.5],
+        }
+    }
+
+    pub fn is_corner(self) -> bool {
+        let [x, y] = self.anchor();
+        x != 0.5 && y != 0.5
+    }
+
+    /// The handle's position on `r`.
+    pub fn pos(self, r: &BRect) -> Point {
+        let [ax, ay] = self.anchor();
+        [r.min[0] + ax * r.width(), r.min[1] + ay * r.height()]
+    }
+}
+
+/// The box `start` after dragging its `handle` to `p`, like resizing in a
+/// drawing app. `keep_aspect` keeps the proportions (corner handles only),
+/// `from_center` resizes symmetrically about the centre. A side never
+/// crosses the opposite one: the box stays at least `min` wide and high
+/// (or its starting size, if that was smaller, such as a flat line).
+pub fn resize_box(start: &BRect, handle: Handle, p: Point, keep_aspect: bool, from_center: bool, min: f32) -> BRect {
+    let [ax, ay] = handle.anchor();
+    let (w0, h0) = (start.width(), start.height());
+    let (min_w, min_h) = (min.min(w0), min.min(h0));
+    let c = start.center();
+    // New size along each axis, before keeping the aspect ratio.
+    let size = |a: f32, p: f32, lo: f32, hi: f32, mid: f32, len0: f32, min_len: f32| -> f32 {
+        if a == 0.5 || len0 < 0.01 {
+            len0
+        } else if from_center {
+            (2.0 * (p - mid).abs()).max(min_len)
+        } else if a == 1.0 {
+            (p - lo).max(min_len)
+        } else {
+            (hi - p).max(min_len)
+        }
+    };
+    let mut w = size(ax, p[0], start.min[0], start.max[0], c[0], w0, min_w);
+    let mut h = size(ay, p[1], start.min[1], start.max[1], c[1], h0, min_h);
+    if keep_aspect && handle.is_corner() && w0 > 0.0 && h0 > 0.0 {
+        let s = (w / w0).max(h / h0);
+        w = w0 * s;
+        h = h0 * s;
+    }
+    // Place the box: the opposite side stays put (or the centre does).
+    let place = |a: f32, lo: f32, hi: f32, mid: f32, len: f32| -> (f32, f32) {
+        if a == 0.5 {
+            (lo, hi)
+        } else if from_center {
+            (mid - len / 2.0, mid + len / 2.0)
+        } else if a == 1.0 {
+            (lo, lo + len)
+        } else {
+            (hi - len, hi)
+        }
+    };
+    let (x0, x1) = place(ax, start.min[0], start.max[0], c[0], w);
+    let (y0, y1) = place(ay, start.min[1], start.max[1], c[1], h);
+    BRect { min: [x0, y0], max: [x1, y1] }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemKind {
@@ -96,10 +186,68 @@ pub struct Item {
     pub color: [u8; 3],
     #[serde(flatten)]
     pub kind: ItemKind,
+    /// Size of a text item as last drawn, in board units (not saved).
+    #[serde(skip)]
+    pub measured: Option<[f32; 2]>,
 }
 
 impl Item {
-    /// Approximate bounds; text size is estimated from its length.
+    pub fn new(id: u64, color: [u8; 3], kind: ItemKind) -> Self {
+        Item { id, color, kind, measured: None }
+    }
+
+    /// The box the item is drawn in, without line widths: what a selection
+    /// box surrounds and what resizing scales.
+    pub fn frame(&self) -> BRect {
+        match &self.kind {
+            ItemKind::Stroke { points, .. } => {
+                let first = points.first().copied().unwrap_or_default();
+                points.iter().fold(BRect { min: first, max: first }, |r, p| r.union(&BRect { min: *p, max: *p }))
+            }
+            ItemKind::Rect { rect, .. } | ItemKind::Ellipse { rect, .. } => *rect,
+            ItemKind::Arrow { from, to, .. } => BRect::from_points(*from, *to),
+            _ => self.bounds(),
+        }
+    }
+
+    /// Scale the item from the box `from` to the box `to` (each point keeps
+    /// its relative place). Text grows with the height of the box.
+    pub fn scale(&mut self, from: &BRect, to: &BRect) {
+        let sx = if from.width() > 0.01 { to.width() / from.width() } else { 1.0 };
+        let sy = if from.height() > 0.01 { to.height() / from.height() } else { 1.0 };
+        let map = |p: Point| [to.min[0] + (p[0] - from.min[0]) * sx, to.min[1] + (p[1] - from.min[1]) * sy];
+        match &mut self.kind {
+            ItemKind::Stroke { points, .. } => points.iter_mut().for_each(|p| *p = map(*p)),
+            ItemKind::Note { rect, .. } | ItemKind::Paper { rect, .. } | ItemKind::Rect { rect, .. } | ItemKind::Ellipse { rect, .. } => {
+                *rect = BRect::from_points(map(rect.min), map(rect.max));
+            }
+            ItemKind::Text { pos, size, .. } => {
+                *pos = map(*pos);
+                *size = (*size * sy).clamp(4.0, 400.0);
+                if let Some(m) = &mut self.measured {
+                    *m = [m[0] * sy, m[1] * sy];
+                }
+            }
+            ItemKind::Arrow { from: a, to: b, .. } => {
+                *a = map(*a);
+                *b = map(*b);
+            }
+        }
+    }
+
+    /// Move one end of an arrow (`end`: the head, otherwise the tail).
+    pub fn set_arrow_end(&mut self, end: bool, p: Point) {
+        if let ItemKind::Arrow { from, to, .. } = &mut self.kind {
+            if end {
+                *to = p;
+            } else {
+                *from = p;
+            }
+        }
+    }
+
+    /// Approximate bounds; text size is measured when drawn, or estimated
+    /// from its length.
     pub fn bounds(&self) -> BRect {
         match &self.kind {
             ItemKind::Stroke { points, width } => {
@@ -111,6 +259,10 @@ impl Item {
             }
             ItemKind::Note { rect, .. } | ItemKind::Paper { rect, .. } => *rect,
             ItemKind::Rect { rect, width } | ItemKind::Ellipse { rect, width } => rect.expand(width / 2.0),
+            ItemKind::Text { pos, .. } if self.measured.is_some() => {
+                let m = self.measured.unwrap_or_default();
+                BRect::from_min_size(*pos, [m[0].max(8.0), m[1].max(8.0)])
+            }
             ItemKind::Text { pos, text, size } => {
                 let lines = text.lines().count().max(1) as f32;
                 let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0).max(4) as f32;
@@ -155,18 +307,10 @@ impl Item {
         }
     }
 
-    /// The resizable rectangle, for items that have one.
-    pub fn rect_mut(&mut self) -> Option<&mut BRect> {
-        match &mut self.kind {
-            ItemKind::Note { rect, .. } | ItemKind::Paper { rect, .. } | ItemKind::Rect { rect, .. } | ItemKind::Ellipse { rect, .. } => Some(rect),
+    pub fn text(&self) -> Option<&String> {
+        match &self.kind {
+            ItemKind::Note { text, .. } | ItemKind::Text { text, .. } => Some(text),
             _ => None,
-        }
-    }
-
-    /// Move the bottom-right corner to `corner`, keeping a minimum size.
-    pub fn resize_to(&mut self, corner: Point) {
-        if let Some(r) = self.rect_mut() {
-            r.max = [corner[0].max(r.min[0] + MIN_SIZE), corner[1].max(r.min[1] + MIN_SIZE)];
         }
     }
 
@@ -255,7 +399,7 @@ impl Board {
     pub fn add(&mut self, color: [u8; 3], kind: ItemKind) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.items.push(Item { id, color, kind });
+        self.items.push(Item::new(id, color, kind));
         id
     }
 
@@ -277,9 +421,37 @@ impl Board {
         self.items.iter().rev().find(|i| i.hit(p, tol)).map(|i| i.id)
     }
 
-    /// Ids of items inside the rectangle.
+    /// What a click with the select tool picks: the topmost item under `p`,
+    /// or else the topmost shape whose inside `p` is in, so an empty frame
+    /// can be grabbed anywhere (things drawn inside it still come first).
+    pub fn pick(&self, p: Point, tol: f32) -> Option<u64> {
+        self.hit(p, tol).or_else(|| {
+            self.items
+                .iter()
+                .rev()
+                .find(|i| match &i.kind {
+                    ItemKind::Rect { rect, .. } => rect.contains(p),
+                    ItemKind::Ellipse { rect, .. } => {
+                        let c = rect.center();
+                        let (rx, ry) = ((rect.width() / 2.0).max(1.0), (rect.height() / 2.0).max(1.0));
+                        ((p[0] - c[0]) / rx).powi(2) + ((p[1] - c[1]) / ry).powi(2) <= 1.0
+                    }
+                    _ => false,
+                })
+                .map(|i| i.id)
+        })
+    }
+
+    /// Ids of items entirely inside the rectangle (area selection).
     pub fn in_rect(&self, r: &BRect) -> Vec<u64> {
-        self.items.iter().filter(|i| r.intersects(&i.bounds())).map(|i| i.id).collect()
+        self.items
+            .iter()
+            .filter(|i| {
+                let f = i.frame();
+                r.contains(f.min) && r.contains(f.max)
+            })
+            .map(|i| i.id)
+            .collect()
     }
 
     pub fn bring_to_front(&mut self, id: u64) {
@@ -287,6 +459,18 @@ impl Board {
             let it = self.items.remove(i);
             self.items.push(it);
         }
+    }
+
+    /// Put items behind everything else, keeping their order.
+    pub fn send_to_back(&mut self, ids: &[u64]) {
+        let (mut back, front): (Vec<Item>, Vec<Item>) = std::mem::take(&mut self.items).into_iter().partition(|i| ids.contains(&i.id));
+        back.extend(front);
+        self.items = back;
+    }
+
+    /// The box around the frames of the given items.
+    pub fn frame_of(&self, ids: &[u64]) -> Option<BRect> {
+        self.items.iter().filter(|i| ids.contains(&i.id)).map(Item::frame).reduce(|a, b| a.union(&b))
     }
 
     /// Remove empty leftovers (blank text boxes).
@@ -446,25 +630,72 @@ mod tests {
         // ellipse outline, not its centre
         assert_eq!(b.hit([100.0, 250.0], 4.0), Some(ell));
         assert_eq!(b.hit([50.0, 250.0], 4.0), None);
+        // ...but the select tool can pick empty shapes from inside
+        assert_eq!(b.pick([50.0, 250.0], 4.0), Some(ell));
+        assert_eq!(b.pick([280.0, 80.0], 4.0), Some(frame));
+        assert_eq!(b.pick([240.0, 40.0], 4.0), Some(note));
+        assert_eq!(b.pick([500.0, 500.0], 4.0), None);
     }
 
     #[test]
     fn move_resize_and_bounds() {
-        let mut it = Item { id: 1, color: RED, kind: ItemKind::Note { rect: BRect::from_points([0.0, 0.0], [100.0, 50.0]), text: String::new() } };
+        let mut it = Item::new(1, RED, ItemKind::Note { rect: BRect::from_points([0.0, 0.0], [100.0, 50.0]), text: String::new() });
         it.translate([10.0, 5.0]);
         assert_eq!(it.bounds(), BRect::from_points([10.0, 5.0], [110.0, 55.0]));
-        it.resize_to([0.0, 0.0]);
-        assert_eq!(it.bounds().width(), MIN_SIZE, "never smaller than the minimum");
-        it.resize_to([300.0, 200.0]);
-        assert_eq!(it.bounds().max, [300.0, 200.0]);
+        let from = it.frame();
+        it.scale(&from, &BRect::from_points([10.0, 5.0], [310.0, 105.0]));
+        assert_eq!(it.bounds(), BRect::from_points([10.0, 5.0], [310.0, 105.0]));
 
-        let mut arrow = Item { id: 2, color: RED, kind: ItemKind::Arrow { from: [0.0, 0.0], to: [10.0, 10.0], width: 2.0 } };
+        let mut arrow = Item::new(2, RED, ItemKind::Arrow { from: [0.0, 0.0], to: [10.0, 10.0], width: 2.0 });
         arrow.translate([5.0, 5.0]);
         assert_eq!(arrow.kind, ItemKind::Arrow { from: [5.0, 5.0], to: [15.0, 15.0], width: 2.0 });
-        assert!(arrow.rect_mut().is_none());
-        let text = Item { id: 3, color: RED, kind: ItemKind::Text { pos: [0.0, 0.0], text: "hello\nworld!!".into(), size: 20.0 } };
+        arrow.set_arrow_end(true, [50.0, 5.0]);
+        assert_eq!(arrow.kind, ItemKind::Arrow { from: [5.0, 5.0], to: [50.0, 5.0], width: 2.0 });
+        let text = Item::new(3, RED, ItemKind::Text { pos: [0.0, 0.0], text: "hello\nworld!!".into(), size: 20.0 });
         let b = text.bounds();
         assert!(b.width() > 50.0 && b.height() > 40.0);
+    }
+
+    #[test]
+    fn resize_box_by_handle() {
+        let r = BRect::from_points([0.0, 0.0], [100.0, 50.0]);
+        // corner: the opposite corner stays put
+        assert_eq!(resize_box(&r, Handle::SE, [200.0, 80.0], false, false, MIN_SIZE), BRect::from_points([0.0, 0.0], [200.0, 80.0]));
+        assert_eq!(resize_box(&r, Handle::NW, [-50.0, -10.0], false, false, MIN_SIZE), BRect::from_points([-50.0, -10.0], [100.0, 50.0]));
+        // side: only one axis changes
+        assert_eq!(resize_box(&r, Handle::E, [150.0, 999.0], false, false, MIN_SIZE), BRect::from_points([0.0, 0.0], [150.0, 50.0]));
+        assert_eq!(resize_box(&r, Handle::N, [999.0, 20.0], false, false, MIN_SIZE), BRect::from_points([0.0, 20.0], [100.0, 50.0]));
+        // never past the opposite side
+        assert_eq!(resize_box(&r, Handle::W, [500.0, 0.0], false, false, MIN_SIZE), BRect::from_points([100.0 - MIN_SIZE, 0.0], [100.0, 50.0]));
+        // Shift keeps the proportions
+        let k = resize_box(&r, Handle::SE, [200.0, 60.0], true, false, MIN_SIZE);
+        assert_eq!(k, BRect::from_points([0.0, 0.0], [200.0, 100.0]));
+        // Alt resizes about the centre
+        assert_eq!(resize_box(&r, Handle::E, [110.0, 0.0], false, true, MIN_SIZE), BRect::from_points([-10.0, 0.0], [110.0, 50.0]));
+        // a flat line keeps its zero height
+        let flat = BRect::from_points([0.0, 0.0], [100.0, 0.0]);
+        assert_eq!(resize_box(&flat, Handle::SE, [50.0, 40.0], false, false, MIN_SIZE), BRect::from_points([0.0, 0.0], [50.0, 0.0]));
+    }
+
+    #[test]
+    fn scaling_items_with_their_box() {
+        let from = BRect::from_points([0.0, 0.0], [100.0, 100.0]);
+        let to = BRect::from_points([100.0, 0.0], [300.0, 50.0]);
+        let mut stroke = Item::new(1, RED, ItemKind::Stroke { points: vec![[0.0, 0.0], [50.0, 50.0], [100.0, 100.0]], width: 3.0 });
+        stroke.scale(&from, &to);
+        assert_eq!(stroke.kind, ItemKind::Stroke { points: vec![[100.0, 0.0], [200.0, 25.0], [300.0, 50.0]], width: 3.0 });
+        let mut text = Item::new(2, RED, ItemKind::Text { pos: [0.0, 0.0], text: "hi".into(), size: 20.0 });
+        text.scale(&from, &BRect::from_points([0.0, 0.0], [200.0, 200.0]));
+        assert!(matches!(text.kind, ItemKind::Text { size, .. } if size == 40.0), "text grows with its box");
+        // a horizontal arrow has no height to scale
+        let mut arrow = Item::new(3, RED, ItemKind::Arrow { from: [0.0, 10.0], to: [100.0, 10.0], width: 2.0 });
+        let f = arrow.frame();
+        arrow.scale(&f, &BRect::from_points([0.0, 10.0], [50.0, 10.0]));
+        assert_eq!(arrow.kind, ItemKind::Arrow { from: [0.0, 10.0], to: [50.0, 10.0], width: 2.0 });
+        // measured text bounds win over the estimate
+        let mut t = Item::new(4, RED, ItemKind::Text { pos: [0.0, 0.0], text: "x".into(), size: 20.0 });
+        t.measured = Some([30.0, 24.0]);
+        assert_eq!(t.bounds(), BRect::from_points([0.0, 0.0], [30.0, 24.0]));
     }
 
     #[test]
@@ -509,7 +740,12 @@ mod tests {
         b.add(RED, ItemKind::Text { pos: [0.0, 0.0], text: "  ".into(), size: 18.0 });
         b.prune_empty();
         assert_eq!(b.items.len(), 3);
-        assert_eq!(b.in_rect(&BRect::from_points([60.0, 60.0], [80.0, 80.0])), vec![copies[0]]);
+        // only items entirely inside the area
+        assert!(b.in_rect(&BRect::from_points([60.0, 60.0], [80.0, 80.0])).is_empty());
+        assert_eq!(b.in_rect(&BRect::from_points([15.0, 15.0], [80.0, 80.0])), vec![copies[0]]);
+        b.send_to_back(&[copies[0]]);
+        assert_eq!(b.items[0].id, copies[0]);
+        assert_eq!(b.frame_of(&[x, copies[0]]), Some(BRect::from_points([0.0, 0.0], [70.0, 70.0])));
         assert!(b.content_bounds().unwrap().max == [70.0, 70.0]);
     }
 
