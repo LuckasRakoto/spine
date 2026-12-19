@@ -414,7 +414,9 @@ impl WsState {
             TreeAction::SetMain(rel) => {
                 self.ws.settings.main_file = rel;
                 self.ws.settings.compile_open_file = false;
-                let _ = self.ws.save_settings();
+                if let Err(e) = self.ws.save_settings() {
+                    self.toasts.error(format!("Could not save the thesis settings: {e}"));
+                }
                 self.request_scan();
             }
             TreeAction::OpenExternal(rel) => {

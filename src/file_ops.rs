@@ -68,7 +68,9 @@ pub fn copy_into(src: &Path, dir: &Path) -> Result<PathBuf, String> {
         return Err("A folder can't be copied into itself.".into());
     }
     let dest = free_name(dir, &name_of(src)?);
+    log::info!("copy {} to {}", src.display(), dest.display());
     copy_all(src, &dest).map_err(|e| {
+        log::warn!("copy of {} failed: {e}", src.display());
         let _ = if dest.is_dir() { std::fs::remove_dir_all(&dest) } else { std::fs::remove_file(&dest) };
         format!("Couldn't copy {}: {e}", name_of(src).unwrap_or_default())
     })?;
@@ -88,6 +90,7 @@ pub fn move_into(src: &Path, dir: &Path) -> Result<PathBuf, String> {
     if dest.symlink_metadata().is_ok() {
         return Err(format!("There is already a {name} there."));
     }
+    log::info!("move {} to {}", src.display(), dest.display());
     std::fs::rename(src, &dest).map_err(|e| format!("Couldn't move {name}: {e}"))?;
     Ok(dest)
 }
@@ -105,6 +108,7 @@ pub fn rename(src: &Path, new_name: &str) -> Result<PathBuf, String> {
     if !case_only && dest.symlink_metadata().is_ok() {
         return Err(format!("There is already a {new_name} there."));
     }
+    log::info!("rename {} to {new_name}", src.display());
     std::fs::rename(src, &dest).map_err(|e| format!("Couldn't rename {old}: {e}"))?;
     Ok(dest)
 }
@@ -120,6 +124,7 @@ pub fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if p.symlink_metadata().is_ok() {
         return Err(format!("There is already a {name} there."));
     }
+    log::info!("new folder {}", p.display());
     std::fs::create_dir_all(&p).map_err(|e| format!("Couldn't create {name}: {e}"))?;
     Ok(p)
 }
@@ -139,6 +144,7 @@ pub fn trash(path: &Path) -> Result<(), String> {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
         ctx.set_delete_method(DeleteMethod::NsFileManager);
     }
+    log::info!("move {} to the {}", path.display(), trash_name());
     ctx.delete(path).map_err(|e| format!("Couldn't move {} to the {}: {e}", name_of(path).unwrap_or_default(), trash_name()))
 }
 

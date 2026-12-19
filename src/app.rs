@@ -32,11 +32,19 @@ pub struct Toast {
 pub struct Toasts(pub Vec<Toast>);
 
 impl Toasts {
+    // Every toast is also logged, so the messages the user saw are in the
+    // log next to what led to them.
+    #[track_caller]
     pub fn info(&mut self, s: impl Into<String>) {
-        self.0.push(Toast { text: s.into(), error: false, at: Instant::now() });
+        let text = s.into();
+        log::info!("toast: {text} ({})", std::panic::Location::caller());
+        self.0.push(Toast { text, error: false, at: Instant::now() });
     }
+    #[track_caller]
     pub fn error(&mut self, s: impl Into<String>) {
-        self.0.push(Toast { text: s.into(), error: true, at: Instant::now() });
+        let text = s.into();
+        log::error!("error toast: {text} ({})", std::panic::Location::caller());
+        self.0.push(Toast { text, error: true, at: Instant::now() });
     }
     pub fn show(&mut self, ctx: &egui::Context) {
         self.0.retain(|t| t.at.elapsed() < Duration::from_secs(if t.error { 8 } else { 4 }));
@@ -213,6 +221,11 @@ impl WsState {
             }
         };
         let toolchain = Toolchain::discover(ws.settings.compile.custom_bin_dir.as_deref());
+        match compiler::resolve(&ws.settings.compile, &toolchain) {
+            Ok(p) => log::info!("TeX: {}", p.describe()),
+            Err(_) => log::warn!("TeX: no toolchain found (searched {} folders)", toolchain.dirs.len()),
+        }
+        log::debug!("TeX search folders: {:?}", toolchain.dirs);
         let (boards, boards_error) = WsState::load_boards(&ws);
         let (snippets, snippets_locked) = match crate::snippets::load(&ws.root) {
             Ok(s) => (s, None),
@@ -338,6 +351,7 @@ impl WsState {
             abstract_: plain("abstract"),
         };
         let model = self.ai.model().to_string();
+        log::info!("AI overview for paper {id} with {model} ({})", pdf.display());
         let job = crate::ai::Job::spawn(ctx, move || crate::ai::write_overview(&key, &model, &meta, &pdf));
         self.ai_overview_job = Some((id, job));
     }
@@ -528,7 +542,9 @@ impl WsState {
             if let Some(pdf) = &o.pdf {
                 self.preview.load(pdf);
             }
-            self.synctex = o.synctex.as_deref().and_then(|p| Synctex::load(p).ok());
+            self.synctex = o.synctex.as_deref().and_then(|p| {
+                Synctex::load(p).inspect_err(|e| log::warn!("could not read SyncTeX data {}: {e}", p.display())).ok()
+            });
             self.compile_log.push(format!("— finished in {:.1}s —", o.duration.as_secs_f32()));
             let errors = o.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
             if !o.cancelled && (errors > 0 || o.pdf.is_none()) {
@@ -579,6 +595,7 @@ impl WsState {
         if secs > 0 {
             let due = self.editor.docs.iter().any(|d| d.dirty && d.last_edit.is_some_and(|t| now - t > Duration::from_secs(secs as u64)));
             if due {
+                log::debug!("autosave");
                 for e in self.editor.save_all() {
                     self.toasts.error(e);
                 }
@@ -858,6 +875,7 @@ impl WsState {
     fn export_pdf(&mut self, pdf: &Path) {
         let name = format!("{}.pdf", self.ws.name());
         let Some(dest) = rfd::FileDialog::new().set_title("Export PDF").set_file_name(&name).add_filter("PDF", &["pdf"]).save_file() else { return };
+        log::info!("export {} to {}", pdf.display(), dest.display());
         match std::fs::copy(pdf, &dest) {
             Ok(_) => self.toasts.info(format!("Exported {}", crate::new_thesis::pretty_path(&dest))),
             Err(e) => self.toasts.error(format!("Export failed: {e}")),
@@ -1205,6 +1223,7 @@ impl ThesisApp {
         {
             return; // already open
         }
+        log::info!("opening thesis {}", path.display());
         match Workspace::open(path) {
             Ok(ws) => self.show_workspace(ctx, ws),
             Err(e) => self.toasts.error(e),
@@ -1213,6 +1232,7 @@ impl ThesisApp {
 
     fn show_workspace(&mut self, ctx: &egui::Context, ws: Workspace) {
         self.close_workspace(ctx);
+        log::info!("thesis open: {} (main file {})", ws.root.display(), ws.settings.main_file);
         self.config.push_recent(&ws.root);
         self.save_config();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Spine", ws.name())));
@@ -1224,6 +1244,7 @@ impl ThesisApp {
 
     fn close_workspace(&mut self, ctx: &egui::Context) {
         let Some(mut ws) = self.ws.take() else { return };
+        log::info!("closing thesis {}", ws.ws.root.display());
         self.prefs = std::mem::take(&mut ws.prefs);
         ws.save_all();
         ws.cancel_compile();
@@ -1454,10 +1475,13 @@ impl ThesisApp {
     }
 
     fn shutdown(&mut self) {
+        log::info!("shutting down");
         if let Some(ws) = &mut self.ws {
             ws.cancel_compile();
             ws.save_library_now();
-            let _ = ws.ws.save_settings();
+            if let Err(e) = ws.ws.save_settings() {
+                log::error!("could not save the thesis settings: {e}");
+            }
         }
         self.save_config();
     }

@@ -454,6 +454,8 @@ impl PrefsUi {
         }
         self.updates_section(ui);
         ui.add_space(16.0);
+        Self::logs_section(ui);
+        ui.add_space(16.0);
         self.command_section(ui);
         ui.add_space(16.0);
         ui.label(egui::RichText::new("Good to know").strong());
@@ -466,12 +468,14 @@ impl PrefsUi {
             ui.label(format!("•  {tip}"));
         }
         ui.add_space(16.0);
-        ui.label(egui::RichText::new("Where settings are stored").strong());
+        ui.label(egui::RichText::new("Where settings and logs are stored").strong());
         let global = crate::config::active_path(ui.ctx());
         let mut rows = vec![("All theses (appearance, editor, shortcuts, vim, autosave, AI key)", global.clone(), global.parent().map(std::path::Path::to_path_buf))];
         if let Some(local) = thesis {
             rows.push(("This thesis (files, compiler, snippets, library, whiteboards)", local.to_path_buf(), Some(local.to_path_buf())));
         }
+        let log_dir = global.parent().map(|d| d.join("logs")).unwrap_or_else(crate::logging::log_dir);
+        rows.push(("Diagnostic log (attach it when you report a bug)", log_dir.join(crate::logging::FILE_NAME), Some(log_dir)));
         egui::Grid::new("settings-paths").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
             for (what, path, open) in rows {
                 ui.label(what);
@@ -485,6 +489,24 @@ impl PrefsUi {
             }
         });
         tour
+    }
+
+    /// Settings > Help > Logs: a button to the folder with the diagnostic
+    /// log, to send along with a bug report.
+    fn logs_section(ui: &mut egui::Ui) {
+        let p = theme::current(ui);
+        ui.label(egui::RichText::new("Logs").strong());
+        ui.label(egui::RichText::new("Spine keeps a log of what it does. If something goes wrong, send spine.log from this folder along with your report.").color(p.muted));
+        ui.add_space(6.0);
+        let global = crate::config::active_path(ui.ctx());
+        let dir = global.parent().map(|d| d.join("logs")).unwrap_or_else(crate::logging::log_dir);
+        if ui.button("Open log folder").clicked() {
+            // The folder exists once the app has logged anything; make sure.
+            let _ = std::fs::create_dir_all(&dir);
+            if let Err(e) = crate::fsutil::open_external(&dir) {
+                log::warn!("could not open the log folder: {e}");
+            }
+        }
     }
 
     /// Settings with no thesis open (from the welcome screen): the tabs

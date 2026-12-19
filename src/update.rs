@@ -144,16 +144,24 @@ fn get(path: &str, timeout_secs: u64) -> Result<ureq::Body, String> {
             ureq::Error::StatusCode(404) => "The update server has no release yet.".to_string(),
             ureq::Error::StatusCode(401) => "The update server didn't accept this build's token.".to_string(),
             e => format!("Couldn't reach the update server. Check the internet connection. ({e})"),
-        })?;
+        })
+        .inspect_err(|e| log::warn!("update server, GET {path}: {e}"))?;
     Ok(resp.into_body())
 }
 
 /// Ask the server for a version newer than this one.
 pub fn check() -> Result<Option<Update>, String> {
+    log::info!("checking for updates (this is {CURRENT})");
     let json = get("latest.json", 20)?.with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())?;
     let sig = get("latest.json.minisig", 20)?.read_to_string().map_err(|e| e.to_string())?;
-    let m = verified_manifest(&json, &sig, PUBLIC_KEY)?;
-    update_for(m, CURRENT)
+    let m = verified_manifest(&json, &sig, PUBLIC_KEY).inspect_err(|e| log::warn!("update manifest rejected: {e}"))?;
+    let r = update_for(m, CURRENT);
+    match &r {
+        Ok(Some(u)) => log::info!("update available: {}", u.version),
+        Ok(None) => log::info!("Spine is up to date"),
+        Err(e) => log::warn!("no usable update: {e}"),
+    }
+    r
 }
 
 fn update_for(m: Manifest, current: &str) -> Result<Option<Update>, String> {
@@ -335,7 +343,11 @@ pub fn relaunch(target: &Target) -> Result<(), String> {
         }
         Target::Exe(p) => std::process::Command::new(p),
     };
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Couldn't start the new version: {e}"))
+    log::info!("starting the new version: {target:?}");
+    cmd.spawn().map(|_| ()).map_err(|e| {
+        log::error!("could not start the new version: {e}");
+        format!("Couldn't start the new version: {e}")
+    })
 }
 
 /// Remove what an update left behind (the previous version). Called at start.
@@ -401,7 +413,12 @@ impl UpdateUi {
                     std::thread::sleep(Duration::from_millis(250));
                 }
             });
+            log::info!("installing update {} into {:?}", update.version, target);
             let r = install(&update, &target, &progress);
+            match &r {
+                Ok(_) => log::info!("update {} installed", update.version),
+                Err(e) => log::error!("update {} failed: {e}", update.version),
+            }
             done.store(true, std::sync::atomic::Ordering::Relaxed);
             r
         }));

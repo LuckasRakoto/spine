@@ -289,6 +289,7 @@ impl Library {
                     serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
                 let max = lib.papers.iter().map(|p| p.id).max().unwrap_or(0);
                 lib.next_id = lib.next_id.max(max + 1);
+                log::info!("library: {} papers from {}", lib.papers.len(), path.display());
                 Ok(lib)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Library::default()),
@@ -427,6 +428,15 @@ impl Library {
                 summary.added += 1;
             }
         }
+        log::info!(
+            "BibTeX import: {} added, {} already in the library, {} could not be parsed",
+            summary.added,
+            summary.skipped_duplicates.len(),
+            summary.errors.len()
+        );
+        for e in &summary.errors {
+            log::warn!("BibTeX import: {e}");
+        }
         summary
     }
 }
@@ -489,6 +499,7 @@ pub fn import_pdf(root: &Path, papers_dir: &Path, key: &str, src: &Path) -> Resu
         dest = papers_dir.join(format!("{stem}-{n}.pdf"));
         n += 1;
     }
+    log::info!("import PDF {} as {}", src.display(), dest.display());
     std::fs::copy(src, &dest).map_err(|e| format!("copying {}: {e}", src.display()))?;
     // Compare canonical paths: on macOS /var is a symlink to /private/var.
     let dest_norm = crate::fsutil::canonicalize(&dest).unwrap_or(dest);

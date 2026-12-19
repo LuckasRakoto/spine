@@ -375,13 +375,29 @@ impl Git {
 
     /// Run git and return stdout, or stderr as the error.
     pub fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = self.command(args).output().map_err(|e| format!("could not run git: {e}"))?;
+        let start = std::time::Instant::now();
+        let out = self.command(args).output().map_err(|e| {
+            log::error!("could not run {} {}: {e}", self.bin.display(), crate::logging::redact_args(args));
+            format!("could not run git: {e}")
+        })?;
+        let took = start.elapsed();
         if out.status.success() {
+            log::debug!("git {} ({} ms, in {})", crate::logging::redact_args(args), took.as_millis(), self.dir.display());
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let err = if err.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_string() } else { err };
-            Err(if err.is_empty() { format!("git {} failed", args.first().unwrap_or(&"")) } else { err })
+            let err = if err.is_empty() { format!("git {} failed", args.first().unwrap_or(&"")) } else { err };
+            // Probes such as rev-parse fail on purpose outside a repository.
+            log::debug!(
+                "git {} failed with {} ({} ms, in {}): {}",
+                crate::logging::redact_args(args),
+                out.status,
+                took.as_millis(),
+                self.dir.display(),
+                crate::logging::redact_url(&err)
+            );
+            Err(err)
         }
     }
 
@@ -412,6 +428,7 @@ impl Git {
     /// removed, as it is when the clone fails.
     pub fn clone_repo(bin: &Path, url: &str, dest: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<(), String> {
         let existed = dest.exists();
+        log::info!("git clone {} into {}", crate::logging::redact_url(url.trim()), dest.display());
         let parent = dest.parent().ok_or("No folder to clone into")?;
         let mut cmd = Git::new(bin.to_path_buf(), parent.to_path_buf()).command(&["clone", "--", url.trim()]);
         cmd.arg(dest).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
@@ -443,9 +460,18 @@ impl Git {
             let _ = std::fs::remove_dir_all(dest);
         }
         match status {
-            None => Err("Cancelled.".into()),
-            Some(_) if ok => Ok(()),
-            Some(_) => Err(explain_clone_error(err.trim())),
+            None => {
+                log::info!("git clone cancelled");
+                Err("Cancelled.".into())
+            }
+            Some(_) if ok => {
+                log::info!("git clone finished");
+                Ok(())
+            }
+            Some(s) => {
+                log::warn!("git clone failed with {s}: {}", crate::logging::redact_url(err.trim()));
+                Err(explain_clone_error(err.trim()))
+            }
         }
     }
 
@@ -768,12 +794,21 @@ impl GitState {
     pub fn new(workspace: &Path) -> Self {
         let bin = find_git();
         let repo = bin.clone().and_then(|b| Git::open(b, workspace));
+        match (&bin, &repo) {
+            (None, _) => log::info!("source control: git not found"),
+            (Some(b), None) => log::info!("source control: {} (the thesis is not a repository)", b.display()),
+            (Some(b), Some(r)) => log::info!("source control: {} in {}", b.display(), r.dir.display()),
+        }
         // So that git in a terminal merges .spine files too, not only Pull.
         if let Some(g) = repo.clone() {
             std::thread::spawn(move || {
-                let _ = g.ensure_gitattributes();
-                if let Some(exe) = merge_driver_exe() {
-                    let _ = g.install_merge_driver(&exe);
+                if let Err(e) = g.ensure_gitattributes() {
+                    log::warn!("could not write .gitattributes: {e}");
+                }
+                if let Some(exe) = merge_driver_exe()
+                    && let Err(e) = g.install_merge_driver(&exe)
+                {
+                    log::warn!("could not install the .spine merge driver: {e}");
                 }
             });
         }
@@ -837,8 +872,14 @@ impl GitState {
         self.busy.push(what.clone());
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        log::info!("git: {what} started");
         std::thread::spawn(move || {
+            let start = Instant::now();
             let result = f(&repo);
+            match &result {
+                Ok(_) => log::info!("git: {what} finished in {} ms", start.elapsed().as_millis()),
+                Err(e) => log::warn!("git: {what} failed after {} ms: {}", start.elapsed().as_millis(), crate::logging::redact_url(e)),
+            }
             let _ = tx.send(Event::Done { what, result });
             ctx.request_repaint();
         });
@@ -861,8 +902,13 @@ impl GitState {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.busy.push("Initialize".into());
+        log::info!("git: initializing a repository in {}", dir.display());
         std::thread::spawn(move || {
-            let _ = tx.send(Event::Initialized(Git::init(bin, &dir)));
+            let r = Git::init(bin, &dir);
+            if let Err(e) = &r {
+                log::warn!("git: could not initialize the repository: {e}");
+            }
+            let _ = tx.send(Event::Initialized(r));
             ctx.request_repaint();
         });
     }
@@ -879,7 +925,12 @@ impl GitState {
                             self.status = Some(s);
                             self.last_error = None;
                         }
-                        Err(e) => self.last_error = Some(e),
+                        Err(e) => {
+                            if self.last_error.as_ref() != Some(&e) {
+                                log::warn!("git status failed: {}", crate::logging::redact_url(&e));
+                            }
+                            self.last_error = Some(e);
+                        }
                     }
                     self.log = log;
                     self.remotes = remotes;
