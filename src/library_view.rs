@@ -74,6 +74,127 @@ pub struct LibraryUi {
     pub new_tag: String,
     pub hide_reader_notes: bool,
     reader_loaded: Option<(u64, String)>,
+    pub swipe: RowSwipe,
+}
+
+/// How far a paper slides left to show its Delete button.
+pub const SWIPE_REVEAL: f32 = 84.0;
+
+/// Swiping left on a paper with two fingers on a trackpad shows its Delete
+/// button, as in Mail; swiping right, scrolling the list, Esc or a click
+/// elsewhere hides it again. The row follows the fingers and, when they
+/// lift, settles open (past 40% of the button) or closed.
+#[derive(Default)]
+pub struct RowSwipe {
+    /// The paper whose Delete button shows.
+    pub open: Option<u64>,
+    gesture: Option<Gesture>,
+    /// A sideways swipe just ended: its momentum mustn't scroll the list,
+    /// until the momentum ends, something else scrolls, or this time.
+    swallow_momentum_until: Option<f64>,
+    now: f64,
+    /// Where each paper was drawn last frame, to find the one under the fingers.
+    rows: Vec<(u64, egui::Rect)>,
+}
+
+struct Gesture {
+    row: Option<u64>,
+    moved: egui::Vec2,
+    /// Decided after a few points: sideways swipes slide the row, the rest
+    /// scroll the list.
+    sideways: Option<bool>,
+    from_open: bool,
+    /// Started with a Start phase, so it ends with an End; without phases
+    /// (some touchpads) it ends when the events stop.
+    phased: bool,
+    last: f64,
+}
+
+/// One scroll event, as the swipe needs it.
+#[derive(Clone, Copy)]
+pub struct Wheel {
+    pub delta: egui::Vec2,
+    pub phase: egui::TouchPhase,
+    pub source: egui::MouseWheelSource,
+    pub unit: egui::MouseWheelUnit,
+}
+
+impl RowSwipe {
+    fn drag(g: &Gesture) -> f32 {
+        let base = if g.from_open { -SWIPE_REVEAL } else { 0.0 };
+        (base + g.moved.x).clamp(-SWIPE_REVEAL - 40.0, 0.0)
+    }
+
+    /// How far `row` is slid left while the fingers are on it.
+    pub fn dragging(&self, row: u64) -> Option<f32> {
+        let g = self.gesture.as_ref()?;
+        (g.row == Some(row) && g.sideways == Some(true)).then(|| Self::drag(g))
+    }
+
+    /// Whether the list mustn't scroll this frame.
+    pub fn holds_scroll(&self) -> bool {
+        self.swallow_momentum_until.is_some_and(|t| self.now < t) || self.gesture.as_ref().is_some_and(|g| g.sideways == Some(true))
+    }
+
+    /// This frame's scroll events, with the pointer where it is.
+    pub fn input(&mut self, events: &[Wheel], pointer: Option<egui::Pos2>, now: f64) {
+        use egui::{MouseWheelSource as Source, TouchPhase as Phase};
+        self.now = now;
+        for e in events {
+            match e.source {
+                Source::Momentum => {
+                    if e.phase == Phase::End {
+                        self.swallow_momentum_until = None;
+                    }
+                    continue;
+                }
+                Source::Wheel => {
+                    self.swallow_momentum_until = None;
+                    continue;
+                }
+                Source::Trackpad => {}
+                Source::Unknown if e.unit != egui::MouseWheelUnit::Point => continue,
+                Source::Unknown => {}
+            }
+            if e.phase == Phase::Start || self.gesture.is_none() {
+                self.end();
+                let row = pointer.and_then(|p| self.rows.iter().find(|(_, r)| r.contains(p)).map(|(id, _)| *id));
+                self.swallow_momentum_until = None;
+                self.gesture = Some(Gesture { row, moved: egui::Vec2::ZERO, sideways: None, from_open: row.is_some() && row == self.open, phased: e.phase == Phase::Start, last: now });
+            }
+            let Some(g) = self.gesture.as_mut() else { continue };
+            g.last = now;
+            g.moved += e.delta;
+            if g.sideways.is_none() && g.moved.length() > 6.0 {
+                let sideways = g.row.is_some() && g.moved.x.abs() > g.moved.y.abs() * 1.5;
+                g.sideways = Some(sideways);
+                // Scrolling the list, or swiping another paper, closes the open one.
+                if !sideways || self.open != g.row {
+                    self.open = None;
+                }
+            }
+            if matches!(e.phase, Phase::End | Phase::Cancel) {
+                self.end();
+            }
+        }
+        if self.gesture.as_ref().is_some_and(|g| !g.phased && now - g.last > 0.15) {
+            self.end();
+        }
+    }
+
+    /// A swipe without phases is still under way (to check again soon).
+    pub fn waiting(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| !g.phased)
+    }
+
+    fn end(&mut self) {
+        if let Some(g) = self.gesture.take()
+            && g.sideways == Some(true)
+        {
+            self.open = if Self::drag(&g) < -SWIPE_REVEAL * 0.4 { g.row } else { None };
+            self.swallow_momentum_until = g.phased.then_some(self.now + 1.5);
+        }
+    }
 }
 
 /// Filter and sort papers; returns ids in display order.
@@ -283,23 +404,83 @@ impl WsState {
         let mut select = None;
         // Until the first scan, nothing is known to be cited.
         let scanned = !self.scan.files.is_empty();
+
+        // Swipe left on a paper (two fingers on a trackpad) for its Delete button.
+        let (wheel, pointer, now, pressed_at) = ui.input(|i| {
+            let wheel: Vec<Wheel> = i
+                .events
+                .iter()
+                .filter_map(|e| match *e {
+                    egui::Event::MouseWheel { unit, delta, phase, source, .. } => Some(Wheel { delta, phase, source, unit }),
+                    _ => None,
+                })
+                .collect();
+            (wheel, i.pointer.latest_pos(), i.time, i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten())
+        });
+        let swipe = &mut self.lib_ui.swipe;
+        swipe.input(&wheel, pointer, now);
+        if swipe.holds_scroll() {
+            ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        }
+        if swipe.waiting() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(160));
+        }
+        // Esc or a click anywhere else hides the Delete button.
+        if let Some(open) = swipe.open {
+            let open_rect = swipe.rows.iter().find(|(id, _)| *id == open).map(|(_, r)| *r);
+            let elsewhere = pressed_at.is_some_and(|p| !open_rect.is_some_and(|r| r.contains(p)));
+            if elsewhere || ui.input(|i| i.key_pressed(egui::Key::Escape)) || !ids.contains(&open) {
+                swipe.open = None;
+            }
+        }
+        let open = swipe.open;
+        let dragging: Option<(u64, f32)> = ids.iter().find_map(|id| swipe.dragging(*id).map(|d| (*id, d)));
+        let mut rows = Vec::new();
+        let mut delete = None;
+        let mut close = false;
+        let anim_time = ui.style().animation_time;
+        let p_colors = crate::theme::current(ui);
+
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, ids.len(), |ui, range| {
             for id in &ids[range] {
                 let Some(p) = self.library.get(*id) else { continue };
                 let selected = self.lib_ui.selected == Some(*id);
                 let cites = self.cite_count(&p.entry.key);
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h - row_gap), egui::Sense::click());
+                let clip = rect.intersect(ui.clip_rect());
+                rows.push((*id, clip));
+                // Follows the fingers while swiping, then settles.
+                let anim = egui::Id::unique(("paper-swipe", *id));
+                let offset = match dragging {
+                    Some((d_id, d)) if d_id == *id => ui.ctx().animate_value_with_time(anim, d, 0.0),
+                    _ => ui.ctx().animate_value_with_time(anim, if open == Some(*id) { -SWIPE_REVEAL } else { 0.0 }, anim_time),
+                };
+                if offset < -0.5 {
+                    let button = egui::Rect::from_min_max(egui::pos2(rect.right() + offset, rect.top()), rect.max);
+                    let r = ui.interact(button, egui::Id::unique(("paper-swipe-delete", *id)), egui::Sense::click());
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Delete paper"));
+                    let painter = ui.painter().with_clip_rect(clip);
+                    painter.rect_filled(button, 4.0, if r.hovered() { p_colors.error.gamma_multiply(0.85) } else { p_colors.error });
+                    if button.width() > 40.0 {
+                        painter.text(button.center(), egui::Align2::CENTER_CENTER, "Delete", egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE);
+                    }
+                    if r.clicked() {
+                        delete = Some(*id);
+                    }
+                }
+                let rect = rect.translate(egui::vec2(offset, 0.0));
+                let painter = ui.painter().with_clip_rect(clip);
                 if selected {
-                    ui.painter().rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+                    painter.rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
                 } else if resp.hovered() {
-                    ui.painter().rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    painter.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
                 }
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(pad)));
                 // Lines are plain labels: drop the theme's tall widget height so
                 // each line is only as tall as its text, and never paint outside the box.
                 child.spacing_mut().interact_size.y = 0.0;
                 child.spacing_mut().item_spacing.y = line_gap;
-                child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                child.set_clip_rect(clip);
                 child.horizontal(|ui| {
                     ui.colored_label(status_color(p.status), "⚫").on_hover_text(p.status.label());
                     let title: String = p.entry.display_title().chars().take(70).collect();
@@ -333,11 +514,31 @@ impl WsState {
                             .on_hover_text("In the library but not cited anywhere in the thesis yet");
                     }
                 });
+                // A click on a paper showing its Delete button only hides it.
                 if resp.clicked() {
-                    select = Some(*id);
+                    if open == Some(*id) {
+                        close = true;
+                    } else {
+                        select = Some(*id);
+                    }
                 }
+                resp.context_menu(|ui| {
+                    if ui.button("Delete…").clicked() {
+                        delete = Some(*id);
+                        ui.close();
+                    }
+                });
             }
         });
+        let swipe = &mut self.lib_ui.swipe;
+        swipe.rows = rows;
+        if close {
+            swipe.open = None;
+        }
+        if let Some(id) = delete {
+            swipe.open = None;
+            self.lib_ui.confirm_delete = Some(id);
+        }
         if let Some(id) = select {
             self.lib_ui.selected = Some(id);
         }
