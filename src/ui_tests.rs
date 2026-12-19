@@ -1138,7 +1138,7 @@ fn ai_overview_button_states() {
     let config = crate::config::AppConfig {
         theme: crate::theme::ThemeChoice::Dark,
         tour_seen: true,
-        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into() },
+        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into(), ..Default::default() },
         ..Default::default()
     };
     let mut h = harness_with(dir.path(), root, config);
@@ -1584,7 +1584,7 @@ fn new_thesis_can_be_cloned_from_git() {
 
 /// Stands in for the AI in tests: checks the selection was sent and
 /// answers with a correction in a code block.
-fn fake_ask(_key: &str, body: &serde_json::Value) -> Result<(String, String), String> {
+fn fake_ask(_access: &crate::ai::Access, body: &serde_json::Value) -> Result<(String, String), String> {
     let last = body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
     if !last.starts_with("Fix the grammar") || !last.contains("<<<\nTheir are two results.\n>>>") {
         return Err(format!("unexpected question: {last:?}"));
@@ -1600,7 +1600,7 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     std::fs::write(root.join("notes.tex"), "Intro.\nTheir are two results.\nEnd.\n").unwrap();
     let config = crate::config::AppConfig {
         tour_seen: true,
-        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into() },
+        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into(), ..Default::default() },
         ..Default::default()
     };
     let mut h = harness_with(dir.path(), root, config);
@@ -1653,7 +1653,7 @@ fn ask_ai_screenshots() {
         let config = crate::config::AppConfig {
             theme,
             tour_seen: true,
-            ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into() },
+            ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into(), ..Default::default() },
             ..Default::default()
         };
         let mut h = harness_with(dir.path(), root, config);
@@ -1677,7 +1677,55 @@ fn ask_ai_screenshots() {
         w.assistant.input = "And how do I add a footnote?".into();
         h.run_steps(4);
         h.render().unwrap().save(out.join(format!("ask-ai-{name}.png"))).unwrap();
+
+        // Settings > AI with Groq chosen.
+        h.state_mut().config.ai.provider = crate::ai::Provider::Groq;
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.view = View::Settings;
+        w.prefs.tab = crate::settings_view::SettingsTab::Ai;
+        h.run_steps(4);
+        h.render().unwrap().save(out.join(format!("settings-ai-groq-{name}.png"))).unwrap();
     }
+}
+
+/// Settings > AI switches between OpenRouter and Groq, each with its own key;
+/// Ask AI then says where questions go.
+#[test]
+fn groq_can_be_chosen_in_settings() {
+    if std::env::var(crate::ai::GROQ_KEY_ENV).is_ok() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let config = crate::config::AppConfig {
+        tour_seen: true,
+        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.view = View::Settings;
+        w.prefs.tab = crate::settings_view::SettingsTab::Ai;
+    }
+    h.run_steps(2);
+    h.get_by_label("OpenRouter API key");
+    h.get_by_label("Groq").click();
+    h.run_steps(2);
+    assert_eq!(h.state().config.ai.provider, crate::ai::Provider::Groq);
+    h.get_by_label("Groq API key");
+    h.get_by_label_contains("Create a free key at console.groq.com");
+    assert!(h.state().ws.as_ref().unwrap().ai.key().is_none(), "the OpenRouter key isn't used for Groq");
+
+    h.state_mut().config.ai.groq_key = "gsk_test".into();
+    h.run_steps(2);
+    let w = h.state_mut().ws.as_mut().unwrap();
+    assert_eq!(w.ai.access(), Some(crate::ai::Access { provider: crate::ai::Provider::Groq, key: "gsk_test".into() }), "the thesis follows the preference");
+    w.view = View::Write;
+    w.set_assistant_shown(true);
+    h.run_steps(3);
+    h.get_by_label(&format!("Sent to Groq ({}) only when you press Send.", crate::ai::GROQ_DEFAULT_MODEL));
 }
 
 /// Without an API key, Ask AI says where to add one.

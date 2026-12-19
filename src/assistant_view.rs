@@ -37,7 +37,8 @@ impl WsState {
         let mut action: Option<Action> = None;
         let attach_text = self.editor.active_doc().and_then(|d| crate::assistant::text_attachment(&d.rel, &d.text, d.selection.clone()));
         let attach_errors = self.last_outcome.as_ref().and_then(|o| crate::assistant::errors_attachment(&o.diagnostics));
-        let key = self.ai.key();
+        let access = self.ai.access();
+        let provider = self.ai.provider.name();
         let model = self.ai.model().to_string();
 
         egui::Panel::right("assistant").resizable(true).default_size(340.0).min_size(260.0).show(ui, |ui| {
@@ -55,9 +56,11 @@ impl WsState {
             });
             ui.separator();
 
-            if key.is_none() {
+            if access.is_none() {
                 ui.add_space(8.0);
-                ui.label("Ask AI answers questions about LaTeX, wording and grammar. It uses AI through OpenRouter, like the paper overviews: add an API key (free ones exist) in Settings > AI.");
+                ui.label(format!(
+                    "Ask AI answers questions about LaTeX, wording and grammar. It uses AI through {provider}, like the paper overviews: add an API key in Settings > AI (both OpenRouter and Groq have free plans)."
+                ));
                 ui.add_space(6.0);
                 if ui.button("Open Settings > AI").clicked() {
                     action = Some(Action::OpenSettings);
@@ -102,7 +105,7 @@ impl WsState {
                     }
                     ui.add(egui::Label::new(egui::RichText::new("Enter sends · Shift+Enter: new line").weak()).wrap());
                 });
-                ui.weak(format!("Sent to OpenRouter ({model}) only when you press Send."));
+                ui.weak(format!("Sent to {provider} ({model}) only when you press Send."));
                 ui.add_space(4.0);
             });
 
@@ -170,7 +173,7 @@ impl WsState {
         match action {
             None => {}
             Some(Action::Send) => {
-                let Some(key) = key else { return };
+                let Some(access) = access else { return };
                 let question = std::mem::take(&mut self.assistant.input);
                 let mut attachments = Vec::new();
                 if self.assistant.attach_text
@@ -183,12 +186,12 @@ impl WsState {
                 {
                     attachments.push(a);
                 }
-                self.assistant.send(ui.ctx(), key, &model, &question, attachments);
+                self.assistant.send(ui.ctx(), access, &model, &question, attachments);
                 self.assistant.focus_input = true;
             }
             Some(Action::Retry) => {
-                if let Some(key) = key {
-                    self.assistant.resend(ui.ctx(), key, &model);
+                if let Some(access) = access {
+                    self.assistant.resend(ui.ctx(), access, &model);
                 }
             }
             Some(Action::Insert(code)) => {
