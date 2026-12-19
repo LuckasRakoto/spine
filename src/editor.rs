@@ -358,6 +358,8 @@ pub struct EditorResponse {
     pub sync_to_pdf: bool,
     /// "Add to Ask AI" was chosen in the editor's menu.
     pub add_to_assistant: bool,
+    /// "Add whole file to Ask AI": the file, relative to the thesis folder.
+    pub add_file_to_assistant: Option<String>,
 }
 
 pub struct Editor {
@@ -927,6 +929,7 @@ impl Editor {
         let mut scroll_to: Option<usize> = None;
         let mut output = None;
         let mut add_to_assistant = false;
+        let mut add_file_to_assistant = false;
         // How many characters fit on a line, for the automatic line break.
         let cols = {
             let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
@@ -964,6 +967,10 @@ impl Editor {
                 let item = egui::Button::new("Add to Ask AI").shortcut_text(shortcut);
                 if ui.add_enabled(selected, item).on_disabled_hover_text("Select some text first").clicked() {
                     add_to_assistant = true;
+                    ui.close();
+                }
+                if ui.button("Add whole file to Ask AI").clicked() {
+                    add_file_to_assistant = true;
                     ui.close();
                 }
             });
@@ -1047,6 +1054,7 @@ impl Editor {
             output = Some(out);
         });
         resp.add_to_assistant = add_to_assistant;
+        resp.add_file_to_assistant = add_file_to_assistant.then(|| doc.rel.clone());
         let Some(out) = output else { return resp };
         if out.response.changed() {
             doc.dirty = true;
