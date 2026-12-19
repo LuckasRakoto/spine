@@ -251,6 +251,9 @@ impl WsState {
             if r.sync_to_pdf && self.show_preview {
                 self.forward_sync();
             }
+            if r.add_to_assistant {
+                self.add_selection_to_assistant();
+            }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
     }

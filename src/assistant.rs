@@ -46,6 +46,9 @@ pub struct Assistant {
     pub error: Option<String>,
     /// Put the keyboard in the question box on the next frame.
     pub focus_input: bool,
+    /// Passages added with "Add to Ask AI" (like VS Code's chat): sent with
+    /// the next question instead of the selection or the lines around the cursor.
+    pub pinned: Vec<Attachment>,
     pub ask: Ask,
 }
 
@@ -59,6 +62,7 @@ impl Default for Assistant {
             job: None,
             error: None,
             focus_input: false,
+            pinned: Vec::new(),
             ask: crate::ai::chat,
         }
     }
@@ -105,6 +109,34 @@ impl Assistant {
         self.messages.clear();
         self.job = None;
         self.error = None;
+    }
+
+    /// Add a passage for the next question. False if it is there already.
+    pub fn pin(&mut self, a: Attachment) -> bool {
+        if self.pinned.contains(&a) {
+            return false;
+        }
+        self.pinned.push(a);
+        true
+    }
+
+    /// What goes with the next question: the pinned passages, else the
+    /// automatic one (selection or lines around the cursor) if ticked; and the
+    /// compile errors if ticked. Pinned passages are used up.
+    pub fn take_attachments(&mut self, automatic: Option<Attachment>, errors: Option<Attachment>) -> Vec<Attachment> {
+        let mut out = std::mem::take(&mut self.pinned);
+        if out.is_empty()
+            && self.attach_text
+            && let Some(a) = automatic
+        {
+            out.push(a);
+        }
+        if self.attach_errors
+            && let Some(a) = errors
+        {
+            out.push(a);
+        }
+        out
     }
 }
 
@@ -184,23 +216,31 @@ fn lines_label(a: usize, b: usize) -> String {
 /// The selection in `text` (byte range), or the lines around the cursor
 /// (`selection.end`) when nothing is selected. `None` for an empty file.
 pub fn text_attachment(rel: &str, text: &str, selection: Range<usize>) -> Option<Attachment> {
-    let (start, end) = (selection.start.min(text.len()), selection.end.min(text.len()));
-    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+    if let Some(mut a) = selection_attachment(rel, text, selection.clone()) {
+        a.label.push_str(" (selected)");
+        return Some(a);
+    }
+    let end = selection.end.min(text.len());
+    if !text.is_char_boundary(end) || text.trim().is_empty() {
         return None;
     }
-    let line_of = |b: usize| crate::editor::line_of_byte(text, b);
-    if start < end && !text[start..end].trim().is_empty() {
-        let (a, b) = (line_of(start), line_of(end.saturating_sub(1).max(start)));
-        return Some(Attachment { label: format!("{rel}, {} (selected)", lines_label(a, b)), text: clip(&text[start..end], MAX_ATTACHED_CHARS) });
-    }
-    if text.trim().is_empty() {
-        return None;
-    }
-    let cursor = line_of(end);
+    let cursor = crate::editor::line_of_byte(text, end);
     let last = text.lines().count().max(1);
     let (a, b) = (cursor.saturating_sub(LINES_AROUND).max(1), (cursor + LINES_AROUND).min(last));
     let around: Vec<&str> = text.lines().skip(a - 1).take(b + 1 - a).collect();
     Some(Attachment { label: format!("{rel}, {} (around the cursor, on line {cursor})", lines_label(a, b)), text: clip(&around.join("\n"), MAX_ATTACHED_CHARS) })
+}
+
+/// The selected text (byte range in `text`), named by file and lines; `None`
+/// when nothing (or only blanks) is selected.
+pub fn selection_attachment(rel: &str, text: &str, selection: Range<usize>) -> Option<Attachment> {
+    let (start, end) = (selection.start.min(text.len()), selection.end.min(text.len()));
+    if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) || text[start..end].trim().is_empty() {
+        return None;
+    }
+    let line_of = |b: usize| crate::editor::line_of_byte(text, b);
+    let (a, b) = (line_of(start), line_of(end - 1));
+    Some(Attachment { label: format!("{rel}, {}", lines_label(a, b)), text: clip(&text[start..end], MAX_ATTACHED_CHARS) })
 }
 
 /// The errors of the last compile, if there were any.
@@ -352,6 +392,27 @@ mod tests {
         assert!(text_attachment("x.tex", "\n  \n", 0..0).is_none(), "nothing to send");
         let big = "é".repeat(MAX_ATTACHED_CHARS);
         assert!(text_attachment("x.tex", &big, 0..big.len()).unwrap().text.ends_with('…'), "cut at a character");
+    }
+
+    #[test]
+    fn added_passages_replace_the_automatic_one_and_are_used_once() {
+        let text = "One.\nTwo.\nThree.\n";
+        assert!(selection_attachment("a.tex", text, 3..3).is_none(), "nothing selected");
+        let two = selection_attachment("a.tex", text, 5..9).unwrap();
+        assert_eq!((two.label.as_str(), two.text.as_str()), ("a.tex, line 2", "Two."));
+        let both = selection_attachment("a.tex", text, 0..9).unwrap();
+        assert_eq!(both.label, "a.tex, lines 1–2");
+
+        let mut ai = Assistant::default();
+        let auto = || Some(att("a.tex, line 1 (selected)", "One."));
+        let errors = || Some(att("the error of the last compile", "x"));
+        assert_eq!(ai.take_attachments(auto(), errors()), vec![auto().unwrap(), errors().unwrap()], "nothing added: the automatic one");
+        assert!(ai.pin(two.clone()) && ai.pin(both.clone()));
+        assert!(!ai.pin(two.clone()), "the same passage only once");
+        assert_eq!(ai.take_attachments(auto(), None), vec![two, both], "only what was added");
+        assert!(ai.pinned.is_empty(), "used up");
+        ai.attach_text = false;
+        assert!(ai.take_attachments(auto(), None).is_empty());
     }
 
     #[test]

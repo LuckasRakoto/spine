@@ -25,7 +25,9 @@ and no services: everything lives in your thesis folder.
   the list of annotations, and every place the paper is cited in the thesis.
 - **Ask AI**: a chat beside the editor for questions about LaTeX, wording
   and grammar (`Shift+⌘A`, or **AI** in the editor's toolbar). It can include
-  your selection (or the lines around the cursor) and the last compile errors;
+  your selection (or the lines around the cursor) and the last compile errors.
+  Like VS Code's chat, `⌘L` (or right-click → **Add to Ask AI**) adds the
+  selection as a passage for the next question; add several, from any file;
   code in an answer can be copied or inserted in place of the selection. Uses
   the AI key and model from Settings > AI.
 - **AI providers**: [OpenRouter](https://openrouter.ai) (one key for many
@@ -166,6 +168,7 @@ command you never touched picks up any new default in later versions.
 | `⌘/` | Toggle comment |
 | `Shift+⌘C` | Insert a citation from the library |
 | `Shift+⌘A` | Show or hide Ask AI |
+| `⌘L` | Add the selection to Ask AI |
 | `Shift+⌘N` | Add a paper |
 | `⌘N` / `⌘O` | New thesis / open thesis |
 | `⌘1` / `⌘2` / `⌘3` / `⌘4` | Write / Library / Source control / Whiteboard |

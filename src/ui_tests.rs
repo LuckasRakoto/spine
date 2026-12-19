@@ -1784,6 +1784,16 @@ fn ask_ai_screenshots() {
         h.run_steps(4);
         h.render().unwrap().save(out.join(format!("ask-ai-{name}.png"))).unwrap();
 
+        // Two passages added for the next question.
+        let w = h.state_mut().ws.as_mut().unwrap();
+        for (label, text) in [("chapters/intro.tex, lines 3–5", "Their are two results."), ("chapters/method.tex, line 12", "\\begin{tabular}{ll}")] {
+            w.assistant.pin(crate::assistant::Attachment { label: label.into(), text: text.into() });
+        }
+        w.assistant.input = "Are these consistent?".into();
+        h.run_steps(10);
+        h.render().unwrap().save(out.join(format!("ask-ai-added-{name}.png"))).unwrap();
+        h.state_mut().ws.as_mut().unwrap().assistant.pinned.clear();
+
         // Settings > AI with Groq chosen.
         h.state_mut().config.ai.provider = crate::ai::Provider::Groq;
         let w = h.state_mut().ws.as_mut().unwrap();
@@ -1832,6 +1842,95 @@ fn groq_can_be_chosen_in_settings() {
     w.set_assistant_shown(true);
     h.run_steps(3);
     h.get_by_label(&format!("Sent to Groq ({}) only when you press Send.", crate::ai::GROQ_DEFAULT_MODEL));
+}
+
+/// Stands in for the AI: the two added passages, and only them, were sent.
+fn fake_ask_added(_access: &crate::ai::Access, body: &serde_json::Value) -> Result<(String, String), String> {
+    let last = body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
+    let ok = last.contains("notes.tex, line 1:\n<<<\nFirst point.\n>>>") && last.contains("notes.tex, line 3:\n<<<\nThird point.\n>>>");
+    if !ok || last.contains("Second point") || last.contains("(selected)") || last.contains("around the cursor") {
+        return Err(format!("unexpected question: {last:?}"));
+    }
+    Ok(("They read well.".into(), "test/model".into()))
+}
+
+/// Like VS Code's "Add selection to chat": ⌘L, the editor's menu and the
+/// panel's button add passages; × takes one away; Send sends just those.
+#[test]
+fn passages_can_be_added_to_ask_ai() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let text = "First point.\nSecond point.\nThird point.\n";
+    std::fs::write(root.join("notes.tex"), text).unwrap();
+    let config = crate::config::AppConfig {
+        tour_seen: true,
+        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+    h.state_mut().ws.as_mut().unwrap().assistant.ask = fake_ask_added;
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    let select = |h: &mut Harness<'static, ThesisApp>, part: &str| {
+        let start = text.find(part).unwrap();
+        h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(start..start + part.len());
+        h.run_steps(3);
+    };
+    let pinned = |h: &Harness<'static, ThesisApp>| h.state().ws.as_ref().unwrap().assistant.pinned.iter().map(|a| a.label.clone()).collect::<Vec<_>>();
+
+    // ⌘L with nothing selected only says so.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::L);
+    h.run_steps(2);
+    assert!(pinned(&h).is_empty() && !h.state().ws.as_ref().unwrap().show_assistant);
+
+    select(&mut h, "First point.");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::L);
+    h.run_steps(3);
+    assert!(h.state().ws.as_ref().unwrap().show_assistant, "⌘L opens Ask AI");
+    assert_eq!(pinned(&h), vec!["notes.tex, line 1"]);
+
+    // The editor's right-click menu; the right-click keeps the selection.
+    select(&mut h, "Second point.");
+    h.get_by_label("Editor: notes.tex").click_secondary();
+    h.run_steps(2);
+    h.get_by_label_contains("Add to Ask AI").click();
+    h.run_steps(3);
+    assert_eq!(pinned(&h), vec!["notes.tex, line 1", "notes.tex, line 2"]);
+
+    // The panel's button, then × on the second passage.
+    select(&mut h, "Third point.");
+    h.get_by_label("+ Add selection").click();
+    h.run_steps(10);
+    assert_eq!(pinned(&h), vec!["notes.tex, line 1", "notes.tex, line 2", "notes.tex, line 3"]);
+    assert!(h.query_by_label_contains("(selected)").is_none(), "the automatic passage gives way");
+    // The passages' × are in the question area at the bottom (the tabs' and
+    // the panel's are at the top).
+    {
+        let mut crosses: Vec<_> = h.get_all_by_label("×").filter(|n| n.rect().top() > 400.0).collect();
+        crosses.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        assert_eq!(crosses.len(), 3, "one × per passage");
+        crosses[1].click();
+    }
+    h.run_steps(2);
+    assert_eq!(pinned(&h), vec!["notes.tex, line 1", "notes.tex, line 3"]);
+
+    h.state_mut().ws.as_mut().unwrap().assistant.focus_input = true;
+    h.run_steps(2);
+    for c in "Are these clear?".chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    h.key_press(egui::Key::Enter);
+    let done = step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.assistant.busy()));
+    let w = h.state().ws.as_ref().unwrap();
+    assert!(done && w.assistant.error.is_none(), "sent just the added passages: {:?}", w.assistant.error);
+    assert!(w.assistant.pinned.is_empty(), "used up by the question");
+    let sent: Vec<&str> = w.assistant.messages[0].attachments.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(sent, vec!["notes.tex, line 1", "notes.tex, line 3"]);
 }
 
 /// Without an API key, Ask AI says where to add one.
