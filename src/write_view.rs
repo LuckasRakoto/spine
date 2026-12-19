@@ -192,7 +192,7 @@ impl WsState {
                     self.sync_from_pdf(page, x, y);
                 }
                 if self.preview.path().is_none() {
-                    ui.weak(crate::keymap::fill(ui.ctx(), "Compile ({key:compile}) to see the PDF here. ⌘-click in the PDF jumps to the source."));
+                    ui.weak(crate::keymap::fill(ui.ctx(), "Compile ({key:compile}) to see the PDF here. Double-click in the PDF to jump to the source, or a line of the source to find it in the PDF."));
                 }
             });
             self.anchor(crate::tour::Anchor::Preview, preview.response.rect);
@@ -241,6 +241,11 @@ impl WsState {
             }
             if let Some(m) = r.message {
                 self.toasts.info(m);
+            }
+            // Double-clicking a word selects it too, so only follow it in the
+            // PDF when the PDF is shown, and quietly.
+            if r.sync_to_pdf && self.show_preview {
+                self.forward_sync();
             }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
