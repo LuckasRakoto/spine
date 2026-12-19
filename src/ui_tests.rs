@@ -1139,6 +1139,29 @@ fn snippets_from_settings_to_editor() {
     h.get_by_label_contains("Bulleted list").click();
     h.run_steps(2);
     assert!(editor_text(&h).contains("\\begin{itemize}"));
+
+    // Enter takes the highlighted snippet as Tab does…
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().snippet = None;
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("\nbf");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("bold");
+    h.run_steps(2);
+    assert!(editor_text(&h).ends_with("\n\\textbf{bold}"), "{}", editor_text(&h));
+    // …and Shift+Enter is a plain new line, the word left as typed.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().snippet = None;
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("\nbf");
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    h.run_steps(2);
+    assert!(editor_text(&h).ends_with("\\textbf{bold}\nbf\n"), "{}", editor_text(&h));
 }
 
 /// The AI overview button only works with a key and a PDF, and only once.

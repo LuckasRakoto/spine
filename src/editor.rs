@@ -840,7 +840,6 @@ impl Editor {
             list.truncate(8);
             candidates = list;
         }
-        let snippet_popup = snippet_ctx.is_some() && !candidates.is_empty();
         // Tab-stop navigation (when no popup wants Tab).
         if has_focus && candidates.is_empty() && doc.snippet.is_some() {
             let (next, prev, esc) = ui.input_mut(|i| {
@@ -880,9 +879,11 @@ impl Editor {
                 if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                     doc.completion_index = (doc.completion_index + n - 1) % n;
                 }
-                // Snippets expand on Tab only, so Enter after a word still
-                // starts a new line.
-                if i.consume_key(Modifiers::NONE, Key::Tab) || (!snippet_popup && i.consume_key(Modifiers::NONE, Key::Enter)) {
+                // Tab or Enter takes the highlighted suggestion (snippets
+                // too); Shift+Enter is a plain new line (consume_key ignores
+                // Shift, hence the explicit check), and so is Enter after Esc.
+                let plain_enter = i.modifiers.is_none() && i.key_pressed(Key::Enter);
+                if i.consume_key(Modifiers::NONE, Key::Tab) || (plain_enter && i.consume_key(Modifiers::NONE, Key::Enter)) {
                     accept = Some(candidates[doc.completion_index].0.clone());
                 }
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -1157,7 +1158,7 @@ impl Editor {
                                 accept = Some(key.clone());
                             }
                         }
-                        ui.weak(if snippet_popup { "Up/Down choose · Tab insert · Esc dismiss" } else { "Up/Down choose · Tab/Enter insert · Esc dismiss" });
+                        ui.weak("Up/Down choose · Tab/Enter insert · Shift+Enter new line · Esc dismiss");
                     });
                 });
         }

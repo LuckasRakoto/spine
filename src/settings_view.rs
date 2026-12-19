@@ -755,7 +755,7 @@ impl WsState {
         );
         ui.label(
             egui::RichText::new(
-                "Type a trigger in the editor and press Tab, or use Snippets in the editor toolbar. In the body, $1, $2 … are places to fill in (Tab moves to the next one), ${1:text} fills in a default, and $0 is where the cursor ends. A $ not followed by a number is ordinary text, so $x$ works as math.",
+                "Type a trigger in the editor and press Tab or Enter (Shift+Enter for a plain new line), or use Snippets in the editor toolbar. In the body, $1, $2 … are places to fill in (Tab moves to the next one), ${1:text} fills in a default, and $0 is where the cursor ends. A $ not followed by a number is ordinary text, so $x$ works as math.",
             )
             .small()
             .color(p.muted),

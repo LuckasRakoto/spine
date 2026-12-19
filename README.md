@@ -63,8 +63,9 @@ and no services: everything lives in your thesis folder.
   wheel, Space-drag, middle-drag or the hand tool (H). A board can be started
   from the thesis outline. Saved in `.spine/whiteboards.json`.
 - **Snippets** for each thesis: reusable LaTeX with places to fill in
-  (`$1`, `${1:default}`, `$0`). Type a trigger and press Tab, or pick one from
-  the Snippets toolbar menu. Tab and Shift+Tab move between the places.
+  (`$1`, `${1:default}`, `$0`). Type a trigger and press Tab or Enter
+  (Shift+Enter for a plain new line), or pick one from the Snippets toolbar
+  menu. Tab and Shift+Tab move between the places.
   Manage them in Settings > Snippets, which has starter examples. Saved in
   `.spine/snippets.json`, so they go into source control with the thesis.
 - **Undo/redo** per file, **compile on save**, **rebindable shortcuts** and
