@@ -3,10 +3,10 @@
 A private download and update server for Spine, for its owner only.
 
 ```
-GitHub tag v1.2.3 ──► release workflow ──► builds for macOS, Windows, Linux
-                                      └──► "Publish to the update server":
-                                           writes latest.json (sizes, SHA-256),
-                                           signs it, rsyncs it to the VPS
+push to main, CI green ──► release workflow ──► builds for macOS, Windows, Linux
+                                           └──► "Publish to the update server":
+                                                writes latest.json (sizes, SHA-256),
+                                                signs it, rsyncs it to the VPS
 VPS ~/spine-updates/public ◄── serve.py (127.0.0.1:8787) ◄── Cloudflare tunnel ◄── https://spine.luckas.online
 ```
 
