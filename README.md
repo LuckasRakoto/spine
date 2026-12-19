@@ -11,6 +11,9 @@ and no services: everything lives in your thesis folder.
   `Shift+Enter` is a plain new line).
 - **Compiler**: uses your local TeX (latexmk → pdflatex/xelatex/lualatex +
   BibTeX/Biber, or Tectonic). Errors and warnings link to the file and line.
+  Glossaries and acronyms (the `glossaries` package with `\makeglossaries`)
+  are made too, when the document has them: makeglossaries runs when the
+  entries change, then LaTeX again so `\printglossaries` shows them.
 - **PDF preview** next to the editor, with SyncTeX (like Overleaf):
   double-click a line of the source to find it in the PDF, and double-click
   in the PDF to jump to that line of the source. `⌘J` and `⌘`-click do the same.
@@ -143,6 +146,25 @@ kept as `references.bib.bak`.
 
 Use `\bibliography{references}` (BibTeX/natbib) or
 `\addbibresource{references.bib}` (biblatex).
+
+### Glossaries
+
+Load `glossaries` (with `acronym` for a list of acronyms), put
+`\makeglossaries` in the preamble and `\printglossaries` where they go:
+
+```latex
+\usepackage[acronym]{glossaries}
+\makeglossaries
+\newglossaryentry{latex}{name=LaTeX, description={A typesetting system}}
+\newacronym{pdf}{PDF}{Portable Document Format}
+...
+\printglossaries
+```
+
+Compiling runs makeglossaries for you (or makeglossaries-lite, which doesn't
+need Perl). `\makenoidxglossaries` needs no tool at all. Tectonic can't make
+glossaries, and bib2gls (glossaries-extra's `record` option) isn't run: the
+compile log says so.
 
 ## Keyboard shortcuts
 
