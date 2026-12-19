@@ -1191,7 +1191,7 @@ impl WsState {
 
 pub struct ThesisApp {
     pub(crate) config: AppConfig,
-    config_path: PathBuf,
+    config_file: config::ConfigFile,
     pub(crate) ws: Option<WsState>,
     pub(crate) new_dialog: Option<crate::new_thesis::NewThesisDialog>,
     /// Settings state while no thesis is open (the open thesis holds it otherwise).
@@ -1215,11 +1215,11 @@ impl ThesisApp {
     /// Construct with an explicit preferences file (used by tests).
     pub fn with_config(cc: &eframe::CreationContext<'_>, config_path: PathBuf, open: Option<PathBuf>) -> Self {
         crate::theme::install_fonts(&cc.egui_ctx);
-        let config = AppConfig::load(&config_path);
         config::set_active_path(&cc.egui_ctx, &config_path);
+        let (config_file, config) = config::ConfigFile::open(config_path);
         let mut app = Self {
             config,
-            config_path,
+            config_file,
             ws: None,
             new_dialog: None,
             prefs: Default::default(),
@@ -1339,7 +1339,7 @@ impl ThesisApp {
     }
 
     fn save_config(&mut self) {
-        if let Err(e) = self.config.save(&self.config_path) {
+        if let Err(e) = self.config_file.save(&mut self.config) {
             self.toasts.error(format!("Could not save preferences: {e}"));
         }
     }
@@ -1461,7 +1461,7 @@ impl ThesisApp {
                         }
                     });
                     ui.add_space(12.0);
-                    ui.label(egui::RichText::new(format!("Preferences are stored in {}", self.config_path.display())).small().color(p.muted));
+                    ui.label(egui::RichText::new(format!("Preferences are stored in {}", self.config_file.path.display())).small().color(p.muted));
                 });
             });
         });
@@ -1505,6 +1505,11 @@ impl ThesisApp {
         self.allow_close = true;
         self.close_dialog = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    #[cfg(test)]
+    pub fn shutdown_for_test(&mut self) {
+        self.shutdown();
     }
 
     fn shutdown(&mut self) {
