@@ -832,36 +832,54 @@ impl WsState {
 }
 
 impl PrefsUi {
-    /// OpenRouter key, model, and what the key may still use.
+    /// The provider, its key and model, and what the key may still use.
     fn ai_section(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
-        use crate::ai;
+        use crate::ai::{self, Provider};
         let p = theme::current(ui);
-        section_title(ui, "AI", "Optional help from AI models through OpenRouter. Nothing is sent until you press an AI button.");
+        section_title(ui, "AI", "Optional help from AI models, through OpenRouter or Groq. Nothing is sent until you press an AI button.");
         let mut key_focused = false;
+        let provider = cfg.ai.provider;
         egui::Grid::new("ai-settings").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-            ui.label("OpenRouter API key");
+            ui.label("Provider");
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut cfg.ai.api_key)
-                            .password(!self.ai.show_key)
-                            .hint_text("sk-or-v1-…")
-                            .desired_width(340.0),
-                    );
+                    for choice in Provider::ALL {
+                        ui.radio_value(&mut cfg.ai.provider, choice, choice.name());
+                    }
+                });
+                let about = match provider {
+                    Provider::OpenRouter => "One key for many models, some of them free (with a daily limit).",
+                    Provider::Groq => "Fast open models: a free plan with low limits, and a cheap pay-as-you-go plan.",
+                };
+                ui.label(egui::RichText::new(about).small().color(p.muted));
+            });
+            ui.end_row();
+
+            ui.label(format!("{} API key", provider.name()));
+            ui.vertical(|ui| {
+                let saved = match provider {
+                    Provider::OpenRouter => &mut cfg.ai.api_key,
+                    Provider::Groq => &mut cfg.ai.groq_key,
+                };
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::TextEdit::singleline(saved).password(!self.ai.show_key).hint_text(provider.key_hint()).desired_width(340.0));
                     key_focused = r.has_focus();
                     let eye = if self.ai.show_key { "Hide" } else { "Show" };
                     if ui.small_button(eye).clicked() {
                         self.ai.show_key = !self.ai.show_key;
                     }
                 });
+                let from_env = saved.trim().is_empty();
                 ui.horizontal(|ui| {
-                    ui.hyperlink_to("Create a free key at openrouter.ai", ai::KEYS_URL);
+                    let site = provider.keys_url().trim_start_matches("https://").split('/').next().unwrap_or("");
+                    ui.hyperlink_to(format!("Create a free key at {site}"), provider.keys_url());
                 });
-                let from_env = cfg.ai.api_key.trim().is_empty() && cfg.ai.key().is_some();
+                let from_env = from_env && cfg.ai.key_for(provider).is_some();
+                let env = provider.key_env();
                 let note = if from_env {
-                    format!("Using {} from the environment.", ai::KEY_ENV)
+                    format!("Using {env} from the environment.")
                 } else {
-                    format!("Saved as plain text in the preferences file (Help shows where). Or leave it empty and set {}.", ai::KEY_ENV)
+                    format!("Saved as plain text in the preferences file (Help shows where). Or leave it empty and set {env}.")
                 };
                 ui.label(egui::RichText::new(note).small().color(p.muted));
             });
@@ -869,29 +887,37 @@ impl PrefsUi {
 
             ui.label("Model");
             ui.vertical(|ui| {
+                let (model, list, list_label) = match provider {
+                    Provider::OpenRouter => (&mut cfg.ai.model, &self.ai.free_models, "Free models"),
+                    Provider::Groq => (&mut cfg.ai.groq_model, &self.ai.groq_models, "Models"),
+                };
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut cfg.ai.model).hint_text(ai::DEFAULT_MODEL).desired_width(340.0));
-                    if !self.ai.free_models.is_empty() {
-                        egui::ComboBox::from_id_salt("ai-free-models").selected_text("Free models").width(130.0).show_ui(ui, |ui| {
-                            for m in &self.ai.free_models {
-                                ui.selectable_value(&mut cfg.ai.model, m.clone(), m);
+                    ui.add(egui::TextEdit::singleline(model).hint_text(provider.default_model()).desired_width(340.0));
+                    if !list.is_empty() {
+                        egui::ComboBox::from_id_salt(("ai-models", provider.name())).selected_text(list_label).width(130.0).show_ui(ui, |ui| {
+                            for m in list {
+                                ui.selectable_value(model, m.clone(), m);
                             }
                         });
                     }
                 });
-                ui.label(
-                    egui::RichText::new(format!(
+                let note = match provider {
+                    Provider::OpenRouter => format!(
                         "{} picks any free model that is available. Models ending in :free cost nothing but share the daily limit below.",
                         ai::DEFAULT_MODEL
-                    ))
-                    .small()
-                    .color(p.muted),
-                );
+                    ),
+                    Provider::Groq => format!("{} is a good model for writing. The list shows the models your key can use.", ai::GROQ_DEFAULT_MODEL),
+                };
+                ui.label(egui::RichText::new(note).small().color(p.muted));
             });
             ui.end_row();
         });
 
         ui.add_space(18.0);
+        if provider == Provider::Groq {
+            self.groq_limits(ui, cfg, key_focused);
+            return;
+        }
         let key = cfg.ai.key();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Usage and limits").strong());
@@ -974,6 +1000,46 @@ impl PrefsUi {
                 ai::FREE_PER_MINUTE,
                 ai::FREE_PER_DAY,
                 ai::FREE_PER_DAY_WITH_CREDITS
+            ))
+            .small()
+            .color(p.muted),
+        );
+    }
+}
+
+impl PrefsUi {
+    /// Groq doesn't report a key's usage to apps: fetch the models the key
+    /// can use, and point to Groq's own page for the limits.
+    fn groq_limits(&mut self, ui: &mut egui::Ui, cfg: &AppConfig, key_focused: bool) {
+        use crate::ai;
+        let p = theme::current(ui);
+        let key = cfg.ai.key();
+        // Fetch once per key, when the key isn't being typed.
+        if let Some(k) = &key
+            && !key_focused
+            && self.ai.groq_checked_key.as_ref() != Some(k)
+        {
+            self.ai.refresh_groq(ui.ctx(), k.clone());
+        }
+        if key.is_none() {
+            self.ai.groq_models.clear();
+            self.ai.groq_checked_key = None;
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Usage and limits").strong());
+            if self.ai.groq_models_job.is_some() {
+                ui.spinner();
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Groq doesn't tell apps what a key has used. See your limits and usage at");
+            ui.hyperlink_to("console.groq.com", ai::GROQ_LIMITS_URL);
+        });
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "Each model has its own limits on requests and tokens a minute and a day, lower on the free plan. An AI overview sends at most {} characters of a paper to Groq, to stay within them.",
+                ai::GROQ_MAX_PAPER_CHARS
             ))
             .small()
             .color(p.muted),

@@ -341,8 +341,8 @@ impl WsState {
         if self.ai_overview_job.is_some() {
             return;
         }
-        let Some(key) = self.ai.key() else {
-            self.toasts.error("Add an OpenRouter API key in Settings > AI first.");
+        let Some(access) = self.ai.access() else {
+            self.toasts.error(format!("Add a {} API key in Settings > AI first.", self.ai.provider.name()));
             return;
         };
         let Some(p) = self.library.get(id) else { return };
@@ -357,7 +357,7 @@ impl WsState {
         };
         let model = self.ai.model().to_string();
         log::info!("AI overview for paper {id} with {model} ({})", pdf.display());
-        let job = crate::ai::Job::spawn(ctx, move || crate::ai::write_overview(&key, &model, &meta, &pdf));
+        let job = crate::ai::Job::spawn(ctx, move || crate::ai::write_overview(&access, &model, &meta, &pdf));
         self.ai_overview_job = Some((id, job));
     }
 

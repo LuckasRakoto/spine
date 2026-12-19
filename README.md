@@ -27,7 +27,11 @@ and no services: everything lives in your thesis folder.
   and grammar (`Shift+⌘A`, or **AI** in the editor's toolbar). It can include
   your selection (or the lines around the cursor) and the last compile errors;
   code in an answer can be copied or inserted in place of the selection. Uses
-  the AI key and model from Settings > AI (OpenRouter).
+  the AI key and model from Settings > AI.
+- **AI providers**: [OpenRouter](https://openrouter.ai) (one key for many
+  models, some free) or [Groq](https://groq.com) (fast open models, a free
+  plan and a cheap paid one), chosen in Settings > AI. Each keeps its own key
+  and model; keys can also come from `OPENROUTER_API_KEY` / `GROQ_API_KEY`.
 - **Thesis overview**: outline, TODO list (`% TODO …` and `\todo{…}`), word
   count, and citations missing from the library.
 - **Source control** (git, VS Code style): commit with a message, stage or

@@ -1,5 +1,5 @@
 //! The AI assistant: a chat beside the editor for questions about LaTeX,
-//! wording and grammar. It uses the AI preferences (OpenRouter, see
+//! wording and grammar. It uses the AI preferences (OpenRouter or Groq, see
 //! [`crate::ai`]). Nothing is sent until the user presses Send, and only
 //! what the panel says it will include goes with the question.
 
@@ -33,7 +33,7 @@ pub struct Message {
 
 /// Sends a request and returns (answer, model): [`crate::ai::chat`], or a
 /// stand-in in tests.
-pub type Ask = fn(&str, &Value) -> Result<(String, String), String>;
+pub type Ask = fn(&crate::ai::Access, &Value) -> Result<(String, String), String>;
 
 pub struct Assistant {
     pub messages: Vec<Message>,
@@ -70,18 +70,18 @@ impl Assistant {
     }
 
     /// Add the question to the chat and send the conversation.
-    pub fn send(&mut self, ctx: &egui::Context, key: String, model: &str, question: &str, attachments: Vec<Attachment>) {
+    pub fn send(&mut self, ctx: &egui::Context, access: crate::ai::Access, model: &str, question: &str, attachments: Vec<Attachment>) {
         self.messages.push(Message { role: Role::User, text: question.trim().to_string(), attachments, model: None });
-        self.resend(ctx, key, model);
+        self.resend(ctx, access, model);
     }
 
     /// Send the conversation as it is (again, after an error).
-    pub fn resend(&mut self, ctx: &egui::Context, key: String, model: &str) {
+    pub fn resend(&mut self, ctx: &egui::Context, access: crate::ai::Access, model: &str) {
         self.error = None;
         let body = request(model, &self.messages);
         let ask = self.ask;
-        log::info!("AI assistant: asking {model} ({} messages)", self.messages.len());
-        self.job = Some(Job::spawn(ctx, move || ask(&key, &body)));
+        log::info!("AI assistant: asking {model} on {} ({} messages)", access.provider.name(), self.messages.len());
+        self.job = Some(Job::spawn(ctx, move || ask(&access, &body)));
     }
 
     /// Take the answer if it has arrived. True when a request finished.
