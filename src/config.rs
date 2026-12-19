@@ -30,6 +30,8 @@ pub struct AppConfig {
     pub autosave_secs: u32,
     pub editor_font_size: f32,
     pub ui_zoom: f32,
+    /// Panels slide in and out, and menus fade (quickly); off: nothing moves.
+    pub animations: bool,
     pub word_wrap: bool,
     pub show_line_numbers: bool,
     /// Typing past the editor's width starts a new line (a real line break).
@@ -58,6 +60,7 @@ impl Default for AppConfig {
             autosave_secs: 30,
             editor_font_size: 14.0,
             ui_zoom: 1.0,
+            animations: true,
             word_wrap: true,
             show_line_numbers: true,
             hard_wrap: false,

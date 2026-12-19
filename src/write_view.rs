@@ -4,6 +4,7 @@
 use crate::app::{BottomTab, LeftTab, WsState};
 use crate::config::AppConfig;
 use crate::logparse::Severity;
+use crate::theme;
 use crate::workspace::FileNode;
 use crate::icons::{self, Icon};
 use egui::RichText;
@@ -182,27 +183,23 @@ fn fade(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, left: b
 
 impl WsState {
     pub fn write_view(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
-        if self.show_files {
-            self.left_panel(ui);
-        }
+        // Each panel slides in and out (Settings > Personalization >
+        // Animations; with them off, it's there at once).
+        self.left_panel(ui);
         // At the far right, full height; the PDF stays next to the editor.
-        if self.show_assistant {
-            self.assistant_panel(ui);
-        }
-        if self.show_bottom {
-            self.bottom_panel(ui);
-        }
-        if self.show_preview {
-            let default_w = ui.available_width() * 0.45;
-            let preview = egui::Panel::right("pdf-preview").resizable(true).default_size(default_w).min_size(200.0).show(ui, |ui| {
-                let r = self.preview.show(ui, None);
-                if let Some((page, x, y)) = r.sync_click {
-                    self.sync_from_pdf(page, x, y);
-                }
-                if self.preview.path().is_none() {
-                    ui.weak(crate::keymap::fill(ui.ctx(), "Compile ({key:compile}) to see the PDF here. Double-click in the PDF to jump to the source, or a line of the source to find it in the PDF."));
-                }
-            });
+        self.assistant_panel(ui);
+        self.bottom_panel(ui);
+        let default_w = ui.available_width() * 0.45;
+        let preview = theme::slide(egui::Panel::right("pdf-preview").resizable(true).default_size(default_w).min_size(200.0), ui, self.show_preview, |ui| {
+            let r = self.preview.show(ui, None);
+            if let Some((page, x, y)) = r.sync_click {
+                self.sync_from_pdf(page, x, y);
+            }
+            if self.preview.path().is_none() {
+                ui.weak(crate::keymap::fill(ui.ctx(), "Compile ({key:compile}) to see the PDF here. Double-click in the PDF to jump to the source, or a line of the source to find it in the PDF."));
+            }
+        });
+        if let Some(preview) = preview {
             self.anchor(crate::tour::Anchor::Preview, preview.response.rect);
         }
         let central = egui::CentralPanel::default().show(ui, |ui| {
@@ -331,7 +328,7 @@ impl WsState {
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        let panel = egui::Panel::left("project-panel").resizable(true).default_size(230.0).min_size(150.0).show(ui, |ui| {
+        let panel = theme::slide(egui::Panel::left("project-panel").resizable(true).default_size(230.0).min_size(150.0), ui, self.show_files, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
@@ -344,7 +341,9 @@ impl WsState {
                 LeftTab::Todos => self.todos_tab(ui),
             }
         });
-        self.anchor(crate::tour::Anchor::Files, panel.response.rect);
+        if let Some(panel) = panel {
+            self.anchor(crate::tour::Anchor::Files, panel.response.rect);
+        }
     }
 
     fn files_tab(&mut self, ui: &mut egui::Ui) {
@@ -646,7 +645,7 @@ impl WsState {
     }
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("problems-panel").resizable(true).default_size(150.0).min_size(60.0).show(ui, |ui| {
+        theme::slide(egui::Panel::bottom("problems-panel").resizable(true).default_size(150.0).min_size(60.0), ui, self.show_bottom, |ui| {
             let diags = self.last_outcome.as_ref().map(|o| o.diagnostics.as_slice()).unwrap_or(&[]);
             let errors = diags.iter().filter(|d| d.severity == Severity::Error).count();
             let warnings = diags.iter().filter(|d| d.severity == Severity::Warning).count();

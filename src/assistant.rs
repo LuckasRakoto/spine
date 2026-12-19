@@ -46,6 +46,8 @@ pub struct Assistant {
     pub error: Option<String>,
     /// Put the keyboard in the question box on the next frame.
     pub focus_input: bool,
+    /// The panel was on screen last frame (open, or sliding out).
+    pub panel_drawn: bool,
     /// Passages added with "Add to Ask AI" (like VS Code's chat): sent with
     /// the next question instead of the selection or the lines around the cursor.
     pub pinned: Vec<Attachment>,
@@ -62,6 +64,7 @@ impl Default for Assistant {
             job: None,
             error: None,
             focus_input: false,
+            panel_drawn: false,
             pinned: Vec::new(),
             ask: crate::ai::chat,
         }

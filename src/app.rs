@@ -1246,7 +1246,7 @@ pub struct ThesisApp {
     toasts: Toasts,
     close_dialog: bool,
     allow_close: bool,
-    applied_style: Option<(crate::theme::ThemeChoice, u32)>,
+    applied_style: Option<(crate::theme::ThemeChoice, u32, bool)>,
     /// The keymap built from `config.keybindings` (rebuilt when they change).
     keymap: (std::collections::BTreeMap<String, Vec<String>>, crate::keymap::Keymap),
 }
@@ -1390,11 +1390,11 @@ impl ThesisApp {
     }
 
     fn apply_style(&mut self, ctx: &egui::Context) {
-        let key = (self.config.theme, self.config.ui_zoom.to_bits());
+        let key = (self.config.theme, self.config.ui_zoom.to_bits(), self.config.animations);
         if self.applied_style == Some(key) {
             return;
         }
-        crate::theme::apply(ctx, self.config.theme, self.config.ui_zoom);
+        crate::theme::apply(ctx, self.config.theme, self.config.ui_zoom, self.config.animations);
         self.applied_style = Some(key);
     }
 

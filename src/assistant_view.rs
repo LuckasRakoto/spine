@@ -103,6 +103,10 @@ impl WsState {
     }
 
     pub fn assistant_panel(&mut self, ui: &mut egui::Ui) {
+        // Closed, and done sliding out: nothing to work out.
+        if !self.show_assistant && !self.assistant.panel_drawn {
+            return;
+        }
         let mut action: Option<Action> = None;
         let attach_text = self.editor.active_doc().and_then(|d| crate::assistant::text_attachment(&d.rel, &d.text, d.selection.clone()));
         let attach_errors = self.last_outcome.as_ref().and_then(|o| crate::assistant::errors_attachment(&o.diagnostics));
@@ -110,7 +114,8 @@ impl WsState {
         let provider = self.ai.provider.name();
         let model = self.ai.model().to_string();
 
-        egui::Panel::right("assistant").resizable(true).default_size(340.0).min_size(260.0).show(ui, |ui| {
+        let panel = egui::Panel::right("assistant").resizable(true).default_size(340.0).min_size(260.0);
+        let shown = crate::theme::slide(panel, ui, self.show_assistant, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("Ask AI");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -282,6 +287,7 @@ impl WsState {
                 });
             });
         });
+        self.assistant.panel_drawn = shown.is_some();
 
         match action {
             None => {}

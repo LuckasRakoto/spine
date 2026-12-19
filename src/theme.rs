@@ -186,12 +186,30 @@ pub fn install_fonts(ctx: &egui::Context) {
     ));
 }
 
-/// Install both theme styles and select the preferred one.
-pub fn apply(ctx: &egui::Context, choice: ThemeChoice, zoom: f32) {
+/// How long panels take to slide in or out, and egui's other animations
+/// (menus, fades) with animations on: short, so it still feels snappy.
+pub const ANIMATION_SECS: f32 = 0.12;
+
+/// Show `panel` when `open`, sliding in and out over the animation time
+/// (at once with animations off).
+///
+/// The panel still opens and closes only from the app (its button or
+/// shortcut), as without the animation: egui's drag-past-the-edge and
+/// double-click to close change a copy of `open` that's dropped, and a
+/// closed panel leaves no grab handle.
+pub fn slide<R>(panel: egui::Panel, ui: &mut egui::Ui, open: bool, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> Option<egui::InnerResponse<R>> {
+    let mut open = open;
+    panel.drag_to_open(false).show_collapsible(ui, &mut open, add_contents)
+}
+
+/// Install both theme styles and select the preferred one. With
+/// `animations` off, nothing animates: panels appear and go at once.
+pub fn apply(ctx: &egui::Context, choice: ThemeChoice, zoom: f32, animations: bool) {
+    let time = if animations { ANIMATION_SECS } else { 0.0 };
     let base = ctx.style_of(Theme::Dark);
-    ctx.set_style_of(Theme::Dark, style(true, &base));
+    ctx.set_style_of(Theme::Dark, egui::Style { animation_time: time, ..style(true, &base) });
     let base = ctx.style_of(Theme::Light);
-    ctx.set_style_of(Theme::Light, style(false, &base));
+    ctx.set_style_of(Theme::Light, egui::Style { animation_time: time, ..style(false, &base) });
     ctx.set_theme(choice.preference());
     ctx.set_zoom_factor(zoom.clamp(0.6, 2.5));
 }
@@ -250,9 +268,12 @@ mod tests {
     #[test]
     fn apply_installs_both_styles() {
         let ctx = egui::Context::default();
-        apply(&ctx, ThemeChoice::Light, 1.0);
+        apply(&ctx, ThemeChoice::Light, 1.0, true);
         assert!(!ctx.style_of(Theme::Light).visuals.dark_mode);
         assert!(ctx.style_of(Theme::Dark).visuals.dark_mode);
         assert_eq!(ctx.style_of(Theme::Light).visuals.panel_fill, palette(false).panel);
+        assert_eq!(ctx.style_of(Theme::Dark).animation_time, ANIMATION_SECS);
+        apply(&ctx, ThemeChoice::Light, 1.0, false);
+        assert_eq!(ctx.style_of(Theme::Light).animation_time, 0.0, "nothing animates");
     }
 }

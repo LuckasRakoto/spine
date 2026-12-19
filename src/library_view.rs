@@ -709,32 +709,31 @@ impl WsState {
 
     fn paper_reader(&mut self, ui: &mut egui::Ui, id: u64) {
         self.ensure_reader_loaded(id);
-        if !self.lib_ui.hide_reader_notes {
-            egui::Panel::right("reader-notes").resizable(true).default_size(280.0).min_size(180.0).show(ui, |ui| {
-                let mut changed = false;
+        let notes = egui::Panel::right("reader-notes").resizable(true).default_size(280.0).min_size(180.0);
+        crate::theme::slide(notes, ui, !self.lib_ui.hide_reader_notes, |ui| {
+            let mut changed = false;
+            if let Some(p) = self.library.get_mut(id) {
+                ui.horizontal(|ui| {
+                    ui.strong("📝 Notes");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("⏵").on_hover_text("Hide notes").clicked() {
+                            self.lib_ui.hide_reader_notes = true;
+                        }
+                    });
+                });
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    changed |= ui.add(egui::TextEdit::multiline(&mut p.notes).hint_text("Summary & notes").desired_rows(14).desired_width(f32::INFINITY)).changed();
+                    ui.strong("💡 Ideas");
+                    changed |= ui.add(egui::TextEdit::multiline(&mut p.ideas).hint_text("Ideas for the thesis").desired_rows(8).desired_width(f32::INFINITY)).changed();
+                });
+            }
+            if changed {
                 if let Some(p) = self.library.get_mut(id) {
-                    ui.horizontal(|ui| {
-                        ui.strong("📝 Notes");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("⏵").on_hover_text("Hide notes").clicked() {
-                                self.lib_ui.hide_reader_notes = true;
-                            }
-                        });
-                    });
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        changed |= ui.add(egui::TextEdit::multiline(&mut p.notes).hint_text("Summary & notes").desired_rows(14).desired_width(f32::INFINITY)).changed();
-                        ui.strong("💡 Ideas");
-                        changed |= ui.add(egui::TextEdit::multiline(&mut p.ideas).hint_text("Ideas for the thesis").desired_rows(8).desired_width(f32::INFINITY)).changed();
-                    });
+                    p.touch();
                 }
-                if changed {
-                    if let Some(p) = self.library.get_mut(id) {
-                        p.touch();
-                    }
-                    self.mark_library_dirty();
-                }
-            });
-        }
+                self.mark_library_dirty();
+            }
+        });
         egui::CentralPanel::default().show(ui, |ui| {
             if self.lib_ui.hide_reader_notes
                 && ui.small_button("⏴ Show notes").clicked() {

@@ -76,7 +76,10 @@ and no services: everything lives in your thesis folder.
 - **Undo/redo** per file, **compile on save**, **rebindable shortcuts** and
   an optional **vim mode** (see below).
 - **Light, dark or system theme**, a single icon sidebar with tooltips, and a
-  **guided tour** on first launch (replay it from Settings > Help).
+  **guided tour** on first launch (replay it from Settings > Help). Panels
+  (PDF, Ask AI, Files, Problems, the reader's notes) slide in and out in about
+  a tenth of a second; turn that off in Settings > Personalization >
+  Animations.
 
 ## Running
 
