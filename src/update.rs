@@ -91,9 +91,32 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
         std::cmp::Ordering::Less => false,
         std::cmp::Ordering::Equal => match (new.3, cur.3) {
             (None, Some(_)) => true,
-            (Some(n), Some(c)) => n > c,
+            (Some(n), Some(c)) => pre_release_cmp(n, c) == std::cmp::Ordering::Greater,
             _ => false,
         },
+    }
+}
+
+/// Semver order of two pre-release labels: dot-separated parts left to right,
+/// numbers as numbers (beta.10 after beta.9), more parts after fewer.
+fn pre_release_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => match (x.parse::<u64>(), y.parse::<u64>()) {
+                (Ok(x), Ok(y)) => x.cmp(&y),
+                (Ok(_), Err(_)) => Ordering::Less,
+                (Err(_), Ok(_)) => Ordering::Greater,
+                _ => x.cmp(y),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
     }
 }
 
@@ -418,6 +441,10 @@ mod tests {
         assert!(!is_newer("1.0.0", "1.0.0"));
         assert!(!is_newer("0.9.0", "1.0.0"));
         assert!(!is_newer("1.0.0-beta", "1.0.0"));
+        assert!(is_newer("1.0.0-beta.10", "1.0.0-beta.9"), "pre-release numbers, not text");
+        assert!(!is_newer("1.0.0-beta.9", "1.0.0-beta.10"));
+        assert!(is_newer("1.0.0-beta.1", "1.0.0-beta"));
+        assert!(is_newer("1.0.0-rc.1", "1.0.0-beta.12"));
         assert!(!is_newer("garbage", "1.0.0"));
         assert!(!is_newer("1.0", "0.1.0"));
     }

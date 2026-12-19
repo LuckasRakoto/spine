@@ -3,7 +3,7 @@
 A private download and update server for Spine, for its owner only.
 
 ```
-GitHub tag v1.2.3 ──► release workflow ──► builds for macOS, Windows, Linux
+push to main, CI green ──► release workflow ──► builds for macOS, Windows, Linux
                                       └──► "Publish to the update server":
                                            writes latest.json (sizes, SHA-256),
                                            signs it, rsyncs it to the VPS
