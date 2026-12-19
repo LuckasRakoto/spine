@@ -1850,6 +1850,70 @@ fn groq_can_be_chosen_in_settings() {
     h.get_by_label(&format!("Sent to Groq ({}) only when you press Send.", crate::ai::GROQ_DEFAULT_MODEL));
 }
 
+/// Going to another view and back to Write keeps the editor's cursor (and
+/// selection) and the keyboard in it, so typing goes on where it was.
+#[test]
+fn the_cursor_survives_a_trip_to_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("notes.tex"), "First line.\nSecond line.\nThird line.\n").unwrap();
+    let mut h = harness_with(dir.path(), root, crate::config::AppConfig { tour_seen: true, ..Default::default() });
+    h.run_steps(3);
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    // The caret after "Second", or a selection of "line" on the third line.
+    let after_second = "First line.\nSecond".len();
+    let third_line = "First line.\nSecond line.\nThird ".len();
+    for (what, range) in [("caret", after_second..after_second), ("selection", third_line..third_line + 4)] {
+        h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(range.clone());
+        h.run_steps(3);
+        for view in ["Library", "Source control", "Whiteboard"] {
+            h.get_by_label(view).click();
+            h.run_steps(3);
+            h.get_by_label("Write").click();
+            h.run_steps(3);
+            let w = h.state().ws.as_ref().unwrap();
+            let doc = w.editor.active_doc().unwrap();
+            let id = doc.id();
+            assert!(h.ctx.memory(|m| m.has_focus(id)), "{what}, back from {view}: the keyboard is in the editor");
+            assert_eq!(doc.selection, range, "{what}, back from {view}");
+        }
+    }
+    // Typing goes where the caret was.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(after_second..after_second);
+    h.run_steps(3);
+    h.get_by_label("Library").click();
+    h.run_steps(3);
+    h.get_by_label("Write").click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("!".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().text, "First line.\nSecond! line.\nThird line.\n");
+
+    // With the shortcuts too.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num2);
+    h.run_steps(3);
+    assert_eq!(h.state().ws.as_ref().unwrap().view, View::Library);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num1);
+    h.run_steps(3);
+    h.event(egui::Event::Text("?".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().text, "First line.\nSecond!? line.\nThird line.\n");
+
+    // Not in the editor when leaving (Outline clicked): it doesn't take the keyboard back.
+    h.get_by_label("Outline").click();
+    h.run_steps(2);
+    h.get_by_label("Library").click();
+    h.run_steps(3);
+    h.get_by_label("Write").click();
+    h.run_steps(3);
+    let id = h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().id();
+    assert!(!h.ctx.memory(|m| m.has_focus(id)), "the keyboard stays where the user left it");
+}
+
 /// Whole files go to Ask AI from the Files menu, the editor's menu and the
 /// panel's "+ Add file", with unsaved changes; long ones are cut.
 #[test]

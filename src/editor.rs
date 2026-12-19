@@ -287,7 +287,7 @@ impl Document {
         self.path.extension().is_some_and(|e| matches!(e.to_str(), Some("tex" | "sty" | "cls" | "ltx" | "tikz" | "bib" | "def")))
     }
 
-    fn id(&self) -> egui::Id {
+    pub(crate) fn id(&self) -> egui::Id {
         egui::Id::unique(("editor-doc", &self.path))
     }
 
@@ -378,6 +378,10 @@ pub struct Editor {
     pub vim: Option<crate::vim::Vim>,
     confirm_close_pending: Option<usize>,
     focused_last_frame: bool,
+    /// The frame the editor was last shown in, and whether the keyboard was
+    /// in it then: to give it back after a trip to another view.
+    last_shown_frame: Option<u64>,
+    focused_when_shown: bool,
     /// Caret position (char index) we last gave the text box for vim.
     vim_caret: Option<usize>,
     /// The thesis's snippets (Settings > Snippets).
@@ -398,6 +402,8 @@ impl Editor {
             vim: None,
             confirm_close_pending: None,
             focused_last_frame: false,
+            last_shown_frame: None,
+            focused_when_shown: false,
             vim_caret: None,
             snippets: Vec::new(),
             env_items: COMMON_ENVIRONMENTS.iter().map(|e| (e.to_string(), String::new())).collect(),
@@ -700,7 +706,25 @@ impl Editor {
         // Changes made outside the editor (citation picker, replace all)
         // become their own undo step.
         track(doc, now);
+        // Back from another view (Library, Settings…): if the keyboard was in
+        // the editor when it was last shown, it goes back there, with the
+        // caret and selection as they were, so typing goes on without a click
+        // (which would move the caret).
+        // The focus comes back before the text box runs (one drawn without it
+        // collapses its selection), and again after it, in case the click
+        // that brought the view back took it away.
+        let frame = ui.ctx().cumulative_frame_nr();
+        let was_hidden = self.last_shown_frame.is_some_and(|f| frame > f + 1);
+        self.last_shown_frame = Some(frame);
+        let refocus = was_hidden && self.focused_when_shown;
+        if refocus {
+            restore_caret(ui.ctx(), id, doc);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let has_focus = ui.memory(|m| m.has_focus(id));
+        // Whether the editor had the keyboard as this frame began: a click on
+        // the sidebar takes it away during the frame that leaves the view.
+        self.focused_when_shown = has_focus;
 
         // Undo / redo with our own history (egui's undo can't see changes
         // the app makes, so its shortcuts are taken first).
@@ -953,6 +977,9 @@ impl Editor {
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 }))
                 .layouter(&mut layouter);
             let mut out = te.show(ui);
+            if refocus {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
             if let Some(state) = kept
                 && out.response.response.hovered()
             {
@@ -1163,6 +1190,22 @@ impl Editor {
         }
         resp
     }
+}
+
+/// Make sure the text box has the document's caret and selection, should it
+/// have forgotten them while hidden (the caret at `doc.cursor`).
+fn restore_caret(ctx: &egui::Context, id: egui::Id, doc: &Document) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    if state.cursor.char_range().is_some() {
+        return;
+    }
+    let len = doc.text.len();
+    let (start, end) = (doc.selection.start.min(len), doc.selection.end.min(len));
+    let caret = doc.cursor.min(len);
+    let anchor = if caret == start { end } else { start };
+    let (to, from) = (byte_to_char(&doc.text, caret), byte_to_char(&doc.text, anchor));
+    state.cursor.set_char_range(Some(CCursorRange { primary: CCursor::new(to), secondary: CCursor::new(from), h_pos: None }));
+    state.store(ctx, id);
 }
 
 /// Record the latest change in the undo history and keep an active
