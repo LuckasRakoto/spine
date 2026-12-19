@@ -371,6 +371,10 @@ pub struct Editor {
     pub line_numbers: bool,
     /// Typing past the editor's width starts a new line (in .tex files).
     pub hard_wrap: bool,
+    /// What Tab inserts: this many spaces, or a tab when `None`.
+    pub indent_spaces: Option<usize>,
+    /// Vertical lines at each level of indentation.
+    pub indent_guides: bool,
     /// Tab the user asked to close while it has unsaved changes.
     pub confirm_close: Option<usize>,
     env_items: Vec<(String, String)>,
@@ -398,6 +402,8 @@ impl Editor {
             wrap,
             line_numbers,
             hard_wrap: false,
+            indent_spaces: None,
+            indent_guides: true,
             confirm_close: None,
             vim: None,
             confirm_close_pending: None,
@@ -408,6 +414,12 @@ impl Editor {
             snippets: Vec::new(),
             env_items: COMMON_ENVIRONMENTS.iter().map(|e| (e.to_string(), String::new())).collect(),
         }
+    }
+
+    /// Tab and the indentation guides as set in Settings > Editor.
+    pub fn set_indent(&mut self, cfg: &crate::config::AppConfig) {
+        self.indent_spaces = cfg.indent_with_spaces.then_some(cfg.indent_spaces.clamp(1, 8) as usize);
+        self.indent_guides = cfg.indent_guides;
     }
 
     /// Turn vim emulation on or off (keeps the state while unchanged).
@@ -698,6 +710,8 @@ impl Editor {
         let wrap = self.wrap;
         let line_numbers = self.line_numbers;
         let hard_wrap = self.hard_wrap;
+        let indent_spaces = self.indent_spaces;
+        let indent_guides = self.indent_guides;
         let env_items = &self.env_items;
         let doc = &mut self.docs[idx];
         let id = doc.id();
@@ -842,10 +856,11 @@ impl Editor {
         }
         // Tab-stop navigation (when no popup wants Tab).
         if has_focus && candidates.is_empty() && doc.snippet.is_some() {
-            let (next, prev, esc) = ui.input_mut(|i| {
+            // Shift+Tab first: consume_key(NONE, Tab) also takes Shift+Tab.
+            let (prev, next, esc) = ui.input_mut(|i| {
                 (
-                    i.consume_key(Modifiers::NONE, Key::Tab),
                     i.consume_key(Modifiers::SHIFT, Key::Tab),
+                    i.consume_key(Modifiers::NONE, Key::Tab),
                     self.vim.is_none() && i.consume_key(Modifiers::NONE, Key::Escape),
                 )
             });
@@ -882,8 +897,10 @@ impl Editor {
                 // Tab or Enter takes the highlighted suggestion (snippets
                 // too); Shift+Enter is a plain new line (consume_key ignores
                 // Shift, hence the explicit check), and so is Enter after Esc.
-                let plain_enter = i.modifiers.is_none() && i.key_pressed(Key::Enter);
-                if i.consume_key(Modifiers::NONE, Key::Tab) || (plain_enter && i.consume_key(Modifiers::NONE, Key::Enter)) {
+                // Shift+Tab is left to outdent.
+                let plain = |i: &egui::InputState, k| i.modifiers.is_none() && i.key_pressed(k);
+                let (tab, enter) = (plain(i, Key::Tab), plain(i, Key::Enter));
+                if (tab && i.consume_key(Modifiers::NONE, Key::Tab)) || (enter && i.consume_key(Modifiers::NONE, Key::Enter)) {
                     accept = Some(candidates[doc.completion_index].0.clone());
                 }
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -914,6 +931,32 @@ impl Editor {
                 doc.last_edit = Some(now);
                 resp.changed = true;
                 track(doc, now);
+            }
+        }
+
+        // Tab / Shift+Tab (when no suggestion or snippet took it above):
+        // indent with a tab or spaces as set in Settings > Editor, and the
+        // selected lines all at once.
+        if has_focus && insert_like && ui.input(|i| i.key_pressed(Key::Tab) && !i.modifiers.command && !i.modifiers.alt) {
+            let outdent = ui.input(|i| i.modifiers.shift);
+            let sel = egui::text_edit::TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range()).map(|r| {
+                let (p, s): (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
+                char_to_byte(&doc.text, p.min(s))..char_to_byte(&doc.text, p.max(s))
+            });
+            if let Some(sel) = sel
+                && ui.input_mut(|i| i.consume_key(if outdent { Modifiers::SHIFT } else { Modifiers::NONE }, Key::Tab))
+            {
+                let (text, new_sel) = indent(&doc.text, sel, outdent, indent_spaces);
+                if text != doc.text {
+                    track(doc, now);
+                    doc.text = text;
+                    doc.dirty = true;
+                    doc.last_edit = Some(now);
+                    resp.changed = true;
+                    track(doc, now);
+                }
+                doc.cursor = new_sel.end;
+                doc.pending_select = Some(new_sel);
             }
         }
 
@@ -1002,6 +1045,34 @@ impl Editor {
                     ui.close();
                 }
             });
+
+            // Indentation guides: a line at each level, on the first row of
+            // each line (a wrapped row starts at the left edge, over text).
+            if indent_guides {
+                let (levels, unit) = indent_levels(&doc.text, indent_spaces.unwrap_or(TAB_COLUMNS));
+                let painter = ui.painter();
+                let clip = ui.clip_rect();
+                let space = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), ' '));
+                let p = crate::theme::current(ui);
+                let stroke = egui::Stroke::new(1.0, p.border.lerp_to_gamma(p.muted, 0.35));
+                let mut line = 0usize;
+                let mut new_line = true;
+                for row in &out.galley.rows {
+                    let y = out.galley_pos.y + row.pos.y;
+                    let h = row.row.height();
+                    if new_line && y + h >= clip.min.y && y <= clip.max.y {
+                        let cols = levels.get(line).copied().unwrap_or(0);
+                        for c in (0..cols).step_by(unit) {
+                            let x = (out.galley_pos.x + row.pos.x + c as f32 * space).round() + 0.5;
+                            painter.vline(x, y..=y + h, stroke);
+                        }
+                    }
+                    new_line = row.ends_with_newline;
+                    if row.ends_with_newline {
+                        line += 1;
+                    }
+                }
+            }
 
             if line_numbers {
                 let painter = ui.painter();
@@ -1218,6 +1289,136 @@ fn track(doc: &mut Document, now: Instant) {
     {
         doc.snippet = None;
     }
+}
+
+/// How wide a tab is drawn, in spaces (egui's fixed tab width).
+const TAB_COLUMNS: usize = 4;
+
+/// The width of a line's leading spaces and tabs, in columns.
+fn indent_columns(line: &str) -> usize {
+    line.chars()
+        .map_while(|c| match c {
+            ' ' => Some(1),
+            '\t' => Some(TAB_COLUMNS),
+            _ => None,
+        })
+        .sum()
+}
+
+/// Tab (or Shift+Tab with `outdent`) on the selection `sel` (bytes) of
+/// `text`; `spaces` is how many spaces a level is, or `None` for a tab.
+/// Returns the new text and selection.
+///
+/// * Tab with a caret, or a selection within a line, inserts a tab, or
+///   spaces up to the next multiple of `spaces` (replacing the selection).
+/// * Tab with lines selected adds a level to each (not to blank ones).
+/// * Shift+Tab takes a level (a tab, or up to a level of spaces) from the
+///   caret's line or each selected line.
+///
+/// A selection ending at the start of a line leaves that line alone.
+fn indent(text: &str, sel: Range<usize>, outdent: bool, spaces: Option<usize>) -> (String, Range<usize>) {
+    let unit = match spaces {
+        Some(n) => " ".repeat(n.max(1)),
+        None => "\t".to_string(),
+    };
+    let first = text[..sel.start].rfind('\n').map_or(0, |n| n + 1);
+    let multi = text[sel.clone()].contains('\n');
+    if !outdent && !multi {
+        let insert = match spaces {
+            Some(n) => {
+                let col = indent_columns(&text[first..sel.start].replace(|c: char| c != '\t', " "));
+                " ".repeat(n.max(1) - col % n.max(1))
+            }
+            None => unit,
+        };
+        let mut out = text.to_string();
+        out.replace_range(sel.clone(), &insert);
+        let caret = sel.start + insert.len();
+        return (out, caret..caret);
+    }
+    // The lines it applies to: from `first`, through the line with the
+    // selection's end (unless it's at that line's very start).
+    let end = if multi && text[..sel.end].ends_with('\n') { sel.end - 1 } else { sel.end };
+    let mut edits: Vec<(usize, usize, &str)> = Vec::new(); // (at, remove, insert)
+    let mut ls = first;
+    loop {
+        let le = text[ls..].find('\n').map_or(text.len(), |n| ls + n);
+        let line = &text[ls..le];
+        if outdent {
+            let remove = if line.starts_with('\t') {
+                1
+            } else {
+                line.len() - line.trim_start_matches(' ').len()
+            }
+            .min(spaces.unwrap_or(TAB_COLUMNS).max(1));
+            if remove > 0 {
+                edits.push((ls, remove, ""));
+            }
+        } else if !line.trim_matches([' ', '\t']).is_empty() {
+            edits.push((ls, 0, &unit));
+        }
+        if le >= end || le == text.len() {
+            break;
+        }
+        ls = le + 1;
+    }
+    let mut out = text.to_string();
+    for (at, remove, insert) in edits.iter().rev() {
+        out.replace_range(*at..at + remove, insert);
+    }
+    // A position after an edit moves with the text; one inside removed
+    // indentation goes to where it was.
+    let moved = |p: usize| {
+        let mut q = p as isize;
+        for (at, remove, insert) in &edits {
+            if p > *at {
+                q += insert.len() as isize - (p - at).min(*remove) as isize;
+            }
+        }
+        q as usize
+    };
+    (out, moved(sel.start)..moved(sel.end))
+}
+
+/// The indentation of each line in columns, for the guides, and the columns
+/// one level takes in this text: the most common step between a line and a
+/// more indented one after it (2 to 8 columns), or `fallback`. A blank line
+/// is as indented as the less indented of its neighbours, so the guides go
+/// through it.
+fn indent_levels(text: &str, fallback: usize) -> (Vec<usize>, usize) {
+    let lines: Vec<Option<usize>> = text.split('\n').map(|l| (!l.trim_matches([' ', '\t', '\r']).is_empty()).then(|| indent_columns(l))).collect();
+    let mut steps = [0usize; 9];
+    let mut prev = 0;
+    for &cols in lines.iter().flatten() {
+        if cols > prev && cols - prev >= 2 && cols - prev <= 8 {
+            steps[cols - prev] += 1;
+        }
+        prev = cols;
+    }
+    // The most common step; the smaller one on a tie.
+    let unit = (2..=8).rev().max_by_key(|&s| steps[s]).filter(|&s| steps[s] > 0).unwrap_or(fallback).max(1);
+    // Blank lines: the next non-blank line's indent, from the end.
+    let mut next = vec![0; lines.len()];
+    let mut after = 0;
+    for (i, l) in lines.iter().enumerate().rev() {
+        next[i] = after;
+        if let Some(c) = l {
+            after = *c;
+        }
+    }
+    let mut before = 0;
+    let levels = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| match l {
+            Some(c) => {
+                before = *c;
+                *c
+            }
+            None => before.min(next[i]),
+        })
+        .collect();
+    (levels, unit)
 }
 
 /// Is this line (without its indent) an `\item` (also `\item[…]`), and not
@@ -1590,6 +1791,61 @@ mod tests {
         let at = s.find('|').unwrap();
         let text = s.replacen('|', "", 1);
         continue_item(&text, at).map(|(t, c)| format!("{}|{}", &t[..c], &t[c..]))
+    }
+
+    /// Tab on `s`, whose selection is between « and » (or a caret at |),
+    /// shown the same way.
+    fn tab(s: &str, outdent: bool, spaces: Option<usize>) -> String {
+        let s = s.replace('|', "«»");
+        let a = s.find('«').unwrap();
+        let text = s.replace(['«', '»'], "");
+        let b = s.find('»').unwrap() - '«'.len_utf8();
+        let (t, r) = indent(&text, a..b, outdent, spaces);
+        if r.is_empty() { format!("{}|{}", &t[..r.start], &t[r.start..]) } else { format!("{}«{}»{}", &t[..r.start], &t[r.clone()], &t[r.end..]) }
+    }
+
+    #[test]
+    fn tab_inserts_a_tab_or_spaces_to_the_next_level() {
+        assert_eq!(tab("a|b", false, None), "a\t|b");
+        assert_eq!(tab("|x", false, Some(4)), "    |x");
+        assert_eq!(tab("ab|c", false, Some(4)), "ab  |c", "to the next multiple of 4");
+        assert_eq!(tab("  |x", false, Some(2)), "    |x");
+        assert_eq!(tab("\t|x", false, Some(4)), "\t    |x", "a tab is 4 columns wide");
+        assert_eq!(tab("a«bc»d", false, Some(2)), "a |d", "a selection within a line is replaced");
+    }
+
+    #[test]
+    fn tab_and_shift_tab_indent_the_selected_lines() {
+        let doc = "\\begin{itemize}\n\\item one\n\n\\item two\n\\end{itemize}";
+        // From the start of a line to the start of another: that one is left alone.
+        assert_eq!(
+            tab("\\begin{itemize}\n«\\item one\n\n\\item two\n»\\end{itemize}", false, Some(2)),
+            "\\begin{itemize}\n«  \\item one\n\n  \\item two\n»\\end{itemize}",
+            "blank lines get no trailing spaces"
+        );
+        assert_eq!(tab("\\begin{itemize}\n\\item o«ne\n\n\\item t»wo\n\\end{itemize}", false, None), "\\begin{itemize}\n\t\\item o«ne\n\n\t\\item t»wo\n\\end{itemize}");
+        // Shift+Tab undoes it.
+        let indented = "\\begin{itemize}\n«  \\item one\n\n  \\item two\n»\\end{itemize}";
+        assert_eq!(tab(indented, true, Some(2)), doc.replacen("\\item one", "«\\item one", 1).replacen("\\end", "»\\end", 1));
+        // On one line, wherever the caret is; the caret moves with the text.
+        assert_eq!(tab("    \\item t|wo", true, Some(2)), "  \\item t|wo");
+        assert_eq!(tab("\t\\item |two", true, Some(4)), "\\item |two", "a tab is one level");
+        assert_eq!(tab(" | \\item two", true, Some(4)), "|\\item two", "a caret in the removed indentation goes to its start");
+        assert_eq!(tab(" \\item |two", true, Some(4)), "\\item |two", "less than a level: what there is");
+        assert_eq!(tab("\\item |two", true, Some(4)), "\\item |two", "nothing to take away");
+        assert_eq!(tab("      \\item |two", true, None), "  \\item |two", "with tabs, a level of spaces is 4");
+    }
+
+    #[test]
+    fn indentation_guides_follow_the_text() {
+        let text = "\\begin{itemize}\n  \\item one\n\n  \\begin{enumerate}\n    \\item a\n  \\end{enumerate}\n\\end{itemize}\n";
+        let (levels, unit) = indent_levels(text, 4);
+        assert_eq!(unit, 2, "the file's own step, not the setting");
+        assert_eq!(levels, vec![0, 2, 2, 2, 4, 2, 0, 0], "the blank line continues its block");
+        let (levels, unit) = indent_levels("a\n\tb\n\t\tc\n", 2);
+        assert_eq!((levels, unit), (vec![0, 4, 8, 0], 4), "a tab is 4 columns");
+        assert_eq!(indent_levels("no indentation\n", 3).1, 3, "nothing to go by: the setting");
+        assert_eq!(indent_levels("a\n b\n", 2).1, 2, "one-space alignment isn't a level");
     }
 
     #[test]

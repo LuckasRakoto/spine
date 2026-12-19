@@ -313,6 +313,29 @@ fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         ui.label("");
         ui.checkbox(&mut cfg.show_line_numbers, "Show line numbers");
         ui.end_row();
+        ui.label("");
+        ui.checkbox(&mut cfg.indent_guides, "Show indentation guides")
+            .on_hover_text("A faint vertical line at each level of indentation, to see which lines go together.");
+        ui.end_row();
+        ui.label("Tab key");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut cfg.indent_with_spaces, false, "Inserts a tab");
+            ui.radio_value(&mut cfg.indent_with_spaces, true, "Inserts spaces");
+        });
+        ui.end_row();
+        if cfg.indent_with_spaces {
+            ui.label("Spaces per Tab");
+            let r = ui.add(egui::Slider::new(&mut cfg.indent_spaces, 1..=8));
+            let _ = r.accessible_name("Spaces per Tab");
+            ui.end_row();
+        }
+        ui.label("");
+        ui.label(
+            egui::RichText::new("Tab indents the selected lines, and Shift+Tab takes one level of indentation away.")
+                .small()
+                .color(theme::current(ui).muted),
+        );
+        ui.end_row();
         ui.label("Autosave");
         ui.add(egui::Slider::new(&mut cfg.autosave_secs, 0..=300).suffix(" s").text("0 = off"));
         ui.end_row();

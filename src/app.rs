@@ -293,6 +293,7 @@ impl WsState {
         };
         s.editor.snippets = snippets;
         s.editor.hard_wrap = cfg.hard_wrap;
+        s.editor.set_indent(cfg);
         s.sync_bib_on_open();
         let main = s.ws.main_path();
         if main.is_file() {
@@ -1603,6 +1604,7 @@ impl eframe::App for ThesisApp {
                 ws.editor.wrap = self.config.word_wrap;
                 ws.editor.line_numbers = self.config.show_line_numbers;
                 ws.editor.hard_wrap = self.config.hard_wrap;
+                ws.editor.set_indent(&self.config);
             }
             self.save_config();
         }
