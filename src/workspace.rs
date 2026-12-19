@@ -146,14 +146,17 @@ impl Workspace {
         };
         if !root.join(&settings.main_file).is_file()
             && let Some(main) = guess_main_file(&root) {
+                log::info!("{} not found, using {main} as the main file", settings.main_file);
                 settings.main_file = main;
             }
+        log::debug!("thesis settings: {settings:?}");
         Ok(Self { root, settings })
     }
 
     /// Create a new thesis in `root` from `template`. Existing files are
     /// never overwritten; a folder that already has a main.tex is refused.
     pub fn create(root: &Path, title: &str, author: &str, template: Template) -> Result<Self, String> {
+        log::info!("creating a new thesis in {}", root.display());
         if root.join("main.tex").exists() {
             return Err(format!("{} already contains a main.tex — open it instead", root.display()));
         }

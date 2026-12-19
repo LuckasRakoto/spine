@@ -64,6 +64,7 @@ fn agent(timeout_secs: u64) -> ureq::Agent {
 }
 
 fn network_error(e: ureq::Error) -> String {
+    log::warn!("OpenRouter request failed: {e}");
     format!("Couldn't reach OpenRouter. Check the internet connection. ({e})")
 }
 
@@ -71,7 +72,8 @@ fn network_error(e: ureq::Error) -> String {
 fn read_reply(mut resp: ureq::http::Response<ureq::Body>) -> Result<Value, String> {
     let status = resp.status().as_u16();
     let body = resp.body_mut().read_to_string().map_err(network_error)?;
-    parse_reply(status, &body)
+    log::debug!("OpenRouter answered {status} ({} bytes)", body.len());
+    parse_reply(status, &body).inspect_err(|e| log::warn!("OpenRouter error (HTTP {status}): {e}"))
 }
 
 fn parse_reply(status: u16, body: &str) -> Result<Value, String> {
@@ -144,6 +146,7 @@ impl KeyInfo {
 }
 
 pub fn fetch_key_info(key: &str) -> Result<KeyInfo, String> {
+    log::info!("checking the OpenRouter key");
     let resp = agent(20).get(format!("{API}/key")).header("Authorization", format!("Bearer {key}")).call().map_err(network_error)?;
     let v = read_reply(resp)?;
     parse_key_info(&v)
@@ -155,6 +158,7 @@ fn parse_key_info(v: &Value) -> Result<KeyInfo, String> {
 
 /// Ids of the models that are free right now, the free router first.
 pub fn fetch_free_models() -> Result<Vec<String>, String> {
+    log::info!("fetching the list of free OpenRouter models");
     let resp = agent(20).get(format!("{API}/models")).call().map_err(network_error)?;
     Ok(free_models(&read_reply(resp)?))
 }
@@ -264,7 +268,9 @@ pub fn clean_overview(s: &str) -> String {
 
 /// Read the PDF, ask the model, and return the overview to save.
 pub fn write_overview(key: &str, model: &str, meta: &PaperMeta, pdf: &Path) -> Result<AiOverview, String> {
-    let text = prepare_text(&pdf_text(pdf)?);
+    let start = std::time::Instant::now();
+    let text = prepare_text(&pdf_text(pdf).inspect_err(|e| log::warn!("no text from {}: {e}", pdf.display()))?);
+    log::info!("AI overview: sending {} characters of {} to {model}", text.len(), pdf.display());
     let body = overview_request(model, meta, &text);
     let resp = agent(180)
         .post(format!("{API}/chat/completions"))
@@ -272,6 +278,7 @@ pub fn write_overview(key: &str, model: &str, meta: &PaperMeta, pdf: &Path) -> R
         .send_json(&body)
         .map_err(network_error)?;
     let (text, used) = parse_chat(&read_reply(resp)?, model)?;
+    log::info!("AI overview: answer from {used} in {:.1}s", start.elapsed().as_secs_f32());
     Ok(AiOverview { text, model: used, created: crate::library::now_unix() })
 }
 

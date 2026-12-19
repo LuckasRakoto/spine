@@ -250,6 +250,7 @@ pub struct Document {
 impl Document {
     pub fn load(path: &Path, rel: String) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        log::debug!("opened {} ({} bytes)", path.display(), text.len());
         Ok(Self {
             path: path.to_path_buf(),
             rel,
@@ -269,6 +270,7 @@ impl Document {
 
     pub fn save(&mut self) -> Result<(), String> {
         crate::fsutil::write_atomic(&self.path, self.text.as_bytes()).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        log::debug!("saved {} ({} bytes)", self.path.display(), self.text.len());
         self.dirty = false;
         self.disk_mtime = mtime(&self.path);
         Ok(())
@@ -289,6 +291,7 @@ impl Document {
             return false;
         }
         if let Ok(t) = std::fs::read_to_string(&self.path) {
+            log::info!("{} changed on disk, reloaded", self.path.display());
             self.text = t.replace("\r\n", "\n");
             self.history.reset(&self.text);
             self.cursor = self.cursor.min(self.text.len());

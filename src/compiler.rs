@@ -449,8 +449,10 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
     let pdf_path = out_dir.join(format!("{stem}.pdf"));
     let synctex_path = out_dir.join(format!("{stem}.synctex.gz"));
     let out = |s: String| send(CompileEvent::Output(s));
+    log::info!("compile {} in {} with {}", req.main, req.root.display(), req.pipeline.describe());
 
     if let Err(e) = mirror_source_dirs(&req.root, &req.settings.out_dir) {
+        log::warn!("could not prepare the output directory {}: {e}", out_dir.display());
         out(format!("warning: could not prepare output directory: {e}"));
     }
 
@@ -458,10 +460,21 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
     let mut cancelled = false;
     let run = |step: Step| -> Result<bool, ()> {
         out(format!("$ {} {}", step.program.display(), step.args.join(" ")));
+        log::debug!("run {} {}", step.program.display(), step.args.join(" "));
+        let t = Instant::now();
         match run_step(&step, &req.root, cancel, &out) {
-            RunResult::Exited(success) => Ok(success),
+            RunResult::Exited(success) => {
+                let ms = t.elapsed().as_millis();
+                if success {
+                    log::debug!("{} succeeded in {ms} ms", step.program.display());
+                } else {
+                    log::info!("{} exited with an error after {ms} ms", step.program.display());
+                }
+                Ok(success)
+            }
             RunResult::Cancelled => Err(()),
             RunResult::Failed(e) => {
+                log::error!("{e}");
                 out(format!("error: {e}"));
                 Ok(false)
             }
@@ -492,6 +505,7 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
                     }),
                     (BibTool::None, _, _) => None,
                     _ => {
+                        log::warn!("the document needs {bib_tool:?} but it was not found");
                         out(format!("warning: the document needs {bib_tool:?} but it was not found"));
                         None
                     }
@@ -511,6 +525,7 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
         Ok(())
     })();
     if result.is_err() {
+        log::info!("compile cancelled");
         cancelled = true;
         out("Compilation cancelled.".into());
     }
@@ -532,6 +547,14 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
     } else {
         format!("Failed: {errors} error(s) — no PDF produced")
     };
+    if success {
+        log::info!("compile: {summary}");
+    } else {
+        log::warn!("compile: {summary}");
+        for d in diagnostics.iter().filter(|d| d.severity == Severity::Error).take(10) {
+            log::warn!("  {}:{}: {}", d.file.as_deref().unwrap_or("?"), d.line.map(|l| l.to_string()).unwrap_or_default(), d.message);
+        }
+    }
     CompileOutcome { success, cancelled, pdf, synctex, diagnostics, duration, summary }
 }
 

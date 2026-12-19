@@ -25,6 +25,7 @@ mod job;
 mod json_merge;
 mod library;
 mod library_view;
+mod logging;
 mod logparse;
 mod new_thesis;
 mod pdfview;
@@ -48,6 +49,7 @@ fn main() -> eframe::Result {
     if args.get(1).is_some_and(|a| a == json_merge::DRIVER_ARG) {
         std::process::exit(json_merge::driver(&args[2..]));
     }
+    logging::init();
     // Optional first argument: a folder or file to open (the spine command).
     let open = cli::arg();
     // The version an update replaced, if any.
@@ -61,5 +63,14 @@ fn main() -> eframe::Result {
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/spine-256.png")).expect("bundled icon")),
         ..Default::default()
     };
-    eframe::run_native("Spine", options, Box::new(move |cc| Ok(Box::new(app::ThesisApp::new(cc, open)))))
+    if let Some(p) = &open {
+        log::info!("opening from the command line: {}", p.display());
+    }
+    let result = eframe::run_native("Spine", options, Box::new(move |cc| Ok(Box::new(app::ThesisApp::new(cc, open)))));
+    match &result {
+        Ok(()) => log::info!("==== Spine closed ===="),
+        Err(e) => log::error!("the window could not run: {e}"),
+    }
+    log::logger().flush();
+    result
 }

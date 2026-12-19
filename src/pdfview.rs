@@ -65,13 +65,16 @@ fn worker_loop(rx: Receiver<Cmd>, tx: Sender<Msg>, ctx: egui::Context) {
         let data = match std::fs::read(&path) {
             Ok(d) => d,
             Err(e) => {
+                log::warn!("could not read {}: {e}", path.display());
                 send(Msg::Failed { generation, error: format!("{}: {e}", path.display()) });
                 continue;
             }
         };
+        let bytes = data.len();
         let pdf = match Pdf::new(data) {
             Ok(p) => p,
             Err(e) => {
+                log::warn!("could not parse the PDF {}: {e:?}", path.display());
                 send(Msg::Failed { generation, error: format!("Could not read PDF: {e:?}") });
                 continue;
             }
@@ -80,6 +83,7 @@ fn worker_loop(rx: Receiver<Cmd>, tx: Sender<Msg>, ctx: egui::Context) {
             let (w, h) = p.render_dimensions();
             vec2(w, h)
         }).collect();
+        log::debug!("PDF loaded: {} ({} pages, {bytes} bytes)", path.display(), sizes.len());
         send(Msg::Loaded { generation, sizes });
 
         let cache = RenderCache::new();
@@ -132,6 +136,7 @@ fn worker_loop(rx: Receiver<Cmd>, tx: Sender<Msg>, ctx: egui::Context) {
             );
             let size = [pixmap.width() as usize, pixmap.height() as usize];
             if size[0] == 0 || size[1] == 0 {
+                log::warn!("page {} of {} rendered empty at scale {scale}", page_idx + 1, path.display());
                 continue;
             }
             let image = ColorImage::from_rgba_premultiplied(size, pixmap.data_as_u8_slice());

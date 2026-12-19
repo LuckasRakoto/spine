@@ -183,6 +183,21 @@ What's supported:
 You can also drop files onto the window: a PDF opens the add-paper form with
 it attached, a `.bib` is imported, and a `.tex` file opens in the editor.
 
+## Logs
+
+Spine writes a diagnostic log, `logs/spine.log`, next to its preferences
+file (in `spine-data/logs/` in portable mode). **Settings > Help > Open log
+folder** opens it; send `spine.log` along with a bug report. It records
+what the app did (theses opened, compiles and their errors, git commands,
+updates, AI requests, file operations, every message shown on screen) and
+any crash with its backtrace. API keys and passwords in remote URLs are
+never written. The file is rotated at 5 MB (the previous one is kept as
+`spine.old.log`).
+
+Set `SPINE_LOG=debug` (or `trace`) for more detail, such as every git
+command and file save. Debug builds log at `debug` and also print to the
+terminal.
+
 ## Development
 
 ```sh

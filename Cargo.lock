@@ -3686,6 +3686,7 @@ dependencies = [
  "egui_kittest",
  "flate2",
  "hayro",
+ "log",
  "minisign-verify",
  "rfd",
  "serde",

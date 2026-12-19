@@ -71,7 +71,8 @@ pub fn open_external(path: &Path) -> std::io::Result<()> {
     };
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(path).spawn().map(|_| ())
+    log::debug!("open with the system: {}", path.display());
+    cmd.arg(path).spawn().map(|_| ()).inspect_err(|e| log::warn!("could not open {} with the system: {e}", path.display()))
 }
 
 #[cfg(test)]
