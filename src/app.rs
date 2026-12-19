@@ -206,6 +206,9 @@ pub struct WsState {
     pub ai: crate::ai::AiSettings,
     /// The AI overview being written, and for which paper (one at a time).
     pub ai_overview_job: Option<(u64, crate::ai::Job<crate::library::AiOverview>)>,
+    /// The Ask AI chat beside the editor.
+    pub assistant: crate::assistant::Assistant,
+    pub show_assistant: bool,
     /// The file the last scan started from: rescan when it changes.
     pub scanned_root: String,
 }
@@ -283,6 +286,8 @@ impl WsState {
             snippets_locked,
             ai: cfg.ai.clone(),
             ai_overview_job: None,
+            assistant: Default::default(),
+            show_assistant: false,
             scanned_root: String::new(),
             ws,
         };
@@ -358,6 +363,10 @@ impl WsState {
 
     fn poll_ai(&mut self) {
         self.prefs.poll();
+        if self.assistant.poll() {
+            // The usage shown in Settings is out of date now.
+            self.prefs.ai.checked_key = None;
+        }
         let Some((id, job)) = &self.ai_overview_job else { return };
         let id = *id;
         let Some(result) = job.poll() else { return };
@@ -654,7 +663,7 @@ impl WsState {
         let mac = ctx.os().is_mac();
         // In source control the commit box owns Commit's keys (⌘Enter).
         let commit_keys: Vec<_> = if self.view == View::Git { km.get(C::Commit).to_vec() } else { Vec::new() };
-        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git) = ctx.input_mut(|i| {
+        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git, assistant) = ctx.input_mut(|i| {
             let compile = km.get(C::Compile).iter().filter(|b| !commit_keys.contains(b)).any(|&b| {
                 let one = crate::keymap::Keymap::single(b);
                 consume(i, &one, C::Compile, mac)
@@ -672,10 +681,16 @@ impl WsState {
                 consume(i, &km, C::ViewWrite, mac),
                 consume(i, &km, C::AddPaper, mac),
                 consume(i, &km, C::ViewGit, mac),
+                consume(i, &km, C::ToggleAssistant, mac),
             )
         });
         if git {
             self.view = View::Git;
+        }
+        if assistant {
+            let show = !(self.show_assistant && self.view == View::Write);
+            self.view = View::Write;
+            self.set_assistant_shown(show);
         }
         if write {
             self.view = View::Write;

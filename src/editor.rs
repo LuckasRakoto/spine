@@ -239,6 +239,9 @@ pub struct Document {
     pending_select: Option<Range<usize>>,
     /// Current cursor (byte offset), updated each frame.
     pub cursor: usize,
+    /// The selection (bytes, start ≤ end), updated while the editor has the
+    /// keyboard, so it is still known after clicking elsewhere.
+    pub selection: Range<usize>,
     completion_index: usize,
     completion_dismissed_at: Option<usize>,
     /// A snippet whose tab stops are being filled in.
@@ -263,6 +266,7 @@ impl Document {
             highlighter: CachedHighlighter::default(),
             pending_select: None,
             cursor: 0,
+            selection: 0..0,
             completion_index: 0,
             completion_dismissed_at: None,
             snippet: None,
@@ -518,6 +522,29 @@ impl Editor {
     /// Text of an open document (unsaved edits included).
     pub fn text_of(&self, path: &Path) -> Option<&str> {
         self.find_doc(path).map(|i| self.docs[i].text.as_str())
+    }
+
+    /// Put `s` in place of the selection, or at the cursor when nothing is
+    /// selected, and select it. False when no file is open.
+    pub fn replace_selection(&mut self, s: &str) -> bool {
+        let Some(doc) = self.active_doc_mut() else { return false };
+        let len = doc.text.len();
+        let mut range = doc.selection.start.min(len)..doc.selection.end.min(len);
+        if range.is_empty() || !doc.text.is_char_boundary(range.start) || !doc.text.is_char_boundary(range.end) {
+            let at = doc.cursor.min(len);
+            range = at..at;
+        }
+        if !doc.text.is_char_boundary(range.start) {
+            return false;
+        }
+        doc.text.replace_range(range.clone(), s);
+        let end = range.start + s.len();
+        doc.cursor = end;
+        doc.selection = range.start..end;
+        doc.dirty = true;
+        doc.last_edit = Some(Instant::now());
+        doc.pending_select = Some(range.start..end);
+        true
     }
 
     /// Insert text at the active document's cursor.
@@ -1002,6 +1029,8 @@ impl Editor {
         }
         if let Some(range) = out.cursor_range {
             let primary: usize = range.primary.index.into();
+            let secondary: usize = range.secondary.index.into();
+            doc.selection = char_to_byte(&doc.text, primary.min(secondary))..char_to_byte(&doc.text, primary.max(secondary));
             // Keep vim's cursor unless the user moved the caret (mouse, arrows).
             let vim_owns = self.vim.is_some() && self.vim_caret == Some(primary);
             if !vim_owns {

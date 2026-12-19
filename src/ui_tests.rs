@@ -1531,10 +1531,10 @@ fn editor_toolbar_scrolls_instead_of_overlapping() {
         h.run_steps(10);
     };
 
-    // Narrow, without the file list: Wrap / Problems / PDF stay on the right,
-    // the tools between scroll.
+    // Narrow, without the file list: Wrap / Problems / PDF / AI stay on the
+    // right, the tools between scroll.
     h.state_mut().ws.as_mut().unwrap().show_files = false;
-    h.set_size(egui::vec2(1000.0, 700.0));
+    h.set_size(egui::vec2(1080.0, 700.0));
     h.run_steps(5);
     let compile = rect(&h, "Compile");
     let wrap = rect(&h, "Wrap");
@@ -1686,4 +1686,122 @@ fn new_thesis_can_be_cloned_from_git() {
     assert_eq!(h.state().ws.as_ref().unwrap().ws.root, root);
     assert!(std::fs::read_to_string(root.join("main.tex")).unwrap().contains("Cloned"));
     assert!(root.join(".git").exists(), "a repository, ready to push and pull");
+}
+
+/// Stands in for the AI in tests: checks the selection was sent and
+/// answers with a correction in a code block.
+fn fake_ask(_key: &str, body: &serde_json::Value) -> Result<(String, String), String> {
+    let last = body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
+    if !last.starts_with("Fix the grammar") || !last.contains("<<<\nTheir are two results.\n>>>") {
+        return Err(format!("unexpected question: {last:?}"));
+    }
+    Ok(("Corrected:\n```latex\nThere are two results.\n```\nChanged \"Their\" to \"There\".".into(), "test/model".into()))
+}
+
+/// Ask AI: select a sentence, ask about it, insert the corrected text.
+#[test]
+fn ask_ai_about_the_selection_and_insert_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("notes.tex"), "Intro.\nTheir are two results.\nEnd.\n").unwrap();
+    let config = crate::config::AppConfig {
+        tour_seen: true,
+        ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into() },
+        ..Default::default()
+    };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+    h.state_mut().ws.as_mut().unwrap().assistant.ask = fake_ask;
+    h.run_steps(2);
+    h.get_by_label("Editor: notes.tex").click();
+    h.run_steps(2);
+    let sentence = "Intro.\n".len().."Intro.\nTheir are two results.".len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(sentence.clone());
+    h.run_steps(3);
+    assert_eq!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().selection, sentence);
+
+    h.get_by_label("AI").click();
+    h.run_steps(3);
+    assert!(h.state().ws.as_ref().unwrap().show_assistant);
+    h.get_by_label("Include notes.tex, line 2 (selected)");
+    for c in "Fix the grammar".chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    h.key_press(egui::Key::Enter);
+    let answered = step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.assistant.busy()));
+    let w = h.state().ws.as_ref().unwrap();
+    assert!(answered && w.assistant.error.is_none(), "answered: {:?}", w.assistant.error);
+    assert_eq!(w.assistant.messages.len(), 2);
+    assert!(w.assistant.input.is_empty(), "the box is emptied for the next question");
+    h.run_steps(2);
+    h.get_by_label("There are two results.");
+    h.get_by_label("Insert").click();
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "Intro.\nThere are two results.\nEnd.\n", "the correction replaced the selection");
+
+    h.get_by_label("New chat").click();
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().assistant.messages.is_empty());
+}
+
+#[test]
+#[ignore = "needs a GPU; writes target/ui-screenshots/ask-ai-*.png"]
+fn ask_ai_screenshots() {
+    use crate::assistant::{Attachment, Message, Role};
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-screenshots");
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, theme) in [("dark", crate::theme::ThemeChoice::Dark), ("light", crate::theme::ThemeChoice::Light)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = demo_workspace(dir.path());
+        let config = crate::config::AppConfig {
+            theme,
+            tour_seen: true,
+            ai: crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), model: "openrouter/free".into() },
+            ..Default::default()
+        };
+        let mut h = harness_with(dir.path(), root, config);
+        h.run_steps(3);
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.set_assistant_shown(true);
+        w.assistant.messages = vec![
+            Message {
+                role: Role::User,
+                text: "Is this sentence correct?".into(),
+                attachments: vec![Attachment { label: "chapters/introduction.tex, line 3 (selected)".into(), text: String::new() }],
+                model: None,
+            },
+            Message {
+                role: Role::Assistant,
+                text: "Almost. \"changed NLP\" reads better as \"have changed natural language processing\":\n```latex\nTransformers \\citep{vaswani2017attention} have changed natural language processing.\n```\n- Present perfect: the change still matters.\n- Spell out NLP the first time.".into(),
+                attachments: Vec::new(),
+                model: Some("google/gemma-4-31b-it:free".into()),
+            },
+        ];
+        w.assistant.input = "And how do I add a footnote?".into();
+        h.run_steps(4);
+        h.render().unwrap().save(out.join(format!("ask-ai-{name}.png"))).unwrap();
+    }
+}
+
+/// Without an API key, Ask AI says where to add one.
+#[test]
+fn ask_ai_without_a_key_points_to_settings() {
+    if std::env::var(crate::ai::KEY_ENV).is_ok() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::A);
+    h.run_steps(2);
+    assert!(h.state().ws.as_ref().unwrap().show_assistant, "the shortcut opens it");
+    h.get_by_label("Open Settings > AI").click();
+    h.run_steps(2);
+    let w = h.state().ws.as_ref().unwrap();
+    assert_eq!(w.view, View::Settings);
+    assert_eq!(w.prefs.tab, crate::settings_view::SettingsTab::Ai);
 }
