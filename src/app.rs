@@ -341,8 +341,8 @@ impl WsState {
         if self.ai_overview_job.is_some() {
             return;
         }
-        let Some(key) = self.ai.key() else {
-            self.toasts.error("Add an OpenRouter API key in Settings > AI first.");
+        let Some(access) = self.ai.access() else {
+            self.toasts.error(format!("Add a {} API key in Settings > AI first.", self.ai.provider.name()));
             return;
         };
         let Some(p) = self.library.get(id) else { return };
@@ -357,7 +357,7 @@ impl WsState {
         };
         let model = self.ai.model().to_string();
         log::info!("AI overview for paper {id} with {model} ({})", pdf.display());
-        let job = crate::ai::Job::spawn(ctx, move || crate::ai::write_overview(&key, &model, &meta, &pdf));
+        let job = crate::ai::Job::spawn(ctx, move || crate::ai::write_overview(&access, &model, &meta, &pdf));
         self.ai_overview_job = Some((id, job));
     }
 
@@ -663,7 +663,7 @@ impl WsState {
         let mac = ctx.os().is_mac();
         // In source control the commit box owns Commit's keys (⌘Enter).
         let commit_keys: Vec<_> = if self.view == View::Git { km.get(C::Commit).to_vec() } else { Vec::new() };
-        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git, assistant) = ctx.input_mut(|i| {
+        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git, assistant, add_to_assistant) = ctx.input_mut(|i| {
             let compile = km.get(C::Compile).iter().filter(|b| !commit_keys.contains(b)).any(|&b| {
                 let one = crate::keymap::Keymap::single(b);
                 consume(i, &one, C::Compile, mac)
@@ -682,8 +682,12 @@ impl WsState {
                 consume(i, &km, C::AddPaper, mac),
                 consume(i, &km, C::ViewGit, mac),
                 consume(i, &km, C::ToggleAssistant, mac),
+                consume(i, &km, C::AddToAssistant, mac),
             )
         });
+        if add_to_assistant && self.view == View::Write {
+            self.add_selection_to_assistant();
+        }
         if git {
             self.view = View::Git;
         }

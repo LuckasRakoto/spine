@@ -356,6 +356,8 @@ pub struct EditorResponse {
     pub message: Option<String>,
     /// A LaTeX line was double-clicked: show the cursor's position in the PDF.
     pub sync_to_pdf: bool,
+    /// "Add to Ask AI" was chosen in the editor's menu.
+    pub add_to_assistant: bool,
 }
 
 pub struct Editor {
@@ -915,8 +917,16 @@ impl Editor {
             self.vim_caret = Some(to);
             ui.memory_mut(|m| m.request_focus(id));
         }
+        // A right-click keeps the selection (the text box would move the caret
+        // to it), so the editor's menu can add the selection to Ask AI.
+        let right_button = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary) || i.pointer.button_down(egui::PointerButton::Secondary));
+        let kept = right_button
+            .then(|| egui::text_edit::TextEditState::load(ui.ctx(), id))
+            .flatten()
+            .filter(|s| s.cursor.char_range().is_some_and(|r| r.primary != r.secondary));
         let mut scroll_to: Option<usize> = None;
         let mut output = None;
+        let mut add_to_assistant = false;
         // How many characters fit on a line, for the automatic line break.
         let cols = {
             let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
@@ -939,8 +949,24 @@ impl Editor {
                 // frame is given, and the line numbers are drawn in it.
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 }))
                 .layouter(&mut layouter);
-            let out = te.show(ui);
+            let mut out = te.show(ui);
+            if let Some(state) = kept
+                && out.response.response.hovered()
+            {
+                out.cursor_range = state.cursor.char_range();
+                state.store(ui.ctx(), id);
+            }
             let _ = out.response.response.clone().accessible_name(format!("Editor: {}", doc.rel));
+            // Right-click: send the selection to the chat, like VS Code.
+            let selected = !doc.selection.is_empty();
+            out.response.response.context_menu(|ui| {
+                let shortcut = crate::keymap::label(ui.ctx(), crate::keymap::Command::AddToAssistant);
+                let item = egui::Button::new("Add to Ask AI").shortcut_text(shortcut);
+                if ui.add_enabled(selected, item).on_disabled_hover_text("Select some text first").clicked() {
+                    add_to_assistant = true;
+                    ui.close();
+                }
+            });
 
             if line_numbers {
                 let painter = ui.painter();
@@ -1020,6 +1046,7 @@ impl Editor {
             }
             output = Some(out);
         });
+        resp.add_to_assistant = add_to_assistant;
         let Some(out) = output else { return resp };
         if out.response.changed() {
             doc.dirty = true;

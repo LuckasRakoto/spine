@@ -24,6 +24,8 @@ enum Action {
     Clear,
     Close,
     OpenSettings,
+    AddSelection,
+    Unpin(usize),
 }
 
 impl WsState {
@@ -33,11 +35,25 @@ impl WsState {
         self.assistant.focus_input = show;
     }
 
+    /// The editor's selection, for the next question (⌘L or the editor's
+    /// menu, like VS Code's "Add selection to chat").
+    pub fn add_selection_to_assistant(&mut self) {
+        let Some(a) = self.editor.active_doc().and_then(|d| crate::assistant::selection_attachment(&d.rel, &d.text, d.selection.clone())) else {
+            self.toasts.info("Select some text in the editor first.");
+            return;
+        };
+        if !self.assistant.pin(a) {
+            self.toasts.info("That passage is already in Ask AI.");
+        }
+        self.set_assistant_shown(true);
+    }
+
     pub fn assistant_panel(&mut self, ui: &mut egui::Ui) {
         let mut action: Option<Action> = None;
         let attach_text = self.editor.active_doc().and_then(|d| crate::assistant::text_attachment(&d.rel, &d.text, d.selection.clone()));
         let attach_errors = self.last_outcome.as_ref().and_then(|o| crate::assistant::errors_attachment(&o.diagnostics));
-        let key = self.ai.key();
+        let access = self.ai.access();
+        let provider = self.ai.provider.name();
         let model = self.ai.model().to_string();
 
         egui::Panel::right("assistant").resizable(true).default_size(340.0).min_size(260.0).show(ui, |ui| {
@@ -55,9 +71,11 @@ impl WsState {
             });
             ui.separator();
 
-            if key.is_none() {
+            if access.is_none() {
                 ui.add_space(8.0);
-                ui.label("Ask AI answers questions about LaTeX, wording and grammar. It uses AI through OpenRouter, like the paper overviews: add an API key (free ones exist) in Settings > AI.");
+                ui.label(format!(
+                    "Ask AI answers questions about LaTeX, wording and grammar. It uses AI through {provider}, like the paper overviews: add an API key in Settings > AI (both OpenRouter and Groq have free plans)."
+                ));
                 ui.add_space(6.0);
                 if ui.button("Open Settings > AI").clicked() {
                     action = Some(Action::OpenSettings);
@@ -68,14 +86,39 @@ impl WsState {
             // The question box, at the bottom.
             egui::Panel::bottom("assistant-compose").show_separator_line(true).show(ui, |ui| {
                 ui.add_space(6.0);
-                match &attach_text {
-                    Some(a) => {
-                        ui.checkbox(&mut self.assistant.attach_text, format!("Include {}", a.label))
-                            .on_hover_text("Sent with the question, so the AI can see what you're asking about. Select text in the editor to send just that.");
+                // Passages added with ⌘L or the editor's menu, sent instead of
+                // the automatic one.
+                for (i, a) in self.assistant.pinned.iter().enumerate() {
+                    // Each passage gets its own id, so their × don't clash.
+                    ui.push_id(("pinned", &a.label), |ui| {
+                        egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let preview: String = a.text.chars().take(600).collect();
+                                ui.label(egui::RichText::new(&a.label).small()).on_hover_text(egui::RichText::new(preview).monospace());
+                                if ui.small_button("×").on_hover_text("Don't send this").clicked() {
+                                    action = Some(Action::Unpin(i));
+                                }
+                            });
+                        });
+                    });
+                }
+                let can_add = self.editor.active_doc().is_some_and(|d| crate::assistant::selection_attachment(&d.rel, &d.text, d.selection.clone()).is_some());
+                // The automatic passage gives way to what was added.
+                if self.assistant.pinned.is_empty() {
+                    match &attach_text {
+                        Some(a) => {
+                            ui.checkbox(&mut self.assistant.attach_text, format!("Include {}", a.label)).on_hover_text(
+                                "Sent with the question, so the AI can see what you're asking about. Select text in the editor to send just that, or add passages with Add selection.",
+                            );
+                        }
+                        None => {
+                            ui.weak("Open a file to ask about its text.");
+                        }
                     }
-                    None => {
-                        ui.weak("Open a file to ask about its text.");
-                    }
+                }
+                let hint = crate::keymap::fill(ui.ctx(), "Add the editor's selection to this question ({key:add-to-assistant}, or right-click in the editor). Add several, from any file.");
+                if ui.add_enabled(can_add, egui::Button::new("+ Add selection").small()).on_hover_text(hint.as_str()).on_disabled_hover_text(hint.as_str()).clicked() {
+                    action = Some(Action::AddSelection);
                 }
                 if let Some(a) = &attach_errors {
                     ui.checkbox(&mut self.assistant.attach_errors, format!("Include {}", a.label));
@@ -102,7 +145,7 @@ impl WsState {
                     }
                     ui.add(egui::Label::new(egui::RichText::new("Enter sends · Shift+Enter: new line").weak()).wrap());
                 });
-                ui.weak(format!("Sent to OpenRouter ({model}) only when you press Send."));
+                ui.weak(format!("Sent to {provider} ({model}) only when you press Send."));
                 ui.add_space(4.0);
             });
 
@@ -170,25 +213,15 @@ impl WsState {
         match action {
             None => {}
             Some(Action::Send) => {
-                let Some(key) = key else { return };
+                let Some(access) = access else { return };
                 let question = std::mem::take(&mut self.assistant.input);
-                let mut attachments = Vec::new();
-                if self.assistant.attach_text
-                    && let Some(a) = attach_text
-                {
-                    attachments.push(a);
-                }
-                if self.assistant.attach_errors
-                    && let Some(a) = attach_errors
-                {
-                    attachments.push(a);
-                }
-                self.assistant.send(ui.ctx(), key, &model, &question, attachments);
+                let attachments = self.assistant.take_attachments(attach_text, attach_errors);
+                self.assistant.send(ui.ctx(), access, &model, &question, attachments);
                 self.assistant.focus_input = true;
             }
             Some(Action::Retry) => {
-                if let Some(key) = key {
-                    self.assistant.resend(ui.ctx(), key, &model);
+                if let Some(access) = access {
+                    self.assistant.resend(ui.ctx(), access, &model);
                 }
             }
             Some(Action::Insert(code)) => {
@@ -205,6 +238,12 @@ impl WsState {
             Some(Action::Example(ex)) => {
                 self.assistant.input = ex.to_string();
                 self.assistant.focus_input = true;
+            }
+            Some(Action::AddSelection) => self.add_selection_to_assistant(),
+            Some(Action::Unpin(i)) => {
+                if i < self.assistant.pinned.len() {
+                    self.assistant.pinned.remove(i);
+                }
             }
             Some(Action::Cancel) => self.assistant.cancel(),
             Some(Action::Clear) => self.assistant.clear(),
