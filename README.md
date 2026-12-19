@@ -20,6 +20,11 @@ and no services: everything lives in your thesis folder.
 - **Paper overview**: summary/notes, ideas for the thesis, tags, rating,
   reading status, date added / last opened / times opened, reading progress,
   the list of annotations, and every place the paper is cited in the thesis.
+- **Ask AI**: a chat beside the editor for questions about LaTeX, wording
+  and grammar (`Shift+⌘A`, or **AI** in the editor's toolbar). It can include
+  your selection (or the lines around the cursor) and the last compile errors;
+  code in an answer can be copied or inserted in place of the selection. Uses
+  the AI key and model from Settings > AI (OpenRouter).
 - **Thesis overview**: outline, TODO list (`% TODO …` and `\todo{…}`), word
   count, and citations missing from the library.
 - **Source control** (git, VS Code style): commit with a message, stage or
@@ -80,8 +85,8 @@ put a portable TeX distribution such as TinyTeX in `tex/` (see
 `tex/README.txt`); it is used before any system TeX. Copy the folder and your
 thesis folder to a USB stick and both work anywhere, offline.
 
-Apart from push, pull and fetch in source control (which run only when you
-click them), the app never uses the network. PDF rendering uses
+Apart from push, pull and fetch in source control, and AI requests (which
+run only when you click them), the app never uses the network. PDF rendering uses
 [hayro](https://github.com/LaurenzV/hayro) (pure Rust) and the fonts are
 bundled into the binary. UI text is set in
 [Nunito](https://github.com/googlefonts/nunito) (SIL Open Font License, see
@@ -153,6 +158,7 @@ command you never touched picks up any new default in later versions.
 | `⌘F`, `⌘G`, `Shift+⌘G` | Find, next, previous |
 | `⌘/` | Toggle comment |
 | `Shift+⌘C` | Insert a citation from the library |
+| `Shift+⌘A` | Show or hide Ask AI |
 | `Shift+⌘N` | Add a paper |
 | `⌘N` / `⌘O` | New thesis / open thesis |
 | `⌘1` / `⌘2` / `⌘3` / `⌘4` | Write / Library / Source control / Whiteboard |

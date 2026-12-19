@@ -240,11 +240,11 @@ pub fn overview_request(model: &str, meta: &PaperMeta, text: &str) -> Value {
     })
 }
 
-/// The answer's text and the model that wrote it.
-fn parse_chat(v: &Value, asked: &str) -> Result<(String, String), String> {
+/// The answer's text, tidied by `clean`, and the model that wrote it.
+fn parse_chat(v: &Value, asked: &str, clean: fn(&str) -> String) -> Result<(String, String), String> {
     let choice = v.get("choices").and_then(|c| c.get(0)).ok_or("OpenRouter sent no answer.")?;
     let content = choice.pointer("/message/content").and_then(Value::as_str).unwrap_or("");
-    let text = clean_overview(content);
+    let text = clean(content);
     if text.is_empty() {
         let why = match choice.get("finish_reason").and_then(Value::as_str) {
             Some("length") => "The model used up its room before answering. Try again, or pick another model in Settings > AI.",
@@ -277,9 +277,24 @@ pub fn write_overview(key: &str, model: &str, meta: &PaperMeta, pdf: &Path) -> R
         .header("Authorization", format!("Bearer {key}"))
         .send_json(&body)
         .map_err(network_error)?;
-    let (text, used) = parse_chat(&read_reply(resp)?, model)?;
+    let (text, used) = parse_chat(&read_reply(resp)?, model, clean_overview)?;
     log::info!("AI overview: answer from {used} in {:.1}s", start.elapsed().as_secs_f32());
     Ok(AiOverview { text, model: used, created: crate::library::now_unix() })
+}
+
+/// Send a chat request (`body`, as the assistant builds it) and return the
+/// answer, with its line breaks and code blocks, and the model that wrote it.
+pub fn chat(key: &str, body: &Value) -> Result<(String, String), String> {
+    let asked = body.get("model").and_then(Value::as_str).unwrap_or(DEFAULT_MODEL).to_string();
+    let start = std::time::Instant::now();
+    let resp = agent(120)
+        .post(format!("{API}/chat/completions"))
+        .header("Authorization", format!("Bearer {key}"))
+        .send_json(body)
+        .map_err(network_error)?;
+    let (text, used) = parse_chat(&read_reply(resp)?, &asked, |s| s.trim().to_string())?;
+    log::info!("AI assistant: answer from {used} in {:.1}s", start.elapsed().as_secs_f32());
+    Ok((text, used))
 }
 
 /// Tidy extracted text and keep it to [`MAX_PAPER_CHARS`]: the reference list
@@ -495,9 +510,9 @@ mod tests {
     #[test]
     fn chat_answers_and_errors() {
         let ok = json!({"model": "google/gemma-4-31b-it:free", "choices": [{"finish_reason": "stop", "message": {"content": "**Gist:** A.\n\n- Method: B."}}]});
-        assert_eq!(parse_chat(&ok, "openrouter/free").unwrap(), ("Gist: A.\nMethod: B.".to_string(), "google/gemma-4-31b-it:free".to_string()));
+        assert_eq!(parse_chat(&ok, "openrouter/free", clean_overview).unwrap(), ("Gist: A.\nMethod: B.".to_string(), "google/gemma-4-31b-it:free".to_string()));
         let cut = json!({"choices": [{"finish_reason": "length", "message": {"content": null}}]});
-        assert!(parse_chat(&cut, "m").unwrap_err().contains("used up its room"));
+        assert!(parse_chat(&cut, "m", clean_overview).unwrap_err().contains("used up its room"));
         assert!(parse_reply(401, r#"{"error":{"code":401,"message":"Invalid API key"}}"#).unwrap_err().starts_with("OpenRouter didn't accept the API key"));
         let limited = parse_reply(429, r#"{"error":{"code":429,"message":"Rate limit exceeded"}}"#).unwrap_err();
         assert!(limited.contains("20 requests a minute") && limited.contains("Rate limit exceeded"));

@@ -181,6 +181,10 @@ impl WsState {
         if self.show_files {
             self.left_panel(ui);
         }
+        // At the far right, full height; the PDF stays next to the editor.
+        if self.show_assistant {
+            self.assistant_panel(ui);
+        }
         if self.show_bottom {
             self.bottom_panel(ui);
         }
@@ -246,11 +250,13 @@ impl WsState {
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
     }
 
-    /// Wrap, Problems and PDF, in this order whichever way the layout runs.
+    /// Wrap, Problems, PDF and AI, in this order whichever way the layout runs.
     fn toolbar_toggles(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
         let n = self.last_outcome.as_ref().map(|o| o.diagnostics.len()).unwrap_or(0);
         let label = if n > 0 { format!("Problems {n}") } else { "Problems".to_string() };
-        let mut toggles: [&mut dyn FnMut(&mut egui::Ui); 3] = [
+        let ai_hint = crate::keymap::fill(ui.ctx(), "Ask AI about LaTeX, wording or grammar ({key:toggle-assistant})");
+        let mut ai_shown = self.show_assistant;
+        let mut toggles: [&mut dyn FnMut(&mut egui::Ui); 4] = [
             &mut |ui| {
                 ui.toggle_value(&mut cfg.word_wrap, "Wrap").on_hover_text("Wrap long lines");
             },
@@ -260,12 +266,18 @@ impl WsState {
             &mut |ui| {
                 ui.toggle_value(&mut self.show_preview, "PDF").on_hover_text("Show or hide the PDF preview");
             },
+            &mut |ui| {
+                ui.toggle_value(&mut ai_shown, "AI").on_hover_text(ai_hint.as_str());
+            },
         ];
         if ui.layout().prefer_right_to_left() {
             toggles.reverse();
         }
         for t in toggles {
             t(ui);
+        }
+        if ai_shown != self.show_assistant {
+            self.set_assistant_shown(ai_shown);
         }
     }
 

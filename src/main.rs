@@ -6,6 +6,8 @@
 
 mod ai;
 mod app;
+mod assistant;
+mod assistant_view;
 mod bibform;
 mod bibtex;
 mod cli;

@@ -73,6 +73,7 @@ commands! {
     FindPrevious => "find-previous", "Find previous", "Editing", Thesis, ["Cmd+Shift+G"];
     InsertCitation => "insert-citation", "Insert citation", "Editing", Thesis, ["Cmd+Shift+C"];
     ShowInPdf => "show-in-pdf", "Show cursor position in PDF", "Editing", Thesis, ["Cmd+J"];
+    ToggleAssistant => "toggle-assistant", "Show or hide Ask AI", "Editing", Thesis, ["Cmd+Shift+A"];
     CloseTab => "close-tab", "Close tab", "Editing", Thesis, ["Cmd+W"];
     ViewWrite => "view-write", "Go to Write", "Navigation", Thesis, ["Cmd+1"];
     ViewLibrary => "view-library", "Go to Library", "Navigation", Thesis, ["Cmd+2"];
