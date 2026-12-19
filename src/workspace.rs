@@ -465,6 +465,7 @@ mod tests {
             main: ws.settings.main_file.clone(),
             settings: ws.settings.compile.clone(),
             pipeline,
+            glossary_tools: Vec::new(),
         };
         let job = CompileJob::start(req, || {});
         let mut log = Vec::new();

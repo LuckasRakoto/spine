@@ -3,9 +3,12 @@
 //! or Tectonic — so compiling never needs the internet.
 //!
 //! Pipelines:
-//! * `latexmk` (preferred): handles bibtex/biber and reruns itself.
-//! * manual: engine → bibtex/biber → engine (×2 if needed).
-//! * `tectonic`: self-contained engine, optionally restricted to its offline cache.
+//! * `latexmk` (preferred): handles bibtex/biber and reruns itself; then
+//!   makeglossaries and latexmk again if the glossaries changed.
+//! * manual: engine → bibtex/biber → engine → makeglossaries → engine (×2 if
+//!   needed), each tool only when the document uses it.
+//! * `tectonic`: self-contained engine, optionally restricted to its offline
+//!   cache. It can't make glossaries.
 
 use crate::logparse::{self, Diagnostic, Severity};
 use serde::{Deserialize, Serialize};
@@ -352,6 +355,63 @@ pub fn detect_bib_tool(out_dir: &Path, stem: &str) -> BibTool {
     }
 }
 
+/// What the document's glossaries (the `glossaries` package) need after a
+/// LaTeX run, read from the `.aux`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GlossaryTool {
+    None,
+    /// `\makeglossaries`: makeglossaries (makeindex or xindy) turns each
+    /// glossary's input file (`.glo`, `.acn`…) into what `\printglossaries`
+    /// reads (`.gls`, `.acr`…).
+    Makeglossaries { inputs: Vec<String>, outputs: Vec<String> },
+    /// glossaries-extra's `record` option: bib2gls, which Spine doesn't run.
+    Bib2gls,
+}
+
+pub fn detect_glossaries(out_dir: &Path, stem: &str) -> GlossaryTool {
+    let Ok(aux) = std::fs::read_to_string(out_dir.join(format!("{stem}.aux"))) else { return GlossaryTool::None };
+    if aux.contains("\\glsxtr@resource") {
+        return GlossaryTool::Bib2gls;
+    }
+    // \makenoidxglossaries sorts in LaTeX itself and writes no style file.
+    if !aux.contains("\\@istfilename") {
+        return GlossaryTool::None;
+    }
+    // \@newglossary{name}{log ext}{output ext}{input ext}
+    let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+    for line in aux.lines().filter_map(|l| l.trim().strip_prefix("\\@newglossary{")) {
+        let parts: Vec<&str> = line.split("}{").map(|p| p.trim_end_matches('}')).collect();
+        if let [_, _, out, input, ..] = parts[..] {
+            outputs.push(out.to_string());
+            inputs.push(input.to_string());
+        }
+    }
+    if inputs.is_empty() { GlossaryTool::None } else { GlossaryTool::Makeglossaries { inputs, outputs } }
+}
+
+/// Where the glossary entries makeglossaries last sorted are kept, to tell
+/// whether it has to run again (LaTeX rewrites the input files every run).
+fn glossary_record(out_dir: &Path, stem: &str) -> PathBuf {
+    out_dir.join(format!("{stem}.spine-glossaries"))
+}
+
+fn glossary_entries(out_dir: &Path, stem: &str, inputs: &[String]) -> String {
+    inputs.iter().map(|ext| std::fs::read_to_string(out_dir.join(format!("{stem}.{ext}"))).unwrap_or_default()).collect::<Vec<_>>().join("\u{0}")
+}
+
+/// Whether makeglossaries has to run: an output is missing, or the entries
+/// changed since it last ran.
+pub fn glossaries_stale(out_dir: &Path, stem: &str, inputs: &[String], outputs: &[String]) -> bool {
+    if outputs.iter().any(|ext| !out_dir.join(format!("{stem}.{ext}")).is_file()) {
+        return true;
+    }
+    std::fs::read_to_string(glossary_record(out_dir, stem)).ok() != Some(glossary_entries(out_dir, stem, inputs))
+}
+
+fn record_glossaries(out_dir: &Path, stem: &str, inputs: &[String]) {
+    let _ = std::fs::write(glossary_record(out_dir, stem), glossary_entries(out_dir, stem, inputs));
+}
+
 /// Create `out/<dir>` for every source sub-directory so `\include{dir/file}`
 /// can write its `.aux` when an output directory is used.
 pub fn mirror_source_dirs(root: &Path, out_rel: &str) -> std::io::Result<()> {
@@ -389,6 +449,9 @@ pub struct CompileRequest {
     pub main: String,
     pub settings: CompileSettings,
     pub pipeline: ResolvedPipeline,
+    /// makeglossaries and/or makeglossaries-lite, tried in this order for a
+    /// document with glossaries.
+    pub glossary_tools: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -458,11 +521,11 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
 
     let mut ok = true;
     let mut cancelled = false;
-    let run = |step: Step| -> Result<bool, ()> {
+    let run_in = |step: Step, cwd: &Path| -> Result<bool, ()> {
         out(format!("$ {} {}", step.program.display(), step.args.join(" ")));
-        log::debug!("run {} {}", step.program.display(), step.args.join(" "));
+        log::debug!("run {} {} in {}", step.program.display(), step.args.join(" "), cwd.display());
         let t = Instant::now();
-        match run_step(&step, &req.root, cancel, &out) {
+        match run_step(&step, cwd, cancel, &out) {
             RunResult::Exited(success) => {
                 let ms = t.elapsed().as_millis();
                 if success {
@@ -480,14 +543,57 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
             }
         }
     };
+    let run = |step: Step| run_in(step, &req.root);
+    // Glossaries: makeglossaries, in the output folder where the files are,
+    // when the entries changed. The first tool that works is used
+    // (makeglossaries needs Perl; makeglossaries-lite only TeX's Lua).
+    // Returns whether it ran, so LaTeX runs again to print them.
+    let glossaries = || -> Result<bool, ()> {
+        let GlossaryTool::Makeglossaries { inputs, outputs } = detect_glossaries(&out_dir, &stem) else { return Ok(false) };
+        if !glossaries_stale(&out_dir, &stem, &inputs, &outputs) {
+            return Ok(false);
+        }
+        if req.glossary_tools.is_empty() {
+            log::warn!("the document has glossaries but makeglossaries was not found");
+            out("warning: the document has glossaries (\\makeglossaries) but makeglossaries was not found: install it with your TeX distribution".into());
+            return Ok(false);
+        }
+        for tool in &req.glossary_tools {
+            if run_in(Step { program: tool.clone(), args: vec![stem.clone()] }, &out_dir)? {
+                record_glossaries(&out_dir, &stem, &inputs);
+                return Ok(true);
+            }
+        }
+        out("warning: makeglossaries failed: the glossaries may be out of date (see above)".into());
+        Ok(false)
+    };
+    let bib2gls_warning = || {
+        if detect_glossaries(&out_dir, &stem) == GlossaryTool::Bib2gls {
+            out("warning: the glossaries use bib2gls (glossaries-extra's record option), which Spine doesn't run: run bib2gls yourself, or use \\makeglossaries".into());
+        }
+    };
 
     let result: Result<(), ()> = (|| {
         match &req.pipeline {
             ResolvedPipeline::Latexmk { latexmk } => {
-                ok = run(Step { program: latexmk.clone(), args: latexmk_args(&req.settings, &req.main) })?;
+                let step = Step { program: latexmk.clone(), args: latexmk_args(&req.settings, &req.main) };
+                ok = run(step.clone())?;
+                // latexmk doesn't make glossaries by itself (without rules in a
+                // latexmkrc); it reruns LaTeX as needed once they're made. Page
+                // numbers can move once they're printed: then once more.
+                for _ in 0..2 {
+                    if !glossaries()? {
+                        break;
+                    }
+                    ok = run(step.clone())?;
+                }
+                bib2gls_warning();
             }
             ResolvedPipeline::Tectonic { tectonic } => {
                 ok = run(Step { program: tectonic.clone(), args: tectonic_args(&req.settings, &req.main) })?;
+                if detect_glossaries(&out_dir, &stem) != GlossaryTool::None {
+                    out("warning: Tectonic doesn't make glossaries: choose latexmk or pdfLaTeX in Settings > Compiler to print them".into());
+                }
             }
             ResolvedPipeline::Manual { engine, bibtex, biber } => {
                 let engine_step = Step { program: engine.clone(), args: engine_args(&req.settings, &req.main) };
@@ -516,10 +622,19 @@ fn run_pipeline(req: &CompileRequest, cancel: &AtomicBool, send: &dyn Fn(Compile
                     ok = run(engine_step.clone())?;
                     reruns += 1;
                 }
+                if glossaries()? {
+                    ok = run(engine_step.clone())?;
+                    reruns += 1;
+                }
                 while reruns < 3 && std::fs::read_to_string(&log_path).map(|l| logparse::needs_rerun(&l)).unwrap_or(false) {
                     ok = run(engine_step.clone())?;
                     reruns += 1;
                 }
+                // Page numbers can move once the glossaries are printed.
+                if glossaries()? {
+                    ok = run(engine_step.clone())?;
+                }
+                bib2gls_warning();
             }
         }
         Ok(())
@@ -768,6 +883,95 @@ mod tests {
         assert!(!dir.path().join("build").exists());
     }
 
+    #[test]
+    fn glossaries_are_read_from_the_aux() {
+        let dir = tempfile::tempdir().unwrap();
+        let aux = |s: &str| std::fs::write(dir.path().join("main.aux"), s).unwrap();
+        assert_eq!(detect_glossaries(dir.path(), "main"), GlossaryTool::None, "no .aux yet");
+        aux("\\relax\n\\providecommand\\@newglossary[4]{}\n\\@newglossary{main}{glg}{gls}{glo}\n\\@newglossary{acronym}{alg}{acr}{acn}\n\\providecommand\\@istfilename[1]{}\n\\@istfilename{main.ist}\n");
+        assert_eq!(
+            detect_glossaries(dir.path(), "main"),
+            GlossaryTool::Makeglossaries { inputs: vec!["glo".into(), "acn".into()], outputs: vec!["gls".into(), "acr".into()] }
+        );
+        // \makenoidxglossaries: LaTeX sorts them itself.
+        aux("\\relax\n\\@newglossary{main}{glg}{gls}{glo}\n");
+        assert_eq!(detect_glossaries(dir.path(), "main"), GlossaryTool::None);
+        aux("\\relax\n\\glsxtr@resource{src={terms}}{main}\n");
+        assert_eq!(detect_glossaries(dir.path(), "main"), GlossaryTool::Bib2gls);
+        aux("\\relax\n\\bibdata{references}\n");
+        assert_eq!(detect_glossaries(dir.path(), "main"), GlossaryTool::None);
+    }
+
+    #[test]
+    fn glossaries_are_remade_only_when_the_entries_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let (inputs, outputs) = (vec!["glo".to_string()], vec!["gls".to_string()]);
+        std::fs::write(d.join("main.glo"), "\\glossentry{latex}{1}\n").unwrap();
+        assert!(glossaries_stale(d, "main", &inputs, &outputs), "never made");
+        std::fs::write(d.join("main.gls"), "sorted").unwrap();
+        assert!(glossaries_stale(d, "main", &inputs, &outputs), "made by someone else: no record of what");
+        record_glossaries(d, "main", &inputs);
+        assert!(!glossaries_stale(d, "main", &inputs, &outputs));
+        std::fs::write(d.join("main.glo"), "\\glossentry{latex}{1}\n\\glossentry{pdf}{2}\n").unwrap();
+        assert!(glossaries_stale(d, "main", &inputs, &outputs), "a new entry");
+        record_glossaries(d, "main", &inputs);
+        std::fs::remove_file(d.join("main.gls")).unwrap();
+        assert!(glossaries_stale(d, "main", &inputs, &outputs), "output deleted (Clean)");
+    }
+
+    /// End-to-end: a document with a glossary and acronyms gets them printed,
+    /// with latexmk and with the manual pipeline, if TeX and makeglossaries
+    /// are installed; skipped otherwise.
+    #[test]
+    fn prints_glossaries_when_tex_is_available() {
+        let tc = Toolchain::discover(None);
+        let tools: Vec<PathBuf> = ["makeglossaries", "makeglossaries-lite"].into_iter().filter_map(|t| tc.find(t)).collect();
+        if tools.is_empty() {
+            eprintln!("skipping: makeglossaries not installed");
+            return;
+        }
+        for engine in [Engine::Latexmk, Engine::Manual] {
+            let settings = CompileSettings { engine, ..Default::default() };
+            let Ok(pipeline) = resolve(&settings, &tc) else {
+                eprintln!("skipping {engine:?}: not installed");
+                continue;
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::write(
+                root.join("main.tex"),
+                "\\documentclass{article}\n\\usepackage[acronym]{glossaries}\n\\makeglossaries\n\\newglossaryentry{latex}{name=LaTeX,description={A typesetting system}}\n\\newacronym{pdf}{PDF}{Portable Document Format}\n\\begin{document}\n\\gls{latex} makes a \\gls{pdf}.\n\\printglossaries\n\\end{document}\n",
+            )
+            .unwrap();
+            let compile = || {
+                let req = CompileRequest { root: root.to_path_buf(), main: "main.tex".into(), settings: settings.clone(), pipeline: pipeline.clone(), glossary_tools: tools.clone() };
+                let job = CompileJob::start(req, || {});
+                let mut log = Vec::new();
+                loop {
+                    match job.rx.recv_timeout(Duration::from_secs(120)).expect("compile timed out") {
+                        CompileEvent::Finished(o) => break (o, log),
+                        CompileEvent::Output(l) => log.push(l),
+                    }
+                }
+            };
+            let (outcome, log) = compile();
+            assert!(outcome.success, "{engine:?}: {}", outcome.summary);
+            let gls = std::fs::read_to_string(root.join("build/main.gls")).unwrap();
+            assert!(gls.contains("latex"), "{engine:?}: the glossary was sorted");
+            assert!(std::fs::read_to_string(root.join("build/main.acr")).unwrap().contains("pdf"), "{engine:?}: the acronyms too");
+            let tex_log = std::fs::read_to_string(root.join("build/main.log")).unwrap();
+            assert!(!tex_log.contains("No file main.gls") && !tex_log.contains("No file main.acr"), "{engine:?}: printed in the last run");
+            assert!(log.iter().any(|l| l.contains("makeglossaries")), "{engine:?}");
+            // An edit that leaves the glossary as it was: makeglossaries isn't run again.
+            let tex = std::fs::read_to_string(root.join("main.tex")).unwrap();
+            std::fs::write(root.join("main.tex"), tex.replace("makes a", "typesets a")).unwrap();
+            let (outcome, log) = compile();
+            assert!(outcome.success, "{engine:?} again: {} {log:#?}", outcome.summary);
+            assert!(!log.iter().any(|l| l.starts_with('$') && l.contains("makeglossaries")), "{engine:?}: {log:?}");
+        }
+    }
+
     /// End-to-end: compiles a real document with citations if a TeX toolchain
     /// is installed; skipped otherwise.
     #[test]
@@ -792,7 +996,7 @@ mod tests {
             "@book{knuth84, author={Donald Knuth}, title={The TeXbook}, publisher={Addison-Wesley}, year={1984}}\n",
         )
         .unwrap();
-        let req = CompileRequest { root: root.to_path_buf(), main: "main.tex".into(), settings, pipeline };
+        let req = CompileRequest { root: root.to_path_buf(), main: "main.tex".into(), settings, pipeline, glossary_tools: Vec::new() };
         let job = CompileJob::start(req, || {});
         let outcome = loop {
             match job.rx.recv_timeout(Duration::from_secs(120)).expect("compile timed out") {

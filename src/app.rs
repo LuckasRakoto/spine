@@ -532,6 +532,7 @@ impl WsState {
             main: self.root_file(),
             settings,
             pipeline,
+            glossary_tools: ["makeglossaries", "makeglossaries-lite"].into_iter().filter_map(|t| self.toolchain.find(t)).collect(),
         };
         let ctx = ctx.clone();
         self.job = Some(CompileJob::start(req, move || ctx.request_repaint()));
