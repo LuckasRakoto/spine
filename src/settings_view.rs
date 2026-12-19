@@ -293,6 +293,11 @@ fn personalization(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         ui.label("");
         ui.add(egui::Slider::new(&mut cfg.ui_zoom, 0.7..=2.0).fixed_decimals(2).text("custom"));
         ui.end_row();
+        ui.label("Animations");
+        ui.checkbox(&mut cfg.animations, "Slide panels in and out").on_hover_text(
+            "The PDF, Ask AI, Files and Problems panels slide in and out, and menus fade, all in about a tenth of a second. Off: they appear and go at once.",
+        );
+        ui.end_row();
     });
 }
 
