@@ -25,6 +25,7 @@ enum Action {
     Close,
     OpenSettings,
     AddSelection,
+    AddFile(String),
     Unpin(usize),
 }
 
@@ -46,6 +47,59 @@ impl WsState {
             self.toasts.info("That passage is already in Ask AI.");
         }
         self.set_assistant_shown(true);
+    }
+
+    /// A whole file of the thesis (`rel`), for the next question: its text in
+    /// the editor when open (unsaved changes included), else on disk.
+    pub fn add_file_to_assistant(&mut self, rel: &str) {
+        let path = self.ws.root.join(rel);
+        if !crate::workspace::is_text_file(&path) {
+            self.toasts.info(format!("{rel} isn't a text file Ask AI can read."));
+            return;
+        }
+        let text = match self.editor.text_of(&path) {
+            Some(t) => t.to_string(),
+            None => match std::fs::read_to_string(&path) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.toasts.error(format!("Could not read {rel}: {e}"));
+                    return;
+                }
+            },
+        };
+        let Some(a) = crate::assistant::file_attachment(rel, &text) else {
+            self.toasts.info(format!("{rel} is empty."));
+            return;
+        };
+        if text.chars().count() > crate::assistant::MAX_FILE_CHARS {
+            self.toasts.info(format!("{rel} is long: only its first part goes to Ask AI. Select a passage to ask about a later one."));
+        }
+        if !self.assistant.pin(a) {
+            self.toasts.info(format!("{rel} is already in Ask AI."));
+        }
+        self.set_assistant_shown(true);
+    }
+
+    /// The thesis's text files, for the "+ Add file" menu: the open file first.
+    fn text_files(&self) -> Vec<String> {
+        fn walk(nodes: &[crate::workspace::FileNode], out: &mut Vec<String>) {
+            for n in nodes {
+                if n.is_dir {
+                    walk(&n.children, out);
+                } else if crate::workspace::is_text_file(std::path::Path::new(&n.rel)) {
+                    out.push(n.rel.clone());
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&self.file_tree, &mut files);
+        if let Some(active) = self.editor.active_doc().map(|d| d.rel.clone())
+            && let Some(i) = files.iter().position(|f| *f == active)
+        {
+            let f = files.remove(i);
+            files.insert(0, f);
+        }
+        files
     }
 
     pub fn assistant_panel(&mut self, ui: &mut egui::Ui) {
@@ -117,9 +171,28 @@ impl WsState {
                     }
                 }
                 let hint = crate::keymap::fill(ui.ctx(), "Add the editor's selection to this question ({key:add-to-assistant}, or right-click in the editor). Add several, from any file.");
-                if ui.add_enabled(can_add, egui::Button::new("+ Add selection").small()).on_hover_text(hint.as_str()).on_disabled_hover_text(hint.as_str()).clicked() {
-                    action = Some(Action::AddSelection);
-                }
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(can_add, egui::Button::new("+ Add selection").small()).on_hover_text(hint.as_str()).on_disabled_hover_text(hint.as_str()).clicked() {
+                        action = Some(Action::AddSelection);
+                    }
+                    let files = self.text_files();
+                    let active = self.editor.active_doc().map(|d| d.rel.clone());
+                    // A small button like "+ Add selection", opening a list of files.
+                    let add_file = ui
+                        .add_enabled(!files.is_empty(), egui::Button::new("+ Add file").small())
+                        .on_hover_text("Add a whole file of the thesis to this question (or right-click it in Files). Long files are cut.");
+                    egui::Popup::menu(&add_file).show(|ui| {
+                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                            for f in &files {
+                                let label = if active.as_deref() == Some(f.as_str()) { format!("{f} (open)") } else { f.clone() };
+                                if ui.button(label).clicked() {
+                                    action = Some(Action::AddFile(f.clone()));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                });
                 if let Some(a) = &attach_errors {
                     ui.checkbox(&mut self.assistant.attach_errors, format!("Include {}", a.label));
                 }
@@ -240,6 +313,7 @@ impl WsState {
                 self.assistant.focus_input = true;
             }
             Some(Action::AddSelection) => self.add_selection_to_assistant(),
+            Some(Action::AddFile(rel)) => self.add_file_to_assistant(&rel),
             Some(Action::Unpin(i)) => {
                 if i < self.assistant.pinned.len() {
                     self.assistant.pinned.remove(i);

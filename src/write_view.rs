@@ -24,6 +24,7 @@ enum TreeAction {
     CopyRelPath(String),
     Rename(String),
     Delete(String),
+    AddToAssistant(String),
 }
 
 /// A file or folder cut or copied in the Files tree.
@@ -96,6 +97,9 @@ fn entry_menu(ui: &mut egui::Ui, n: &FileNode, main: &str, can_paste: bool, acti
             menu_item(ui, "Set as main file", true, || TreeAction::SetMain(r()), action);
         }
         menu_item(ui, "Open with system app", true, || TreeAction::OpenExternal(r()), action);
+        if crate::workspace::is_text_file(std::path::Path::new(rel)) {
+            menu_item(ui, "Add to Ask AI", true, || TreeAction::AddToAssistant(r()), action);
+        }
     }
     ui.separator();
     menu_item(ui, "Cut", true, || TreeAction::Cut(r()), action);
@@ -253,6 +257,9 @@ impl WsState {
             }
             if r.add_to_assistant {
                 self.add_selection_to_assistant();
+            }
+            if let Some(rel) = r.add_file_to_assistant {
+                self.add_file_to_assistant(&rel);
             }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
@@ -431,6 +438,7 @@ impl WsState {
                 let p = self.ws.root.join(&rel);
                 self.open_file(&p, None);
             }
+            TreeAction::AddToAssistant(rel) => self.add_file_to_assistant(&rel),
             TreeAction::SetMain(rel) => {
                 self.ws.settings.main_file = rel;
                 self.ws.settings.compile_open_file = false;

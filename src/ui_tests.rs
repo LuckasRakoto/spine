@@ -1792,7 +1792,7 @@ fn ask_ai_screenshots() {
 
         // Two passages added for the next question.
         let w = h.state_mut().ws.as_mut().unwrap();
-        for (label, text) in [("chapters/intro.tex, lines 3–5", "Their are two results."), ("chapters/method.tex, line 12", "\\begin{tabular}{ll}")] {
+        for (label, text) in [("chapters/intro.tex, lines 3–5", "Their are two results."), ("chapters/methods.tex (whole file)", "\\chapter{Methods}\n\\begin{tabular}{ll}")] {
             w.assistant.pin(crate::assistant::Attachment { label: label.into(), text: text.into() });
         }
         w.assistant.input = "Are these consistent?".into();
@@ -1848,6 +1848,63 @@ fn groq_can_be_chosen_in_settings() {
     w.set_assistant_shown(true);
     h.run_steps(3);
     h.get_by_label(&format!("Sent to Groq ({}) only when you press Send.", crate::ai::GROQ_DEFAULT_MODEL));
+}
+
+/// Whole files go to Ask AI from the Files menu, the editor's menu and the
+/// panel's "+ Add file", with unsaved changes; long ones are cut.
+#[test]
+fn whole_files_can_be_added_to_ask_ai() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    std::fs::write(root.join("notes.tex"), "Saved line.\n").unwrap();
+    std::fs::write(root.join("long.tex"), "word ".repeat(10_000)).unwrap();
+    let ai = crate::ai::AiSettings { api_key: "sk-or-v1-test".into(), ..Default::default() };
+    let mut h = harness_with(dir.path(), root, crate::config::AppConfig { tour_seen: true, ai, ..Default::default() });
+    h.run_steps(3);
+    let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.refresh_tree();
+        w.open_file(&root.join("notes.tex"), None);
+        // Not saved yet: Ask AI still gets it.
+        w.editor.active_doc_mut().unwrap().text.push_str("Unsaved line.\n");
+    }
+    h.run_steps(2);
+    let pinned = |h: &Harness<'static, ThesisApp>| h.state().ws.as_ref().unwrap().assistant.pinned.iter().map(|a| a.label.clone()).collect::<Vec<_>>();
+
+    // Files: right-click a file.
+    h.query_all_by_label("introduction.tex").next().expect("in Files").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Add to Ask AI").click();
+    h.run_steps(3);
+    assert!(h.state().ws.as_ref().unwrap().show_assistant, "Ask AI opens");
+    assert_eq!(pinned(&h), vec!["chapters/introduction.tex (whole file)"]);
+    let intro = &h.state().ws.as_ref().unwrap().assistant.pinned[0].text;
+    assert!(intro.starts_with("\\chapter{Introduction}") && intro.contains("\\section{Contributions}"), "all of it");
+
+    // The editor: right-click.
+    h.get_by_label("Editor: notes.tex").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Add whole file to Ask AI").click();
+    h.run_steps(3);
+    assert_eq!(pinned(&h)[1], "notes.tex (whole file)");
+    assert_eq!(h.state().ws.as_ref().unwrap().assistant.pinned[1].text, "Saved line.\nUnsaved line.\n", "with what isn't saved");
+
+    // The panel's menu: the open file first, then the others.
+    h.get_by_label_contains("+ Add file").click();
+    h.run_steps(2);
+    h.get_by_label("notes.tex (open)");
+    // (Files on the left lists it too; the menu is on the right.)
+    h.get_all_by_label("long.tex").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(pinned(&h)[2], "long.tex (first 24,000 of 50,000 characters)", "a long file is cut");
+    // The same file only once.
+    h.state_mut().ws.as_mut().unwrap().add_file_to_assistant("notes.tex");
+    h.run_steps(2);
+    assert_eq!(pinned(&h).len(), 3);
+    // Not a text file: nothing added.
+    h.state_mut().ws.as_mut().unwrap().add_file_to_assistant("figures/plot.png");
+    assert_eq!(pinned(&h).len(), 3);
 }
 
 /// Stands in for the AI: the two added passages, and only them, were sent.

@@ -32,8 +32,10 @@ and no services: everything lives in your thesis folder.
   and grammar (`Shift+⌘A`, or **AI** in the editor's toolbar). It can include
   your selection (or the lines around the cursor) and the last compile errors.
   Like VS Code's chat, `⌘L` (or right-click → **Add to Ask AI**) adds the
-  selection as a passage for the next question; add several, from any file;
-  code in an answer can be copied or inserted in place of the selection. Uses
+  selection as a passage for the next question; add several, from any file.
+  Whole files go too: right-click one in Files or in the editor, or use
+  **+ Add file** (unsaved changes included; long files are cut). Code in an
+  answer can be copied or inserted in place of the selection. Uses
   the AI key and model from Settings > AI.
 - **AI providers**: [OpenRouter](https://openrouter.ai) (one key for many
   models, some free) or [Groq](https://groq.com) (fast open models, a free

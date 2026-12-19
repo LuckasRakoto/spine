@@ -158,6 +158,9 @@ const MAX_HISTORY: usize = 16;
 const ATTACHMENTS_KEPT: usize = 2;
 /// Characters of attached text at most.
 pub const MAX_ATTACHED_CHARS: usize = 8_000;
+/// Characters of a whole attached file at most: about 6,000 tokens, within
+/// what Groq's free plan takes in a minute (as for paper overviews).
+pub const MAX_FILE_CHARS: usize = crate::ai::GROQ_MAX_PAPER_CHARS;
 /// Lines before and after the cursor sent when nothing is selected.
 pub const LINES_AROUND: usize = 10;
 const MAX_ANSWER_TOKENS: u32 = 2000;
@@ -229,6 +232,34 @@ pub fn text_attachment(rel: &str, text: &str, selection: Range<usize>) -> Option
     let (a, b) = (cursor.saturating_sub(LINES_AROUND).max(1), (cursor + LINES_AROUND).min(last));
     let around: Vec<&str> = text.lines().skip(a - 1).take(b + 1 - a).collect();
     Some(Attachment { label: format!("{rel}, {} (around the cursor, on line {cursor})", lines_label(a, b)), text: clip(&around.join("\n"), MAX_ATTACHED_CHARS) })
+}
+
+/// A whole file, cut after [`MAX_FILE_CHARS`] characters (the label says
+/// so); `None` for an empty file.
+pub fn file_attachment(rel: &str, text: &str) -> Option<Attachment> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let total = text.chars().count();
+    if total <= MAX_FILE_CHARS {
+        return Some(Attachment { label: format!("{rel} (whole file)"), text: text.to_string() });
+    }
+    let end = text.char_indices().nth(MAX_FILE_CHARS).map_or(text.len(), |(i, _)| i);
+    let thousands = |n: usize| {
+        let s = n.to_string();
+        let mut out = String::new();
+        for (i, c) in s.chars().enumerate() {
+            if i > 0 && (s.len() - i).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        out
+    };
+    Some(Attachment {
+        label: format!("{rel} (first {} of {} characters)", thousands(MAX_FILE_CHARS), thousands(total)),
+        text: format!("{}…", &text[..end]),
+    })
 }
 
 /// The selected text (byte range in `text`), named by file and lines; `None`
@@ -392,6 +423,18 @@ mod tests {
         assert!(text_attachment("x.tex", "\n  \n", 0..0).is_none(), "nothing to send");
         let big = "é".repeat(MAX_ATTACHED_CHARS);
         assert!(text_attachment("x.tex", &big, 0..big.len()).unwrap().text.ends_with('…'), "cut at a character");
+    }
+
+    #[test]
+    fn whole_files_are_attached_up_to_a_limit() {
+        assert!(file_attachment("a.tex", " \n ").is_none(), "empty file");
+        let small = file_attachment("chapters/a.tex", "One.\nTwo.\n").unwrap();
+        assert_eq!((small.label.as_str(), small.text.as_str()), ("chapters/a.tex (whole file)", "One.\nTwo.\n"));
+        let big: String = "é".repeat(MAX_FILE_CHARS + 1234);
+        let cut = file_attachment("b.tex", &big).unwrap();
+        assert_eq!(cut.label, format!("b.tex (first 24,000 of {} characters)", "25,234"));
+        assert_eq!(cut.text.chars().count(), MAX_FILE_CHARS + 1, "cut at a character, with …");
+        assert!(cut.text.ends_with('…'));
     }
 
     #[test]
