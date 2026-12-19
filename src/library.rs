@@ -141,6 +141,10 @@ pub struct Paper {
     /// Path of the attached PDF, relative to the workspace root.
     #[serde(default)]
     pub pdf: Option<String>,
+    /// Only in the library, for reading: left out of the .bib until it is
+    /// added there or cited in the thesis.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub floating: bool,
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
@@ -328,6 +332,7 @@ impl Library {
             id,
             entry,
             pdf: None,
+            floating: false,
             notes: String::new(),
             tags: Vec::new(),
             status: ReadStatus::default(),
@@ -356,9 +361,39 @@ impl Library {
         set.into_iter().map(String::from).collect()
     }
 
-    /// The `.bib` file content: all entries sorted by key.
+    /// A paper for a PDF that isn't a reference yet: titled after the file,
+    /// with a key of its own, kept out of the .bib (see [`Paper::floating`]).
+    pub fn add_floating(&mut self, pdf: &Path) -> u64 {
+        let mut entry = BibEntry { entry_type: "misc".into(), ..Default::default() };
+        entry.set("title", &title_from_file_name(pdf));
+        entry.key = bibtex::unique_key(&bibtex::generate_key(&entry), |k| self.key_exists(k));
+        let id = self.add(entry);
+        if let Some(p) = self.get_mut(id) {
+            p.floating = true;
+        }
+        id
+    }
+
+    /// Whether any paper goes in the .bib.
+    pub fn has_references(&self) -> bool {
+        self.papers.iter().any(|p| !p.floating)
+    }
+
+    /// Floating papers the thesis cites go in the .bib, so the citation
+    /// works. Returns their keys.
+    pub fn bring_cited_into_bib(&mut self, cited: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut keys = Vec::new();
+        for p in self.papers.iter_mut().filter(|p| p.floating && cited(&p.entry.key)) {
+            p.floating = false;
+            p.touch();
+            keys.push(p.entry.key.clone());
+        }
+        keys
+    }
+
+    /// The `.bib` file content: the references (not floating papers) sorted by key.
     pub fn to_bibtex(&self) -> String {
-        let mut entries: Vec<&BibEntry> = self.papers.iter().map(|p| &p.entry).collect();
+        let mut entries: Vec<&BibEntry> = self.papers.iter().filter(|p| !p.floating).map(|p| &p.entry).collect();
         entries.sort_by_key(|a| a.key.to_lowercase());
         let mut out = String::from(BIB_HEADER);
         for e in entries {
@@ -470,6 +505,14 @@ pub fn format_date(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// A first guess at a paper's title from its file name: "attention_is-all.pdf"
+/// gives "attention is all".
+pub fn title_from_file_name(path: &Path) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_default();
+    let title = stem.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() { "Untitled".into() } else { title }
+}
+
 /// A safe file name for an attached PDF, based on the citation key.
 pub fn pdf_file_name(key: &str) -> String {
     let base: String = key
@@ -531,6 +574,34 @@ mod tests {
         assert_eq!(lib.remove(a).unwrap().entry.key, "a");
         assert!(lib.get(a).is_none());
         assert!(lib.remove(a).is_none());
+    }
+
+    #[test]
+    fn floating_papers_stay_out_of_the_bib_until_cited() {
+        let mut lib = Library::default();
+        assert!(!lib.has_references());
+        let f = lib.add_floating(Path::new("/downloads/attention_is-all you-need.pdf"));
+        let p = lib.get(f).unwrap();
+        assert!(p.floating);
+        assert_eq!((p.entry.get("title"), p.entry.key.as_str(), p.entry.entry_type.as_str()), ("attention is all you need", "attention", "misc"));
+        let again = lib.add_floating(Path::new("Attention.pdf"));
+        assert_eq!(lib.get(again).unwrap().entry.key, "attentiona", "keys stay unique");
+        assert_eq!(title_from_file_name(Path::new("__.pdf")), "Untitled");
+        lib.add(entry("doe2020", "Alpha"));
+        let bib = lib.to_bibtex();
+        assert!(bib.contains("doe2020") && !bib.contains("attention"), "{bib}");
+        assert!(lib.has_references());
+
+        // Saved only when set: libraries without floating papers don't change.
+        let json = serde_json::to_string(&lib).unwrap();
+        assert_eq!(json.matches("\"floating\":true").count(), 2);
+        assert!(!json.contains("\"floating\":false"));
+        let back: Library = serde_json::from_str(&json).unwrap();
+        assert!(back.get(f).unwrap().floating && !back.papers[2].floating);
+
+        assert_eq!(lib.bring_cited_into_bib(|k| k == "attention" || k == "doe2020"), vec!["attention"]);
+        assert!(lib.to_bibtex().contains("@misc{attention,"));
+        assert!(lib.bring_cited_into_bib(|k| k == "attention").is_empty(), "only once");
     }
 
     #[test]

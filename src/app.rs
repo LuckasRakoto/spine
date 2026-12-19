@@ -319,7 +319,8 @@ impl WsState {
         let bib = self.ws.bib_path();
         let existing = std::fs::read_to_string(&bib).unwrap_or_default();
         let foreign = !existing.trim().is_empty() && !crate::library::is_generated_bib(&existing);
-        if foreign && self.library.papers.is_empty() {
+        // Papers only kept for reading don't count: they aren't in the .bib.
+        if foreign && !self.library.has_references() {
             let s = self.library.import_bibtex(&existing);
             if s.added > 0 {
                 self.toasts.info(format!(
@@ -330,7 +331,7 @@ impl WsState {
             }
             return;
         }
-        if (!self.library.papers.is_empty() || crate::library::is_generated_bib(&existing))
+        if (self.library.has_references() || crate::library::is_generated_bib(&existing))
             && let Err(e) = self.library.export_bib(&bib) {
                 self.toasts.error(e);
             }
@@ -421,6 +422,15 @@ impl WsState {
         self.scan_requested = None;
         self.last_scan = Instant::now();
         self.completions_stale = true;
+        // A paper kept only for reading that the thesis now cites goes in the
+        // .bib, so the citation works.
+        let citations = &self.scan.citations;
+        let keys = self.library.bring_cited_into_bib(|k| citations.contains_key(k));
+        if !keys.is_empty() {
+            self.mark_library_dirty();
+            let what = if keys.len() == 1 { keys[0].clone() } else { format!("{} papers", keys.len()) };
+            self.toasts.info(format!("{what} is cited, so it's now in the .bib. Check its details with Edit BibTeX."));
+        }
     }
 
     fn rebuild_completions(&mut self) {
@@ -1063,20 +1073,49 @@ impl WsState {
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        let mut pdfs = Vec::new();
         for path in dropped {
             let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
             match ext.as_deref() {
-                Some("pdf") => {
-                    self.view = View::Library;
-                    if self.form.is_none() {
-                        self.form = Some(BibForm::with_pdf(path));
-                    }
-                }
+                Some("pdf") => pdfs.push(path),
                 Some("bib") => self.import_bib_file(&path),
                 Some(_) if crate::workspace::is_text_file(&path) => self.open_file(&path, None),
                 _ => self.toasts.info(format!("Don't know what to do with {}", path.display())),
             }
         }
+        if !pdfs.is_empty() {
+            self.add_pdfs(&pdfs);
+        }
+    }
+
+    /// Add PDFs to the library for reading, without making them references:
+    /// they stay out of the .bib until added there or cited.
+    pub fn add_pdfs(&mut self, pdfs: &[PathBuf]) {
+        let mut added = 0;
+        for path in pdfs {
+            let id = self.library.add_floating(path);
+            let key = self.library.get(id).map(|p| p.entry.key.clone()).unwrap_or_default();
+            match crate::library::import_pdf(&self.ws.root, &self.ws.papers_dir(), &key, path) {
+                Ok(rel) => {
+                    if let Some(p) = self.library.get_mut(id) {
+                        p.pdf = Some(rel);
+                    }
+                    self.lib_ui.selected = Some(id);
+                    added += 1;
+                }
+                Err(e) => {
+                    self.library.remove(id);
+                    self.toasts.error(e);
+                }
+            }
+        }
+        if added == 0 {
+            return;
+        }
+        self.view = View::Library;
+        self.mark_library_dirty();
+        let what = if added == 1 { "1 PDF".to_string() } else { format!("{added} PDFs") };
+        self.toasts.info(format!("Added {what} to the library for reading, not to the .bib. Citing one adds it there, or use Add to .bib."));
     }
 
     pub fn import_bib_file(&mut self, path: &Path) {
@@ -1157,6 +1196,10 @@ impl WsState {
             crate::bibform::FormMode::Edit(id) => {
                 if let Some(p) = self.library.get_mut(id) {
                     p.entry = form.entry.clone();
+                    if form.to_bib {
+                        p.floating = false;
+                        self.toasts.info(format!("{} is in the .bib now: cite it with \\cite{{{}}}", form.entry.key, form.entry.key));
+                    }
                     p.touch();
                 }
                 id

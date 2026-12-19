@@ -17,6 +17,11 @@ and no services: everything lives in your thesis folder.
 - **Paper library**: add papers through a form that follows the BibTeX entry
   type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
   generated automatically.
+- **Papers just for reading**: **Add PDFs…** (or drop PDFs onto the window)
+  puts papers in the library without making them references: they're marked
+  *not in .bib* and left out of `references.bib`. **Add to .bib** fills in
+  their details when you need them; citing one in the thesis adds it by
+  itself. An uncited reference can go back with **Out of .bib**.
 - **Paper reader**: read attached PDFs in the app with a highlighter, pen,
   post-it notes and an eraser. Annotations are saved in the library and never
   change the PDF file.
@@ -201,8 +206,8 @@ What's supported:
 
 `Esc` or `Ctrl+[` returns to Normal mode. Yanks also go to the system clipboard.
 
-You can also drop files onto the window: a PDF opens the add-paper form with
-it attached, a `.bib` is imported, and a `.tex` file opens in the editor.
+You can also drop files onto the window: PDFs go in the library for reading
+(not in the `.bib`), a `.bib` is imported, and a `.tex` file opens in the editor.
 
 ## Logs
 

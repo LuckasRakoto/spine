@@ -90,7 +90,7 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Library),
         anchor: Some(Anchor::AddPaper),
         title: "Add a paper",
-        body: "A form asks for exactly the fields the BibTeX type needs, or you can paste a BibTeX entry. Dropping a PDF onto the window works too.",
+        body: "A form asks for exactly the fields the BibTeX type needs, or you can paste a BibTeX entry. To just read a paper, use Add PDFs… or drop PDFs onto the window: they stay out of references.bib until you cite them.",
     },
     Step {
         view: Some(View::Library),

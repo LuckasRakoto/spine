@@ -13,6 +13,20 @@ pub enum CiteFilter {
     All,
     Cited,
     Uncited,
+    /// Kept only for reading, not in the .bib.
+    NotInBib,
+}
+
+impl CiteFilter {
+    const ALL: [CiteFilter; 4] = [CiteFilter::All, CiteFilter::Cited, CiteFilter::Uncited, CiteFilter::NotInBib];
+    fn label(self) -> &'static str {
+        match self {
+            CiteFilter::All => "Cited or not",
+            CiteFilter::Cited => "Cited in thesis",
+            CiteFilter::Uncited => "Not cited yet",
+            CiteFilter::NotInBib => "Not in the .bib",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -74,6 +88,7 @@ pub fn filter_papers(lib: &Library, ui: &LibraryUi, cite_count: &dyn Fn(&str) ->
             CiteFilter::All => true,
             CiteFilter::Cited => cite_count(&p.entry.key) > 0,
             CiteFilter::Uncited => cite_count(&p.entry.key) == 0,
+            CiteFilter::NotInBib => p.floating,
         })
         .collect();
     let lower = |s: String| s.to_lowercase();
@@ -154,7 +169,7 @@ impl WsState {
         let central = egui::CentralPanel::default().show(ui, |ui| {
             let Some(id) = self.lib_ui.selected.filter(|id| self.library.get(*id).is_some()) else {
                 ui.centered_and_justified(|ui| {
-                    ui.weak(crate::keymap::fill(ui.ctx(), "Select a paper, or add one with “Add paper” ({key:add-paper}).\nYou can also drop PDF or .bib files onto the window."));
+                    ui.weak(crate::keymap::fill(ui.ctx(), "Select a paper, or add one with “Add paper” ({key:add-paper}).\nDrop PDFs onto the window to add them just for reading (not in the .bib), or a .bib file to import it."));
                 });
                 return;
             };
@@ -175,6 +190,14 @@ impl WsState {
             self.anchor(crate::tour::Anchor::AddPaper, add.rect);
             if add.clicked() {
                 self.form = Some(BibForm::new_paper());
+            }
+            if ui
+                .button("Add PDFs…")
+                .on_hover_text("Add PDFs to read, without making them references: they stay out of the .bib until you add them there or cite them. You can also drop PDFs onto the window.")
+                .clicked()
+                && let Some(files) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_files()
+            {
+                self.add_pdfs(&files);
             }
             if ui.button("Import .bib…").clicked()
                 && let Some(p) = rfd::FileDialog::new().add_filter("BibTeX", &["bib"]).pick_file() {
@@ -200,17 +223,11 @@ impl WsState {
                         ui.selectable_value(&mut self.lib_ui.tag, Some(t.clone()), format!("#{t}"));
                     }
                 });
-            egui::ComboBox::from_id_salt("cite-filter")
-                .selected_text(match self.lib_ui.cite_filter {
-                    CiteFilter::All => "Cited or not",
-                    CiteFilter::Cited => "Cited in thesis",
-                    CiteFilter::Uncited => "Not cited yet",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.lib_ui.cite_filter, CiteFilter::All, "Cited or not");
-                    ui.selectable_value(&mut self.lib_ui.cite_filter, CiteFilter::Cited, "Cited in thesis");
-                    ui.selectable_value(&mut self.lib_ui.cite_filter, CiteFilter::Uncited, "Not cited yet");
-                });
+            egui::ComboBox::from_id_salt("cite-filter").selected_text(self.lib_ui.cite_filter.label()).show_ui(ui, |ui| {
+                for f in CiteFilter::ALL {
+                    ui.selectable_value(&mut self.lib_ui.cite_filter, f, f.label());
+                }
+            });
             egui::ComboBox::from_id_salt("sort")
                 .selected_text(format!("↕ {}", self.lib_ui.sort.label()))
                 .show_ui(ui, |ui| {
@@ -307,7 +324,9 @@ impl WsState {
                     if !p.notes.trim().is_empty() {
                         ui.small("📝");
                     }
-                    if cites > 0 {
+                    if p.floating {
+                        ui.small(RichText::new("not in .bib").italics().weak()).on_hover_text("Only in the library, for reading. Add it to the .bib, or cite it, to use it as a reference.");
+                    } else if cites > 0 {
                         ui.small(RichText::new(format!("cited ×{cites}")).color(Color32::from_rgb(90, 170, 240)));
                     } else if scanned {
                         ui.small(RichText::new("unused").color(ui.visuals().warn_fg_color))
@@ -328,10 +347,26 @@ impl WsState {
         let Some(p) = self.library.get(id) else { return };
         let key = p.entry.key.clone();
         let has_pdf = p.pdf.is_some();
+        let floating = p.floating;
+        // Until the first scan, nothing is known to be cited.
+        let uncited = !self.scan.files.is_empty() && self.cite_count(&key) == 0;
         ui.heading(p.entry.display_title());
         ui.label(crate::bibtex::latex_to_plain(&p.entry.get("author").replace(" and ", "; ")));
         let mut edit = false;
         let mut insert = false;
+        let mut to_bib = false;
+        let mut out_of_bib = false;
+        if floating {
+            ui.horizontal(|ui| {
+                ui.weak("Only in the library, for reading: not in the .bib.");
+                if crate::icons::accent_button(ui, crate::icons::Icon::Plus, "Add to .bib")
+                    .on_hover_text("Fill in its details and make it a reference you can cite. Citing it in the thesis adds it too.")
+                    .clicked()
+                {
+                    to_bib = true;
+                }
+            });
+        }
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.lib_ui.tab, PaperTab::Overview, "ℹ Overview");
             if ui.add_enabled(has_pdf, egui::Button::selectable(self.lib_ui.tab == PaperTab::Reader, "📖 Read PDF")).on_disabled_hover_text("Attach a PDF first").clicked() {
@@ -349,6 +384,15 @@ impl WsState {
             if ui.small_button("✏ Edit BibTeX").clicked() {
                 edit = true;
             }
+            if !floating
+                && ui
+                    .add_enabled(uncited, egui::Button::new("Out of .bib").small())
+                    .on_hover_text("Keep it in the library, for reading, but leave it out of the .bib")
+                    .on_disabled_hover_text("It's cited in the thesis, so it stays in the .bib")
+                    .clicked()
+            {
+                out_of_bib = true;
+            }
             if ui.small_button("🗑").on_hover_text("Delete paper").clicked() {
                 self.lib_ui.confirm_delete = Some(id);
             }
@@ -357,6 +401,15 @@ impl WsState {
             && let Some(p) = self.library.get(id) {
                 self.form = Some(BibForm::edit(p));
             }
+        if to_bib && let Some(p) = self.library.get(id) {
+            self.form = Some(BibForm::to_bib(p));
+        }
+        if out_of_bib && let Some(p) = self.library.get_mut(id) {
+            p.floating = true;
+            p.touch();
+            self.mark_library_dirty();
+            self.toasts.info(format!("{key} is out of the .bib, still in the library"));
+        }
         if insert {
             self.editor.insert_at_cursor(&format!("\\cite{{{key}}}"));
             self.view = View::Write;
