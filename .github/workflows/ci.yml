@@ -17,7 +17,11 @@ env:
 jobs:
   test:
     name: Test (${{ matrix.name }})
-    runs-on: ${{ matrix.runs-on }}
+    # Pull requests from forks never use levps: they run GitHub's Ubuntu.
+    # This only routes honest PRs; a fork can edit this file, so the real
+    # guard is the repo setting that makes outside contributors' runs wait
+    # for approval (never approve one that changes .github/).
+    runs-on: ${{ (matrix.runs-on == 'levps' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
