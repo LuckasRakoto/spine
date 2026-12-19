@@ -833,6 +833,29 @@ impl Editor {
             doc.completion_index = 0;
         }
 
+        // Enter in a list item starts the next `\item` (unless completion took
+        // the Enter above). Shift+Enter still gives a plain new line.
+        // (consume_key ignores Shift, hence the explicit check.)
+        if latex && has_focus && insert_like && ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none()) {
+            let caret = egui::text_edit::TextEditState::load(ui.ctx(), id)
+                .and_then(|s| s.cursor.char_range())
+                .filter(|r| r.primary.index == r.secondary.index)
+                .map(|r| char_to_byte(&doc.text, r.primary.index.into()));
+            if let Some(caret) = caret
+                && let Some((text, cursor)) = continue_item(&doc.text, caret)
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+            {
+                track(doc, now);
+                doc.text = text;
+                doc.cursor = cursor;
+                doc.pending_select = Some(cursor..cursor);
+                doc.dirty = true;
+                doc.last_edit = Some(now);
+                resp.changed = true;
+                track(doc, now);
+            }
+        }
+
         let highlighter = &mut doc.highlighter;
         let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
             let mut job = highlighter.job(buf.as_str(), font_size, dark, latex);
@@ -1059,6 +1082,56 @@ fn track(doc: &mut Document, now: Instant) {
     {
         doc.snippet = None;
     }
+}
+
+/// Is this line (without its indent) an `\item` (also `\item[…]`), and not
+/// `\itemsep` or another command that starts the same way?
+fn is_item(body: &str) -> bool {
+    body.strip_prefix("\\item").is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
+/// Enter at byte `cursor` inside a list item: an `\item` line, or a line that
+/// continues one (as the automatic line break makes). The text after the
+/// cursor goes into a new `\item` at the item's indent. Enter on an `\item`
+/// with nothing in it removes it instead, to leave the list. `None` means a
+/// plain new line (not in an item, or the cursor before the `\item`).
+/// Returns the new text and cursor.
+pub fn continue_item(text: &str, cursor: usize) -> Option<(String, usize)> {
+    let cursor = cursor.min(text.len());
+    let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[cursor..].find('\n').map_or(text.len(), |i| cursor + i);
+    // This line, or the line above it in the same item, that starts with \item.
+    let mut start = line_start;
+    let item_line = loop {
+        let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+        let body = text[start..end].trim_start_matches([' ', '\t']);
+        if is_item(body) {
+            break start;
+        }
+        if body.is_empty() || body.starts_with("\\begin") || body.starts_with("\\end") || start == 0 {
+            return None;
+        }
+        start = text[..start - 1].rfind('\n').map_or(0, |i| i + 1);
+    };
+    let line = &text[item_line..];
+    let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    if item_line == line_start {
+        if cursor < item_line + indent.len() + "\\item".len() {
+            return None;
+        }
+        if text[line_start..line_end].trim() == "\\item" {
+            let out = format!("{}{}", &text[..line_start], &text[line_end..]);
+            return Some((out, line_start));
+        }
+    }
+    let before = text[..cursor].trim_end_matches([' ', '\t']);
+    if before.len() <= line_start {
+        return None; // nothing before the cursor on this line
+    }
+    let after = text[cursor..].trim_start_matches([' ', '\t']);
+    let head = format!("{before}\n{indent}\\item ");
+    let cursor = head.len();
+    Some((head + after, cursor))
 }
 
 /// The line at `cursor` (a byte offset) is longer than `cols` characters:
@@ -1374,5 +1447,46 @@ mod tests {
         assert_eq!(ed.confirm_close, Some(0), "dirty tabs ask first");
         ed.close(0);
         assert_eq!(ed.active, None);
+    }
+
+    /// `continue_item` on text with `|` as the cursor, giving the result with `|`.
+    fn enter(s: &str) -> Option<String> {
+        let at = s.find('|').unwrap();
+        let text = s.replacen('|', "", 1);
+        continue_item(&text, at).map(|(t, c)| format!("{}|{}", &t[..c], &t[c..]))
+    }
+
+    #[test]
+    fn enter_in_a_list_item_starts_the_next() {
+        let list = |body: &str| format!("\\begin{{itemize}}\n{body}\n\\end{{itemize}}");
+        // At the end of an item, keeping its indent.
+        assert_eq!(enter(&list("  \\item First|")), Some(list("  \\item First\n  \\item |")));
+        // In the middle: the rest moves into the new item.
+        assert_eq!(enter(&list("\\item First second|")), Some(list("\\item First second\n\\item |")));
+        assert_eq!(enter(&list("\\item First |second")), Some(list("\\item First\n\\item |second")));
+        // \item[label] and enumerate work too; the new item has no label.
+        assert_eq!(enter("\\begin{description}\n\\item[A] x|"), Some("\\begin{description}\n\\item[A] x\n\\item |".into()));
+        // A line continuing an item (as the automatic line break makes).
+        assert_eq!(enter(&list("  \\item A long item\n    that goes on|")), Some(list("  \\item A long item\n    that goes on\n  \\item |")));
+        assert_eq!(enter(&list("\\item a\n% a comment\nmore|")), Some(list("\\item a\n% a comment\nmore\n\\item |")));
+    }
+
+    #[test]
+    fn enter_on_an_empty_item_leaves_the_list() {
+        assert_eq!(enter("\\begin{itemize}\n\\item a\n  \\item |\n\\end{itemize}"), Some("\\begin{itemize}\n\\item a\n|\n\\end{itemize}".into()));
+        assert_eq!(enter("\\item a\n\\item|"), Some("\\item a\n|".into()));
+    }
+
+    #[test]
+    fn enter_outside_an_item_is_a_plain_new_line() {
+        assert_eq!(enter("Some text|"), None);
+        assert_eq!(enter("\\begin{itemize}|"), None);
+        assert_eq!(enter("\\item a\n\\end{itemize}|"), None, "on the \\end line");
+        assert_eq!(enter("\\item a\n\\end{itemize}\nAfter the list|"), None);
+        assert_eq!(enter("\\item a\n\nNew paragraph|"), None);
+        assert_eq!(enter("\\itemsep 2pt|"), None);
+        assert_eq!(enter("\\begin{itemize}\n|\\item a"), None, "before the \\item");
+        assert_eq!(enter("\\begin{itemize}\n\\it|em a"), None, "inside the \\item");
+        assert_eq!(enter("\\item a\n   |text"), None, "nothing before the cursor on the line");
     }
 }
