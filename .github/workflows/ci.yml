@@ -16,20 +16,16 @@ env:
 
 jobs:
   test:
+    # The check names (linux, macos, windows) are the ones main's branch
+    # protection requires: rename them there too if they change.
     name: Test (${{ matrix.name }})
-    # Pull requests from forks never use levps: they run GitHub's Ubuntu.
-    # This only routes honest PRs; a fork can edit this file, so the real
-    # guard is the repo setting that makes outside contributors' runs wait
-    # for approval (never approve one that changes .github/).
-    runs-on: ${{ (matrix.runs-on == 'levps' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || matrix.runs-on }}
+    runs-on: ${{ matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Linux runs on our own server (levps, a self-hosted runner);
-          # macOS and Windows on GitHub's machines.
           - name: linux
-            runs-on: levps
+            runs-on: ubuntu-latest
           - name: macos
             runs-on: macos-latest
           - name: windows
@@ -41,15 +37,11 @@ jobs:
         with:
           components: clippy
 
-      # levps keeps its build folder between runs (CARGO_TARGET_DIR, set in
-      # the runner's .env), so only GitHub's machines need the cache.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
 
       # Window-system and GL/Vulkan libraries eframe and wgpu load at runtime.
-      # levps has them installed once by hand (its runner has no sudo).
       - name: Install Linux libraries
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev mesa-vulkan-drivers

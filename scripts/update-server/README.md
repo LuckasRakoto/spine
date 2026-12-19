@@ -3,7 +3,7 @@
 A private download and update server for Spine, for its owner only.
 
 ```
-push a tag vX.Y.Z ──► release workflow ──► builds for macOS, Windows, Linux
+push to main ──► release workflow ──► builds for macOS, Windows, Linux
                                            └──► "Publish to the update server":
                                                 writes latest.json (sizes, SHA-256),
                                                 signs it, rsyncs it to the VPS
@@ -34,27 +34,6 @@ Cloudflare: the `hostinger_tunnel` route `spine.luckas.online` → `http://local
 
 To update the server files: `scp scripts/update-server/{serve.py,install.sh,install.ps1} levps:spine-updates/`
 then `ssh levps 'pkill -u luckas -f "[p]ython3 serve.py"; ~/spine-updates/run.sh &'`.
-
-## CI runner on the VPS
-
-The VPS is also a self-hosted GitHub Actions runner (label `levps`). It runs
-the Linux tests in CI and the release's light jobs (version, GitHub Release,
-update-server upload). macOS and Windows, and the Linux release build (Ubuntu
-22.04, for its older glibc), stay on GitHub's machines.
-
-| Path | What |
-| --- | --- |
-| `~/actions-runner/` | the runner, registered to this repository as `levps` |
-| `~/actions-runner/keep-alive.sh` | started by crontab (`@reboot`, every 5 min) unless it's running; log in `runner.log` |
-| `~/actions-runner/.path`, `.env` | adds `~/.cargo/bin` and `~/.local/bin` (gh) to jobs' PATH; `CARGO_TARGET_DIR` keeps builds between runs in `cache/target` |
-| `~/.cargo`, `~/.local/bin/gh` | Rust (rustup) and the GitHub CLI, installed without sudo |
-
-Build packages, installed once by hand (the runner has no sudo):
-`sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev mesa-vulkan-drivers`
-
-If the build folder grows too big: `ssh levps rm -rf actions-runner/cache/target`
-(between runs). To remove the runner: Settings → Actions → Runners on GitHub,
-then delete `~/actions-runner` and its crontab lines.
 
 ## GitHub secrets
 
