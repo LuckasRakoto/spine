@@ -1,8 +1,8 @@
 name: CI
 
+# Pull requests only: every change reaches main through one, so main isn't
+# tested again after the merge. "Run workflow" tests any branch by hand.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -16,12 +16,24 @@ env:
 
 jobs:
   test:
-    name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Test (${{ matrix.name }})
+    # Pull requests from forks never use levps: they run GitHub's Ubuntu.
+    # This only routes honest PRs; a fork can edit this file, so the real
+    # guard is the repo setting that makes outside contributors' runs wait
+    # for approval (never approve one that changes .github/).
+    runs-on: ${{ (matrix.runs-on == 'levps' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          # Linux runs on our own server (levps, a self-hosted runner);
+          # macOS and Windows on GitHub's machines.
+          - name: linux
+            runs-on: levps
+          - name: macos
+            runs-on: macos-latest
+          - name: windows
+            runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -29,11 +41,15 @@ jobs:
         with:
           components: clippy
 
+      # levps keeps its build folder between runs (CARGO_TARGET_DIR, set in
+      # the runner's .env), so only GitHub's machines need the cache.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # Window-system and GL/Vulkan libraries eframe and wgpu load at runtime.
+      # levps has them installed once by hand (its runner has no sudo).
       - name: Install Linux libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev mesa-vulkan-drivers
