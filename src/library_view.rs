@@ -113,10 +113,22 @@ struct Gesture {
 /// One scroll event, as the swipe needs it.
 #[derive(Clone, Copy)]
 pub struct Wheel {
+    /// In points, whatever the unit was.
     pub delta: egui::Vec2,
     pub phase: egui::TouchPhase,
     pub source: egui::MouseWheelSource,
     pub unit: egui::MouseWheelUnit,
+    /// Whole lines only, as a mouse wheel's notches give.
+    pub notched: bool,
+}
+
+impl Wheel {
+    /// From egui's event, with lines turned into points at `line_points` each.
+    pub fn new(delta: egui::Vec2, unit: egui::MouseWheelUnit, phase: egui::TouchPhase, source: egui::MouseWheelSource, line_points: f32) -> Self {
+        let lines = unit == egui::MouseWheelUnit::Line;
+        let notched = lines && delta.x.fract() == 0.0 && delta.y.fract() == 0.0;
+        Wheel { delta: if lines { delta * line_points } else { delta }, phase, source, unit, notched }
+    }
 }
 
 impl RowSwipe {
@@ -153,7 +165,11 @@ impl RowSwipe {
                     continue;
                 }
                 Source::Trackpad => {}
-                Source::Unknown if e.unit != egui::MouseWheelUnit::Point => continue,
+                // Windows (and X11) give a touchpad's scrolling in fractions
+                // of a line, without phases, and a mouse wheel's in whole
+                // lines: those, outside a touchpad swipe, are a wheel.
+                Source::Unknown if e.unit == egui::MouseWheelUnit::Page => continue,
+                Source::Unknown if e.notched && !self.gesture.as_ref().is_some_and(|g| !g.phased) => continue,
                 Source::Unknown => {}
             }
             if e.phase == Phase::Start || self.gesture.is_none() {
@@ -406,12 +422,13 @@ impl WsState {
         let scanned = !self.scan.files.is_empty();
 
         // Swipe left on a paper (two fingers on a trackpad) for its Delete button.
+        let line_points = ui.ctx().options(|o| o.input_options.line_scroll_speed);
         let (wheel, pointer, now, pressed_at) = ui.input(|i| {
             let wheel: Vec<Wheel> = i
                 .events
                 .iter()
                 .filter_map(|e| match *e {
-                    egui::Event::MouseWheel { unit, delta, phase, source, .. } => Some(Wheel { delta, phase, source, unit }),
+                    egui::Event::MouseWheel { unit, delta, phase, source, .. } => Some(Wheel::new(delta, unit, phase, source, line_points)),
                     _ => None,
                 })
                 .collect();
@@ -1012,7 +1029,7 @@ mod tests {
         }
 
         fn ev(phase: Phase, dx: f32, dy: f32, source: Source) -> Wheel {
-            Wheel { delta: vec2(dx, dy), phase, source, unit: Unit::Point }
+            Wheel::new(vec2(dx, dy), Unit::Point, phase, source, 40.0)
         }
 
         /// Fingers on paper `row` move by `dx` in three steps, then lift.
@@ -1093,7 +1110,7 @@ mod tests {
             let mut s = list();
             let at = Some(pos2(150.0, 30.0));
             for t in 0..3 {
-                s.input(&[Wheel { delta: vec2(-40.0, 0.0), phase: Phase::Move, source: Source::Wheel, unit: Unit::Line }], at, t as f64 * 0.01);
+                s.input(&[Wheel::new(vec2(-1.0, 0.0), Unit::Line, Phase::Move, Source::Wheel, 40.0)], at, t as f64 * 0.01);
             }
             assert_eq!(s.dragging(1), None);
             assert_eq!(s.open, None);
@@ -1113,6 +1130,30 @@ mod tests {
             assert!(s.holds_scroll());
             s.input(&[], at, 4.0);
             assert!(!s.holds_scroll());
+        }
+
+        /// Windows and X11: no source, no phases, and lines, not points.
+        #[test]
+        fn touchpads_in_lines_swipe_and_notched_wheels_dont() {
+            let mut s = list();
+            let at = Some(pos2(150.0, 30.0));
+            let line = |dx: f32, dy: f32| Wheel::new(vec2(dx, dy), Unit::Line, Phase::Move, Source::Unknown, 40.0);
+            // A mouse wheel, tilted or with Shift: whole lines.
+            for t in 0..3 {
+                s.input(&[line(-1.0, 0.0)], at, t as f64 * 0.01);
+            }
+            assert_eq!(s.dragging(1), None);
+            assert!(!s.waiting());
+            s.input(&[], at, 1.0);
+            assert_eq!(s.open, None);
+            // A touchpad: fractions of a line, and a whole one once under way.
+            s.input(&[line(-0.25, 0.0)], at, 2.0);
+            s.input(&[line(-1.0, 0.0)], at, 2.01);
+            s.input(&[line(-0.75, 0.05)], at, 2.02);
+            assert_eq!(s.dragging(1), Some(-80.0), "in points");
+            assert!(s.holds_scroll());
+            s.input(&[], at, 2.3);
+            assert_eq!(s.open, Some(1));
         }
     }
 
