@@ -21,7 +21,8 @@ and no services: everything lives in your thesis folder.
   in the PDF to jump to that line of the source. `⌘J` and `⌘`-click do the same.
 - **Paper library**: add papers through a form that follows the BibTeX entry
   type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
-  generated automatically.
+  generated automatically. Swipe left on a paper with two fingers on the
+  trackpad (or right-click it) to delete it, after a confirmation.
 - **Papers just for reading**: **Add PDFs…** (or drop PDFs onto the window)
   puts papers in the library without making them references: they're marked
   *not in .bib* and left out of `references.bib`. **Add to .bib** fills in
