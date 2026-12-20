@@ -43,6 +43,22 @@ pub enum Icon {
     Whiteboard,
     /// Mirror image of Undo.
     Redo,
+    /// Two quotation marks: cite.
+    Quote,
+    /// Crosshair: show the cursor's place in the PDF.
+    Target,
+    /// Magnifying glass: find and replace.
+    Search,
+    /// Curly braces: snippets.
+    Braces,
+    /// Lines with a return arrow: wrap long lines.
+    Wrap,
+    /// Warning triangle: problems.
+    Warning,
+    /// Window with a pane on the right: the PDF preview.
+    Preview,
+    /// Speech bubble: the chatbot.
+    Chat,
 }
 
 struct Pen<'a> {
@@ -276,6 +292,62 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             pen.line(&[(0.50, 0.06), (0.50, 0.14)]);
             pen.line(&[(0.22, 0.50), (0.38, 0.32), (0.52, 0.44), (0.72, 0.26)]);
         }
+        Icon::Quote => {
+            for x in [0.20, 0.54] {
+                painter.circle_filled(pen.p(x + 0.12, 0.38), pen.s(0.10), color);
+                pen.line(&[(x + 0.21, 0.40), (x + 0.19, 0.56), (x + 0.06, 0.70)]);
+            }
+        }
+        Icon::Target => {
+            pen.circle(0.5, 0.5, 0.28);
+            painter.circle_filled(pen.p(0.5, 0.5), pen.s(0.07), color);
+            pen.line(&[(0.5, 0.06), (0.5, 0.22)]);
+            pen.line(&[(0.5, 0.78), (0.5, 0.94)]);
+            pen.line(&[(0.06, 0.5), (0.22, 0.5)]);
+            pen.line(&[(0.78, 0.5), (0.94, 0.5)]);
+        }
+        Icon::Search => {
+            pen.circle(0.42, 0.42, 0.26);
+            pen.line(&[(0.61, 0.61), (0.86, 0.86)]);
+        }
+        Icon::Braces => {
+            for (x0, x1, x2) in [(0.40, 0.30, 0.18), (0.60, 0.70, 0.82)] {
+                pen.line(&[(x0, 0.14), (x1, 0.20), (x1, 0.42), (x2, 0.50), (x1, 0.58), (x1, 0.80), (x0, 0.86)]);
+            }
+        }
+        Icon::Wrap => {
+            pen.line(&[(0.12, 0.24), (0.88, 0.24)]);
+            pen.line(&[(0.12, 0.76), (0.40, 0.76)]);
+            let arc: Vec<(f32, f32)> = (0..=10)
+                .map(|i| {
+                    let a = -PI / 2.0 + PI * i as f32 / 10.0;
+                    (0.66 + 0.16 * a.cos(), 0.66 + 0.16 * a.sin())
+                })
+                .collect();
+            let mut pts = vec![(0.12, 0.50)];
+            pts.extend(arc);
+            pts.push((0.56, 0.82));
+            pen.line(&pts);
+            pen.line(&[(0.66, 0.70), (0.54, 0.82), (0.66, 0.94)]);
+        }
+        Icon::Warning => {
+            pen.closed(&[(0.50, 0.12), (0.92, 0.86), (0.08, 0.86)]);
+            pen.line(&[(0.50, 0.38), (0.50, 0.62)]);
+            painter.circle_filled(pen.p(0.5, 0.74), pen.s(0.045), color);
+        }
+        Icon::Preview => {
+            pen.closed(&[(0.10, 0.18), (0.90, 0.18), (0.90, 0.82), (0.10, 0.82)]);
+            pen.line(&[(0.56, 0.18), (0.56, 0.82)]);
+            for y in [0.36, 0.50, 0.64] {
+                pen.line(&[(0.66, y), (0.80, y)]);
+            }
+        }
+        Icon::Chat => {
+            pen.closed(&[(0.12, 0.18), (0.88, 0.18), (0.88, 0.68), (0.46, 0.68), (0.28, 0.86), (0.28, 0.68), (0.12, 0.68)]);
+            for x in [0.32, 0.50, 0.68] {
+                painter.circle_filled(pen.p(x, 0.43), pen.s(0.05), color);
+            }
+        }
         Icon::External => {
             pen.line(&[(0.44, 0.20), (0.20, 0.20), (0.20, 0.80), (0.80, 0.80), (0.80, 0.56)]);
             pen.line(&[(0.48, 0.52), (0.82, 0.18)]);
@@ -347,6 +419,83 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> Response {
         paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(15.0)), icon, color);
     }
     response.accessible_name(tooltip).on_hover_text(tooltip)
+}
+
+/// Tooltip for a toolbar icon: the name, and what it does underneath.
+fn name_and_hint(response: Response, name: &str, hint: &str) -> Response {
+    let (name, hint) = (name.to_string(), hint.to_string());
+    response.on_hover_ui(move |ui| {
+        ui.strong(name);
+        if !hint.is_empty() {
+            ui.weak(hint);
+        }
+    })
+}
+
+/// An icon-only toolbar button. Hovering shows its name and `hint`.
+pub fn toolbar_button(ui: &mut egui::Ui, icon: Icon, name: &str, hint: &str) -> Response {
+    toolbar_icon(ui, icon, name, hint, None, 0, None)
+}
+
+/// An icon-only toolbar toggle: highlighted while `on`. `count` > 0 shows a
+/// small badge (problems).
+pub fn toolbar_toggle(ui: &mut egui::Ui, on: &mut bool, icon: Icon, name: &str, hint: &str, count: usize) -> Response {
+    let mut r = toolbar_icon(ui, icon, name, hint, Some(*on), count, None);
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r
+}
+
+/// An icon-only button filled with the accent colour (Compile).
+pub fn toolbar_accent_button(ui: &mut egui::Ui, icon: Icon, name: &str, hint: &str) -> Response {
+    let p = theme::current(ui);
+    toolbar_icon(ui, icon, name, hint, None, 0, Some(p.accent))
+}
+
+fn toolbar_icon(ui: &mut egui::Ui, icon: Icon, name: &str, hint: &str, selected: Option<bool>, count: usize, fill: Option<Color32>) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    let enabled = ui.is_enabled();
+    let label = if count > 0 { format!("{name} ({count})") } else { name.to_string() };
+    response.widget_info(|| match selected {
+        Some(on) => egui::WidgetInfo::selected(egui::Role::Button, enabled, on, &label),
+        None => egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label),
+    });
+    if ui.is_rect_visible(rect) {
+        let p = theme::current(ui);
+        let painter = ui.painter();
+        let hovered = response.hovered() && enabled;
+        let on = selected == Some(true);
+        let color = if let Some(fill) = fill {
+            painter.rect_filled(rect, 6.0, if hovered { fill.gamma_multiply(0.85) } else { fill });
+            p.on_accent
+        } else {
+            if on {
+                painter.rect_filled(rect, 6.0, p.accent_soft);
+            } else if hovered {
+                painter.rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            if on {
+                p.accent
+            } else if hovered {
+                p.text
+            } else {
+                p.muted
+            }
+        };
+        let color = if enabled { color } else { color.gamma_multiply(0.5) };
+        paint(painter, Rect::from_center_size(rect.center(), Vec2::splat(16.0)), icon, color);
+        if count > 0 {
+            let text = if count > 99 { "99+".to_string() } else { count.to_string() };
+            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(9.0), p.on_accent);
+            let w = (galley.size().x + 6.0).max(13.0);
+            let r = Rect::from_center_size(pos2(rect.right() - 4.0, rect.top() + 4.0), vec2(w, 13.0));
+            painter.rect_filled(r, 6.5, p.error);
+            painter.galley(r.center() - galley.size() / 2.0, galley, p.on_accent);
+        }
+    }
+    name_and_hint(response.accessible_name(label), name, hint)
 }
 
 /// A full-width selectable row with an icon, as in a file tree.

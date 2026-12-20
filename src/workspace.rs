@@ -112,7 +112,7 @@ impl Workspace {
         if dir == root {
             Some("must be a sub-folder, so PDFs don't mix with the .tex files")
         } else if !dir.starts_with(&root) {
-            Some("must be inside the thesis folder")
+            Some("must be inside the project folder")
         } else if dir.starts_with(&out) || out.starts_with(&dir) {
             Some("can't overlap the build folder")
         } else if dir.starts_with(normalize(&self.meta_dir())) {
@@ -149,14 +149,14 @@ impl Workspace {
                 log::info!("{} not found, using {main} as the main file", settings.main_file);
                 settings.main_file = main;
             }
-        log::debug!("thesis settings: {settings:?}");
+        log::debug!("project settings: {settings:?}");
         Ok(Self { root, settings })
     }
 
     /// Create a new thesis in `root` from `template`. Existing files are
     /// never overwritten; a folder that already has a main.tex is refused.
     pub fn create(root: &Path, title: &str, author: &str, template: Template) -> Result<Self, String> {
-        log::info!("creating a new thesis in {}", root.display());
+        log::info!("creating a new project in {}", root.display());
         if root.join("main.tex").exists() {
             return Err(format!("{} already contains a main.tex — open it instead", root.display()));
         }
@@ -276,7 +276,7 @@ const TEMPLATE_CHAPTERS: [(&str, &str); 5] =
     [("introduction", "Introduction"), ("background", "Background"), ("methods", "Methods"), ("results", "Results"), ("conclusion", "Conclusion")];
 
 fn empty_template(title: &str, author: &str) -> String {
-    let title = if title.trim().is_empty() { "My Thesis" } else { title.trim() };
+    let title = if title.trim().is_empty() { "My Project" } else { title.trim() };
     let author = if author.trim().is_empty() { "Your Name" } else { author.trim() };
     format!(
         r"\documentclass{{report}}
@@ -309,11 +309,11 @@ pub fn folder_name_for(title: &str) -> String {
         }
         out.push_str(&word);
     }
-    if out.is_empty() { "my-thesis".into() } else { out }
+    if out.is_empty() { "my-project".into() } else { out }
 }
 
 fn main_template(title: &str, author: &str) -> String {
-    let title = if title.trim().is_empty() { "My Thesis" } else { title.trim() };
+    let title = if title.trim().is_empty() { "My Project" } else { title.trim() };
     let author = if author.trim().is_empty() { "Your Name" } else { author.trim() };
     format!(
         r"\documentclass[11pt,a4paper,oneside]{{report}}
@@ -506,7 +506,7 @@ mod tests {
     fn folder_names_from_titles() {
         assert_eq!(folder_name_for("Learning Things Offline"), "learning-things-offline");
         assert_eq!(folder_name_for("Étude: des réseaux/neurones"), "etude-des-reseaux-neurones");
-        assert_eq!(folder_name_for("   "), "my-thesis");
+        assert_eq!(folder_name_for("   "), "my-project");
         assert_eq!(folder_name_for("a b c d e f g h"), "a-b-c-d-e-f");
     }
 }

@@ -48,7 +48,7 @@ pub struct Assistant {
     pub focus_input: bool,
     /// The panel was on screen last frame (open, or sliding out).
     pub panel_drawn: bool,
-    /// Passages added with "Add to Ask AI" (like VS Code's chat): sent with
+    /// Passages added with "Add to Chatbot" (like VS Code's chat): sent with
     /// the next question instead of the selection or the lines around the cursor.
     pub pinned: Vec<Attachment>,
     pub ask: Ask,
@@ -145,7 +145,7 @@ impl Assistant {
 
 // ---------------------------------------------------------------- request
 
-const SYSTEM: &str = "You are the writing assistant of Spine, an editor in which a student writes their thesis in LaTeX. Answer questions about LaTeX (commands, packages, environments, figures, tables, bibliographies, compile errors) and about the wording, grammar, spelling and style of the text.
+const SYSTEM: &str = "You are the writing assistant of Spine, an editor in which someone writes their project in LaTeX. Answer questions about LaTeX (commands, packages, environments, figures, tables, bibliographies, compile errors) and about the wording, grammar, spelling and style of the text.
 
 Rules:
 - Be brief and concrete. Answer in the language of the question.

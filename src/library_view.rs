@@ -22,7 +22,7 @@ impl CiteFilter {
     fn label(self) -> &'static str {
         match self {
             CiteFilter::All => "Cited or not",
-            CiteFilter::Cited => "Cited in thesis",
+            CiteFilter::Cited => "Cited in project",
             CiteFilter::Uncited => "Not cited yet",
             CiteFilter::NotInBib => "Not in the .bib",
         }
@@ -330,7 +330,7 @@ impl WsState {
                         ui.small(RichText::new(format!("cited ×{cites}")).color(Color32::from_rgb(90, 170, 240)));
                     } else if scanned {
                         ui.small(RichText::new("unused").color(ui.visuals().warn_fg_color))
-                            .on_hover_text("In the library but not cited anywhere in the thesis yet");
+                            .on_hover_text("In the library but not cited anywhere in the project yet");
                     }
                 });
                 if resp.clicked() {
@@ -360,7 +360,7 @@ impl WsState {
             ui.horizontal(|ui| {
                 ui.weak("Only in the library, for reading: not in the .bib.");
                 if crate::icons::accent_button(ui, crate::icons::Icon::Plus, "Add to .bib")
-                    .on_hover_text("Fill in its details and make it a reference you can cite. Citing it in the thesis adds it too.")
+                    .on_hover_text("Fill in its details and make it a reference you can cite. Citing it in the project adds it too.")
                     .clicked()
                 {
                     to_bib = true;
@@ -388,7 +388,7 @@ impl WsState {
                 && ui
                     .add_enabled(uncited, egui::Button::new("Out of .bib").small())
                     .on_hover_text("Keep it in the library, for reading, but leave it out of the .bib")
-                    .on_disabled_hover_text("It's cited in the thesis, so it stays in the .bib")
+                    .on_disabled_hover_text("It's cited in the project, so it stays in the .bib")
                     .clicked()
             {
                 out_of_bib = true;
@@ -542,7 +542,7 @@ impl WsState {
                     }
                 });
                 ui.add_space(8.0);
-                ui.strong(format!("Cited in the thesis ({})", uses.len()));
+                ui.strong(format!("Cited in the project ({})", uses.len()));
                 if uses.is_empty() {
                     ui.weak("Not cited yet.");
                 }
@@ -609,7 +609,7 @@ impl WsState {
                 );
                 changed |= r.changed();
                 ui.add_space(6.0);
-                ui.strong("💡 Ideas for the thesis");
+                ui.strong("💡 Ideas for the project");
                 let r = ui.add(
                     egui::TextEdit::multiline(&mut p.ideas)
                         .hint_text("How does this relate to my work? Where could I cite it? Follow-ups…")
@@ -724,7 +724,7 @@ impl WsState {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     changed |= ui.add(egui::TextEdit::multiline(&mut p.notes).hint_text("Summary & notes").desired_rows(14).desired_width(f32::INFINITY)).changed();
                     ui.strong("💡 Ideas");
-                    changed |= ui.add(egui::TextEdit::multiline(&mut p.ideas).hint_text("Ideas for the thesis").desired_rows(8).desired_width(f32::INFINITY)).changed();
+                    changed |= ui.add(egui::TextEdit::multiline(&mut p.ideas).hint_text("Ideas for the project").desired_rows(8).desired_width(f32::INFINITY)).changed();
                 });
             }
             if changed {

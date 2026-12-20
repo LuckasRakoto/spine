@@ -413,14 +413,14 @@ impl WsState {
         if !self.git.available() {
             ui.label(RichText::new("Git is not installed").strong());
             ui.label(RichText::new(
-                "Version control uses git, which works fully offline. Install it (macOS: run `xcode-select --install`; Windows: Git for Windows) or put a portable git in a folder named `git` next to the app, then reopen the thesis.",
+                "Version control uses git, which works fully offline. Install it (macOS: run `xcode-select --install`; Windows: Git for Windows) or put a portable git in a folder named `git` next to the app, then reopen the project.",
             ).color(p.muted));
             return;
         }
         if self.git.repo.is_none() {
-            ui.label(RichText::new("This thesis has no version history yet").strong());
+            ui.label(RichText::new("This project has no version history yet").strong());
             ui.label(RichText::new(
-                "Turn on version control to save snapshots (commits) of your thesis, see exactly what changed, and go back to any earlier version. Everything stays on this computer unless you add a remote.",
+                "Turn on version control to save snapshots (commits) of your project, see exactly what changed, and go back to any earlier version. Everything stays on this computer unless you add a remote.",
             ).color(p.muted));
             ui.add_space(8.0);
             let busy = self.git.busy.iter().any(|b| b == "Initialize");
@@ -608,7 +608,7 @@ impl WsState {
             self.git_ui.show_history = open;
             if open {
                 if self.git.log.is_empty() {
-                    ui.label(RichText::new("No commits yet. Your first commit saves a snapshot of the whole thesis.").color(p.muted));
+                    ui.label(RichText::new("No commits yet. Your first commit saves a snapshot of the whole project.").color(p.muted));
                 }
                 let now = now_secs();
                 let mut action = None;
@@ -702,7 +702,7 @@ impl WsState {
                     self.git_ui.new_remote_url.clear();
                     self.git.run_op(ctx, "Add remote", move |g| g.add_remote(&n, &u).map(|_| format!("Added remote {n}")));
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.git_ui.new_remote_url).hint_text("https://… or git@host:me/thesis.git").desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(&mut self.git_ui.new_remote_url).hint_text("https://… or git@host:me/project.git").desired_width(f32::INFINITY));
             });
         });
         ui.label(RichText::new("Push, pull and fetch are the only actions that use the network. Sign-in uses your git credentials or SSH key.").small().color(p.muted));

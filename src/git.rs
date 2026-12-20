@@ -227,7 +227,7 @@ pub fn repo_folder_name(url: &str) -> String {
     let url = url.trim().trim_end_matches(['/', '\\']);
     let last = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
     let name = last.strip_suffix(".git").unwrap_or(last);
-    if name.is_empty() || name.starts_with('.') || name.contains(['@', '?', '#']) { "thesis".into() } else { name.to_string() }
+    if name.is_empty() || name.starts_with('.') || name.contains(['@', '?', '#']) { "project".into() } else { name.to_string() }
 }
 
 /// Name of Spine's merge driver in git's config and attributes.
@@ -796,7 +796,7 @@ impl GitState {
         let repo = bin.clone().and_then(|b| Git::open(b, workspace));
         match (&bin, &repo) {
             (None, _) => log::info!("source control: git not found"),
-            (Some(b), None) => log::info!("source control: {} (the thesis is not a repository)", b.display()),
+            (Some(b), None) => log::info!("source control: {} (the project is not a repository)", b.display()),
             (Some(b), Some(r)) => log::info!("source control: {} in {}", b.display(), r.dir.display()),
         }
         // So that git in a terminal merges .spine files too, not only Pull.
@@ -1174,8 +1174,8 @@ mod tests {
         assert_eq!(repo_folder_name("/Volumes/USB/backup.git"), "backup");
         assert_eq!(repo_folder_name(r"C:\Users\me\thesis.git"), "thesis");
         assert_eq!(repo_folder_name("git@host:repo"), "repo");
-        assert_eq!(repo_folder_name("https://x.org/?q=1"), "thesis");
-        assert_eq!(repo_folder_name(""), "thesis");
+        assert_eq!(repo_folder_name("https://x.org/?q=1"), "project");
+        assert_eq!(repo_folder_name(""), "project");
     }
 
     #[test]

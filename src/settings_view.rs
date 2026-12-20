@@ -36,8 +36,8 @@ impl SettingsTab {
     /// every thesis; the others are stored in the open thesis.
     fn heading(self) -> Option<&'static str> {
         match self {
-            SettingsTab::Personalization => Some("All theses"),
-            SettingsTab::Thesis => Some("This thesis"),
+            SettingsTab::Personalization => Some("All projects"),
+            SettingsTab::Thesis => Some("This project"),
             SettingsTab::Help => Some(""),
             _ => None,
         }
@@ -47,7 +47,7 @@ impl SettingsTab {
         match self {
             SettingsTab::Personalization => "Personalization",
             SettingsTab::Editor => "Editor",
-            SettingsTab::Thesis => "Thesis",
+            SettingsTab::Thesis => "Project",
             SettingsTab::Compiler => "Compiler",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::Snippets => "Snippets",
@@ -133,7 +133,7 @@ impl WsState {
                         }
                     }
                     SettingsTab::Thesis => {
-        section_title(ui, "Thesis", "Files of the thesis that is open.");
+        section_title(ui, "Project", "Files of the project that is open.");
         egui::Grid::new("ws-settings").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ui.label("Folder");
             ui.horizontal(|ui| {
@@ -295,7 +295,7 @@ fn personalization(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         ui.end_row();
         ui.label("Animations");
         ui.checkbox(&mut cfg.animations, "Slide panels in and out").on_hover_text(
-            "The PDF, Ask AI, Files and Problems panels slide in and out, and menus fade, all in about a tenth of a second. Off: they appear and go at once.",
+            "The PDF, Chatbot, Files and Problems panels slide in and out, and menus fade, all in about a tenth of a second. Off: they appear and go at once.",
         );
         ui.end_row();
     });
@@ -436,7 +436,7 @@ impl PrefsUi {
                     ui.add_space(2.0);
                 }
                 if tab == SettingsTab::Thesis && !has_thesis {
-                    ui.label(egui::RichText::new("Open a thesis to change its files, compiler and snippets.").small().color(p.muted));
+                    ui.label(egui::RichText::new("Open a project to change its files, compiler and snippets.").small().color(p.muted));
                 }
             }
             if tab.needs_thesis() && !has_thesis {
@@ -491,16 +491,16 @@ impl PrefsUi {
             "Everything works offline. Only Push, Pull and Fetch in source control, and the AI buttons, use the network.",
             "Drop a PDF onto the window to add a paper, or a .bib file to import its entries.",
             "Hover any icon in the sidebar to see what it does.",
-            "Your notes, highlights and the library live in the thesis folder (.spine/), so they travel with it.",
+            "Your notes, highlights and the library live in the project folder (.spine/), so they travel with it.",
         ] {
             ui.label(format!("•  {tip}"));
         }
         ui.add_space(16.0);
         ui.label(egui::RichText::new("Where settings and logs are stored").strong());
         let global = crate::config::active_path(ui.ctx());
-        let mut rows = vec![("All theses (appearance, editor, shortcuts, vim, autosave, AI key)", global.clone(), global.parent().map(std::path::Path::to_path_buf))];
+        let mut rows = vec![("All projects (appearance, editor, shortcuts, vim, autosave, AI key)", global.clone(), global.parent().map(std::path::Path::to_path_buf))];
         if let Some(local) = thesis {
-            rows.push(("This thesis (files, compiler, snippets, library, whiteboards)", local.to_path_buf(), Some(local.to_path_buf())));
+            rows.push(("This project (files, compiler, snippets, library, whiteboards)", local.to_path_buf(), Some(local.to_path_buf())));
         }
         let log_dir = global.parent().map(|d| d.join("logs")).unwrap_or_else(crate::logging::log_dir);
         rows.push(("Diagnostic log (attach it when you report a bug)", log_dir.join(crate::logging::FILE_NAME), Some(log_dir)));
@@ -574,7 +574,7 @@ fn vim_replacement(c: crate::keymap::Command) -> Option<&'static str> {
     })
 }
 
-const GROUPS: [&str; 5] = ["Editing", "Navigation", "Thesis", "Source control", "Whiteboard"];
+const GROUPS: [&str; 5] = ["Editing", "Navigation", "Project", "Source control", "Whiteboard"];
 
 impl PrefsUi {
     /// The rebinding table.
@@ -779,7 +779,7 @@ impl WsState {
         section_title(
             ui,
             "Snippets",
-            "Reusable pieces of LaTeX for this thesis. They're saved in the thesis folder, so they go into source control with it.",
+            "Reusable pieces of LaTeX for this project. They're saved in the project folder, so they go into source control with it.",
         );
         ui.label(
             egui::RichText::new(
@@ -792,7 +792,7 @@ impl WsState {
         ui.label(egui::RichText::new(format!("Stored in {}", snippets::path(&self.ws.root).strip_prefix(&self.ws.root).unwrap_or(&snippets::path(&self.ws.root)).display())).small().monospace().color(p.muted));
         ui.add_space(10.0);
         if let Some(e) = &self.snippets_locked {
-            ui.colored_label(p.error, format!("The snippets file couldn't be read, so editing is off to keep it safe. Fix or delete the file, then reopen the thesis.\n{e}"));
+            ui.colored_label(p.error, format!("The snippets file couldn't be read, so editing is off to keep it safe. Fix or delete the file, then reopen the project.\n{e}"));
             return;
         }
         let before = self.editor.snippets.clone();
@@ -1142,7 +1142,7 @@ impl PrefsUi {
         let p = theme::current(ui);
         self.cli.poll();
         ui.label(egui::RichText::new("Command line").strong());
-        ui.label(egui::RichText::new("Open a thesis from a terminal: spine . opens the current folder, spine chapters/intro.tex opens that file in its thesis.").color(p.muted));
+        ui.label(egui::RichText::new("Open a project from a terminal: spine . opens the current folder, spine chapters/intro.tex opens that file in its project.").color(p.muted));
         ui.add_space(6.0);
         let busy = self.cli.job.is_some();
         let mut run = None;

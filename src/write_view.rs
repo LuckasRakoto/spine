@@ -99,7 +99,7 @@ fn entry_menu(ui: &mut egui::Ui, n: &FileNode, main: &str, can_paste: bool, acti
         }
         menu_item(ui, "Open with system app", true, || TreeAction::OpenExternal(r()), action);
         if crate::workspace::is_text_file(std::path::Path::new(rel)) {
-            menu_item(ui, "Add to Ask AI", true, || TreeAction::AddToAssistant(r()), action);
+            menu_item(ui, "Add to Chatbot", true, || TreeAction::AddToAssistant(r()), action);
         }
     }
     ui.separator();
@@ -205,10 +205,10 @@ impl WsState {
         let central = egui::CentralPanel::default().show(ui, |ui| {
             let toolbar = ui.horizontal(|ui| {
                 if self.job.is_some() {
-                    if icons::accent_button(ui, Icon::Stop, "Stop").on_hover_text("Cancel the running compile").clicked() {
+                    if icons::toolbar_accent_button(ui, Icon::Stop, "Stop", "Cancel the running compile").clicked() {
                         self.cancel_compile();
                     }
-                } else if icons::accent_button(ui, Icon::Play, "Compile").on_hover_text(crate::keymap::fill(ui.ctx(), "Save all and compile ({key:compile})")).clicked() {
+                } else if icons::toolbar_accent_button(ui, Icon::Play, "Compile", &crate::keymap::fill(ui.ctx(), "Save all and compile ({key:compile})")).clicked() {
                     self.compile(ui.ctx());
                 }
                 ui.add_space(4.0);
@@ -262,24 +262,23 @@ impl WsState {
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
     }
 
-    /// Wrap, Problems, PDF and AI, in this order whichever way the layout runs.
+    /// Wrap, Problems, PDF and Chatbot, in this order whichever way the layout runs.
     fn toolbar_toggles(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
         let n = self.last_outcome.as_ref().map(|o| o.diagnostics.len()).unwrap_or(0);
-        let label = if n > 0 { format!("Problems {n}") } else { "Problems".to_string() };
-        let ai_hint = crate::keymap::fill(ui.ctx(), "Ask AI about LaTeX, wording or grammar ({key:toggle-assistant})");
-        let mut ai_shown = self.show_assistant;
+        let chat_hint = crate::keymap::fill(ui.ctx(), "Ask the chatbot about LaTeX, wording or grammar ({key:toggle-assistant})");
+        let mut chat_shown = self.show_assistant;
         let mut toggles: [&mut dyn FnMut(&mut egui::Ui); 4] = [
             &mut |ui| {
-                ui.toggle_value(&mut cfg.word_wrap, "Wrap").on_hover_text("Wrap long lines");
+                icons::toolbar_toggle(ui, &mut cfg.word_wrap, Icon::Wrap, "Wrap", "Wrap long lines", 0);
             },
             &mut |ui| {
-                ui.toggle_value(&mut self.show_bottom, label.as_str()).on_hover_text("Errors, warnings and the compile log");
+                icons::toolbar_toggle(ui, &mut self.show_bottom, Icon::Warning, "Problems", "Errors, warnings and the compile log", n);
             },
             &mut |ui| {
-                ui.toggle_value(&mut self.show_preview, "PDF").on_hover_text("Show or hide the PDF preview");
+                icons::toolbar_toggle(ui, &mut self.show_preview, Icon::Preview, "PDF", "Show or hide the PDF preview", 0);
             },
             &mut |ui| {
-                ui.toggle_value(&mut ai_shown, "AI").on_hover_text(ai_hint.as_str());
+                icons::toolbar_toggle(ui, &mut chat_shown, Icon::Chat, "Chatbot", chat_hint.as_str(), 0);
             },
         ];
         if ui.layout().prefer_right_to_left() {
@@ -288,28 +287,27 @@ impl WsState {
         for t in toggles {
             t(ui);
         }
-        if ai_shown != self.show_assistant {
-            self.set_assistant_shown(ai_shown);
+        if chat_shown != self.show_assistant {
+            self.set_assistant_shown(chat_shown);
         }
     }
 
     /// Cite, Show in PDF, Find and Snippets, in the editor's toolbar.
     fn editor_tools(&mut self, ui: &mut egui::Ui) {
-        let flat = |ui: &mut egui::Ui, text: &str, hint: &str| ui.add(egui::Button::new(text).frame_when_inactive(false)).on_hover_text(hint);
-        if flat(ui, "Cite", &crate::keymap::fill(ui.ctx(), "Insert a citation from the library ({key:insert-citation})")).clicked() {
+        if icons::toolbar_button(ui, Icon::Quote, "Cite", &crate::keymap::fill(ui.ctx(), "Insert a citation from the library ({key:insert-citation})")).clicked() {
             self.cite_picker = Some(String::new());
         }
-        if flat(ui, "Show in PDF", &crate::keymap::fill(ui.ctx(), "Jump to the cursor position in the PDF ({key:show-in-pdf})")).clicked() {
+        if icons::toolbar_button(ui, Icon::Target, "Show in PDF", &crate::keymap::fill(ui.ctx(), "Jump to the cursor position in the PDF ({key:show-in-pdf})")).clicked() {
             self.sync_to_pdf();
         }
-        if flat(ui, "Find", &crate::keymap::fill(ui.ctx(), "Find and replace ({key:find})")).clicked() {
+        if icons::toolbar_button(ui, Icon::Search, "Find", &crate::keymap::fill(ui.ctx(), "Find and replace ({key:find})")).clicked() {
             self.editor.open_find();
         }
-        let snip = flat(ui, "Snippets", "Insert a snippet of this thesis. Or type its trigger and press Tab.");
+        let snip = icons::toolbar_button(ui, Icon::Braces, "Snippets", "Insert a snippet of this project. Or type its trigger and press Tab.");
         egui::Popup::menu(&snip).show(|ui| {
             ui.set_min_width(260.0);
             if self.editor.snippets.is_empty() {
-                ui.weak("No snippets in this thesis yet.");
+                ui.weak("No snippets in this project yet.");
             }
             let list = self.editor.snippets.clone();
             for sn in list.iter().filter(|s| !s.trigger.is_empty()) {
@@ -354,7 +352,7 @@ impl WsState {
             if icons::icon_button(ui, Icon::Refresh, "Refresh").clicked() {
                 self.refresh_tree();
             }
-            if icons::icon_button(ui, Icon::Folder, "Show the thesis folder in Finder").clicked() {
+            if icons::icon_button(ui, Icon::Folder, "Show the project folder in Finder").clicked() {
                 let _ = crate::fsutil::open_external(&self.ws.root);
             }
         });
@@ -380,7 +378,7 @@ impl WsState {
                 }
                 let path = crate::fsutil::normalize(&self.ws.root.join(&rel));
                 if !path.starts_with(&self.ws.root) || rel.contains("..") {
-                    self.toasts.error("New files must be inside the thesis folder");
+                    self.toasts.error("New files must be inside the project folder");
                 } else if path.exists() {
                     self.open_file(&path, None);
                 } else {
@@ -442,7 +440,7 @@ impl WsState {
                 self.ws.settings.main_file = rel;
                 self.ws.settings.compile_open_file = false;
                 if let Err(e) = self.ws.save_settings() {
-                    self.toasts.error(format!("Could not save the thesis settings: {e}"));
+                    self.toasts.error(format!("Could not save the project settings: {e}"));
                 }
                 self.request_scan();
             }
@@ -538,7 +536,7 @@ impl WsState {
                     done = name_field(ui, name, focus, true);
                 }
                 FileDialog::NewFolder { dir, name, focus } => {
-                    let place = if *dir == self.ws.root { "the thesis folder".to_string() } else { self.ws.rel(dir) };
+                    let place = if *dir == self.ws.root { "the project folder".to_string() } else { self.ws.rel(dir) };
                     ui.label(RichText::new(format!("New folder in {place}")).strong());
                     done = name_field(ui, name, focus, false);
                 }

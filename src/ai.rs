@@ -376,7 +376,7 @@ pub const OVERVIEW_MAX_WORDS: usize = 180;
 
 fn overview_system() -> String {
     format!(
-        "You help a student keep literature notes for their thesis. You get the text of one academic paper, extracted automatically from its PDF: line breaks, headers and equations may be garbled, and a long paper has its middle left out. Write a short critical overview of it.
+        "You help a student keep literature notes for their project. You get the text of one academic paper, extracted automatically from its PDF: line breaks, headers and equations may be garbled, and a long paper has its middle left out. Write a short critical overview of it.
 
 Answer with exactly these five lines and nothing else:
 Gist: <one sentence on what the paper is about>
