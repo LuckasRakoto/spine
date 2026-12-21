@@ -18,6 +18,7 @@ use egui::Key;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod status_bar;
 mod toasts;
 pub use toasts::Toasts;
 
@@ -972,41 +973,6 @@ impl WsState {
             }
             None => {}
         }
-    }
-
-    /// Slim status line at the bottom of the window.
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let p = crate::theme::current(ui);
-        let frame = egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(12, 3));
-        let bar = egui::Panel::bottom("status-bar").resizable(false).exact_size(24.0).frame(frame).show_separator_line(false).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                let small = |t: String| egui::RichText::new(t).small().color(p.muted);
-                ui.label(small(self.ws.name()));
-                if self.job.is_some() {
-                    ui.spinner();
-                    let secs = self.job.as_ref().map(|j| j.started.elapsed().as_secs()).unwrap_or(0);
-                    ui.label(small(format!("Compiling… {secs}s")));
-                } else if let Some(o) = &self.last_outcome {
-                    let color = if o.success { p.success } else { p.warning };
-                    ui.label(egui::RichText::new(&o.summary).small().color(color));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(small(format!("{} words", self.scan.words)));
-                    ui.label(small(format!("{} cited", self.scan.citations.len())));
-                    if self.view == View::Write
-                        && let Some(doc) = self.editor.active_doc()
-                    {
-                        ui.label(small(format!("Ln {}", doc.cursor_line())));
-                        if let Some(vim) = self.editor.vim_status() {
-                            let insert = vim.starts_with("-- INSERT");
-                            let text = egui::RichText::new(vim).small().monospace().color(if insert { p.success } else { p.accent });
-                            ui.label(text);
-                        }
-                    }
-                });
-            });
-        });
-        self.anchor(Anchor::StatusBar, bar.response.rect);
     }
 
     fn cite_picker(&mut self, ctx: &egui::Context) {

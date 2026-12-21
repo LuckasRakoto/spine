@@ -24,6 +24,8 @@ minisign-verify = "0.3.2"
 sha2 = "0.11.3"
 trash = "5.4.2"
 log = "0.4"
+# Read the system clipboard for vim's p (egui only gives it on Ctrl+V).
+arboard = { version = "3.7", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
