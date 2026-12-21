@@ -333,7 +333,10 @@ impl WsState {
                         self.load_git_selection(ctx, sel);
                     }
                 }
-                Event::Initialized(Ok(_)) => self.toasts.info("Version control is on. Make your first commit."),
+                Event::Initialized(Ok(_)) => {
+                    self.git.keep_tracked(self.ws.papers_dir());
+                    self.toasts.info("Version control is on. Make your first commit.");
+                }
                 Event::Initialized(Err(e)) => self.toasts.error(format!("Could not create the repository: {e}")),
                 Event::Diff { key, text } => {
                     if self.git_ui.selection.as_ref().map(GitSelection::key) == Some(key.clone()) {
