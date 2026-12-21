@@ -3679,6 +3679,7 @@ dependencies = [
 name = "spine"
 version = "0.1.0-beta.8"
 dependencies = [
+ "arboard",
  "biblatex",
  "dirs",
  "eframe",

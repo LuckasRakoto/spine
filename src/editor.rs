@@ -546,7 +546,8 @@ impl Editor {
         }
     }
 
-    /// Vim mode / pending keys for the status line.
+    /// Vim mode / pending keys, as one line (for tests).
+    #[cfg(test)]
     pub fn vim_status(&self) -> Option<String> {
         self.vim.as_ref().map(|v| v.status())
     }
@@ -924,7 +925,16 @@ impl Editor {
             if !keys.is_empty() {
                 let before = doc.text.len();
                 let mut changed = false;
+                // Set once vim yanks this frame: the system clipboard only
+                // gets that text at the end of the frame.
+                let mut yanked = false;
                 for k in keys {
+                    if !yanked
+                        && vim.wants_put(k)
+                        && let Some(t) = read_clipboard()
+                    {
+                        vim.set_clipboard(&t);
+                    }
                     let old = doc.text.clone();
                     let mut buf = crate::vim::Buffer { text: &mut doc.text, cursor: doc.cursor };
                     let effects = vim.key(&mut buf, k);
@@ -943,7 +953,10 @@ impl Editor {
                                 resp.save_requested = true;
                                 self.confirm_close_pending = Some(idx);
                             }
-                            crate::vim::Effect::Yanked(t) => ui.ctx().copy_text(t),
+                            crate::vim::Effect::Yanked(t) => {
+                                yanked = true;
+                                ui.ctx().copy_text(t)
+                            }
                             crate::vim::Effect::Message(m) => resp.message = Some(m),
                             crate::vim::Effect::BreakUndo => doc.history.break_group(),
                         }
@@ -1767,6 +1780,12 @@ fn undo_redo(doc: &mut Document, undo: bool, resp: &mut EditorResponse) {
         doc.last_edit = Some(Instant::now());
         resp.changed = true;
     }
+}
+
+/// Text on the system clipboard, for vim's p / P. egui only hands the
+/// clipboard over on Ctrl+V, so it is read directly.
+fn read_clipboard() -> Option<String> {
+    arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()
 }
 
 /// Take the keyboard input the vim layer handles out of this frame's

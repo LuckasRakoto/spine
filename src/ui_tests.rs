@@ -965,6 +965,7 @@ fn vim_mode_in_the_editor() {
     // :w saves.
     h.get_by_label(ed()).type_text(":w");
     h.run_steps(1);
+    assert!(h.query_by_label(":w\u{258f}").is_some(), "the : command line shows in the status bar");
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
     assert!(std::fs::read_to_string(root.join("main.tex")).unwrap().starts_with("% vim was here\n"));

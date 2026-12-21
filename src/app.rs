@@ -1039,6 +1039,11 @@ impl WsState {
                     let color = if o.success { p.success } else { p.warning };
                     ui.label(egui::RichText::new(&o.summary).small().color(color));
                 }
+                if self.view == View::Write
+                    && let Some(vim) = &self.editor.vim
+                {
+                    vim_status(ui, vim, &p);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(small(format!("{} words", self.scan.words)));
                     ui.label(small(format!("{} cited", self.scan.citations.len())));
@@ -1046,11 +1051,6 @@ impl WsState {
                         && let Some(doc) = self.editor.active_doc()
                     {
                         ui.label(small(format!("Ln {}", doc.cursor_line())));
-                        if let Some(vim) = self.editor.vim_status() {
-                            let insert = vim.starts_with("-- INSERT");
-                            let text = egui::RichText::new(vim).small().monospace().color(if insert { p.success } else { p.accent });
-                            ui.label(text);
-                        }
                     }
                 });
             });
@@ -1686,4 +1686,23 @@ fn restart_into(ctx: &egui::Context, prefs: &mut crate::settings_view::PrefsUi, 
 /// near the top.
 fn is_whole_document(text: &str) -> bool {
     text.lines().take(300).any(|l| l.trim_start().starts_with("\\documentclass"))
+}
+
+/// Vim's mode and the keys typed so far, or the `:` / `/` command line
+/// being typed, as vim shows them at the bottom of its window.
+fn vim_status(ui: &mut egui::Ui, vim: &crate::vim::Vim, p: &crate::theme::Palette) {
+    ui.add(egui::Separator::default().vertical().spacing(12.0));
+    if let Some(cmd) = &vim.command {
+        // The command line: what's typed plus a caret, in the text colour.
+        let r = ui.label(egui::RichText::new(format!("{cmd}\u{258f}")).monospace().color(p.text));
+        r.on_hover_text("Enter runs it, Esc cancels");
+        return;
+    }
+    let insert = vim.mode == crate::vim::Mode::Insert;
+    let mode = format!("-- {} --", vim.mode_name());
+    ui.label(egui::RichText::new(mode).small().monospace().color(if insert { p.success } else { p.accent }));
+    let pending = vim.pending();
+    if !pending.is_empty() {
+        ui.label(egui::RichText::new(pending).monospace().color(p.text));
+    }
 }

@@ -365,22 +365,54 @@ impl Vim {
         self.want_col = None;
     }
 
-    /// Text for the status line: mode, pending keys or the command line.
+    /// Mode, pending keys or the command line, as one line (for tests).
+    #[cfg(test)]
     pub fn status(&self) -> String {
         if let Some(c) = &self.command {
             return c.clone();
         }
-        let pending: String = [self.count.map(|c| c.to_string()), self.op.map(String::from), self.awaiting.map(String::from)]
-            .into_iter()
-            .flatten()
-            .collect();
-        let mode = match self.mode {
+        let pending = self.pending();
+        let mode = self.mode_name();
+        if pending.is_empty() { format!("-- {mode} --") } else { format!("-- {mode} --  {pending}") }
+    }
+
+    /// The mode's name, as vim shows it ("NORMAL", "INSERT", …).
+    pub fn mode_name(&self) -> &'static str {
+        match self.mode {
             Mode::Normal => "NORMAL",
             Mode::Insert => "INSERT",
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "VISUAL LINE",
-        };
-        if pending.is_empty() { format!("-- {mode} --") } else { format!("-- {mode} --  {pending}") }
+        }
+    }
+
+    /// Keys typed so far that don't make a full command yet: a count, an
+    /// operator, or a key waiting for its argument ("2d", "f", "ci").
+    pub fn pending(&self) -> String {
+        let num = |n: Option<usize>| n.map(|c| c.to_string());
+        [num(self.op_count), self.op.map(String::from), num(self.count), self.awaiting.map(String::from)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// Whether `key` would paste (p / P) rather than be the argument of
+    /// another command (`rp`, `fp`, …), so the editor knows to fetch the
+    /// system clipboard first.
+    pub fn wants_put(&self, key: Key) -> bool {
+        matches!(key, Key::Char('p' | 'P')) && self.command.is_none() && self.mode != Mode::Insert && self.awaiting.is_none() && self.op.is_none()
+    }
+
+    /// Text on the system clipboard. When it isn't what vim last yanked,
+    /// something outside copied it, and p / P put that instead. Text that
+    /// ends with a line break pastes as whole lines.
+    pub fn set_clipboard(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n");
+        if text.is_empty() || text == self.register.text {
+            return;
+        }
+        let linewise = text.ends_with('\n');
+        self.register = Register { text, linewise };
     }
 
     /// Selection to show (byte range), in visual modes.
@@ -1308,11 +1340,44 @@ mod tests {
     #[test]
     fn status_shows_mode_and_pending_keys() {
         let (_, vim, _) = run_full("|a b", "2d");
-        assert_eq!(vim.status(), "-- NORMAL --  d");
+        assert_eq!(vim.status(), "-- NORMAL --  2d");
+        let (_, vim, _) = run_full("|a b", "d2");
+        assert_eq!(vim.pending(), "d2");
+        let (_, vim, _) = run_full("|a b", "ci");
+        assert_eq!(vim.pending(), "ci");
         let (_, vim, _) = run_full("|a", "i");
         assert_eq!(vim.status(), "-- INSERT --");
         let (_, vim, _) = run_full("|a", "3");
         assert_eq!(vim.status(), "-- NORMAL --  3");
+    }
+
+    #[test]
+    fn put_uses_the_system_clipboard() {
+        let mut vim = Vim::new();
+        let mut text = String::from("ab");
+        let mut buf = Buffer { text: &mut text, cursor: 0 };
+        vim.set_clipboard("XY");
+        assert!(vim.wants_put(Key::Char('p')));
+        vim.key(&mut buf, Key::Char('p'));
+        assert_eq!(text, "aXYb");
+        // Copied lines (Windows line endings too) paste below the line.
+        let mut text = String::from("one\ntwo");
+        let mut buf = Buffer { text: &mut text, cursor: 0 };
+        vim.set_clipboard("new\r\n");
+        vim.key(&mut buf, Key::Char('p'));
+        assert_eq!(text, "one\nnew\ntwo");
+        // The clipboard holding vim's own yank keeps it linewise.
+        let mut text = String::from("last");
+        let mut buf = Buffer { text: &mut text, cursor: 0 };
+        for c in "yy".chars() {
+            vim.key(&mut buf, Key::Char(c));
+        }
+        vim.set_clipboard("last");
+        vim.key(&mut buf, Key::Char('p'));
+        // `rp` replaces with p; it doesn't paste.
+        vim.key(&mut buf, Key::Char('r'));
+        assert!(!vim.wants_put(Key::Char('p')));
+        assert_eq!(text, "last\nlast");
     }
 
     #[test]
