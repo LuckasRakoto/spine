@@ -2,7 +2,7 @@
 # have. Numbers only go down: split a file, then run
 #   python3 scripts/file-size/check.py --update
 # Never add a file here or raise a number.
-src/ui_tests.rs 2568
+src/ui_tests.rs 2528
 src/editor.rs 2058
 src/app.rs 1606
 src/whiteboard_view.rs 1500
