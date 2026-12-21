@@ -21,13 +21,14 @@ mod glyphs;
 mod library;
 mod panels;
 mod project;
+mod sample_pdf;
 mod screenshots;
 mod settings;
 mod source_control;
 mod vim;
 
-/// A thesis created from the template plus a small library. Compiles a short
-/// paper PDF to attach when pdflatex is available.
+/// A thesis created from the template plus a small library, with a short
+/// paper PDF (compiled when pdflatex is available).
 fn demo_workspace(dir: &Path) -> PathBuf {
     let root = dir.join("thesis");
     let ws = Workspace::create(&root, "Learning Things Offline", "A. Student", crate::workspace::Template::Thesis).unwrap();
@@ -50,33 +51,36 @@ fn demo_workspace(dir: &Path) -> PathBuf {
     e.set("year", "2015");
     lib.add(e);
 
+    // The paper's PDF: compiled when pdflatex is there, else a small one
+    // made by hand, so the viewer and the reader run everywhere.
+    let tmp = dir.join("paper");
+    std::fs::create_dir_all(&tmp).unwrap();
     let tc = crate::compiler::Toolchain::discover(None);
-    if let Some(pdflatex) = tc.find("pdflatex") {
-        let tmp = dir.join("paper");
-        std::fs::create_dir_all(&tmp).unwrap();
+    let compiled = tc.find("pdflatex").is_some_and(|pdflatex| {
         std::fs::write(
             tmp.join("p.tex"),
             "\\documentclass[twocolumn]{article}\\usepackage{lipsum}\\title{Attention Is All You Need}\\author{A. Vaswani}\\begin{document}\\maketitle\\section{Introduction}\\lipsum[1-6]\\section{Model}\\lipsum[7-14]\\end{document}",
         )
         .unwrap();
-        let ok = std::process::Command::new(pdflatex).args(["-interaction=nonstopmode", "p.tex"]).current_dir(&tmp).output().map(|o| o.status.success()).unwrap_or(false);
-        if ok {
-            let rel = crate::library::import_pdf(&root, &ws.papers_dir(), "vaswani2017attention", &tmp.join("p.pdf")).unwrap();
-            let p = lib.get_mut(id).unwrap();
-            p.pdf = Some(rel);
-            p.notes = "Introduces the Transformer: attention only, no recurrence.".into();
-            p.ideas = "Baseline architecture for chapter 3.".into();
-            p.tags = vec!["nlp".into(), "transformers".into()];
-            p.add_annotation(0, [255, 221, 0], AnnotationKind::Highlight { rect: [60.0, 175.0, 300.0, 215.0] }, "Key claim".into());
-            p.add_annotation(0, [255, 105, 180], AnnotationKind::Sticky { pos: [520.0, 140.0] }, "Compare with RNN baselines".into());
-            p.add_annotation(
-                0,
-                [80, 160, 255],
-                AnnotationKind::Ink { points: vec![[320.0, 300.0], [360.0, 310.0], [400.0, 300.0], [440.0, 312.0]], width: 1.5 },
-                String::new(),
-            );
-        }
+        std::process::Command::new(pdflatex).args(["-interaction=nonstopmode", "p.tex"]).current_dir(&tmp).output().map(|o| o.status.success()).unwrap_or(false)
+    });
+    if !compiled {
+        std::fs::write(tmp.join("p.pdf"), sample_pdf::sample_pdf()).unwrap();
     }
+    let rel = crate::library::import_pdf(&root, &ws.papers_dir(), "vaswani2017attention", &tmp.join("p.pdf")).unwrap();
+    let p = lib.get_mut(id).unwrap();
+    p.pdf = Some(rel);
+    p.notes = "Introduces the Transformer: attention only, no recurrence.".into();
+    p.ideas = "Baseline architecture for chapter 3.".into();
+    p.tags = vec!["nlp".into(), "transformers".into()];
+    p.add_annotation(0, [255, 221, 0], AnnotationKind::Highlight { rect: [60.0, 175.0, 300.0, 215.0] }, "Key claim".into());
+    p.add_annotation(0, [255, 105, 180], AnnotationKind::Sticky { pos: [520.0, 140.0] }, "Compare with RNN baselines".into());
+    p.add_annotation(
+        0,
+        [80, 160, 255],
+        AnnotationKind::Ink { points: vec![[320.0, 300.0], [360.0, 310.0], [400.0, 300.0], [440.0, 312.0]], width: 1.5 },
+        String::new(),
+    );
     lib.save(&ws.library_path()).unwrap();
     root
 }

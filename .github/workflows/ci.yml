@@ -93,7 +93,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          cargo llvm-cov --locked --summary-only --fail-under-lines 78 > coverage.txt || status=$?
+          cargo llvm-cov --locked --summary-only --fail-under-lines 80 > coverage.txt || status=$?
           cat coverage.txt
           {
             echo '### Test coverage'

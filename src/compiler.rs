@@ -394,5 +394,7 @@ pub fn clean(root: &Path, settings: &CompileSettings) -> std::io::Result<()> {
     if out.exists() { std::fs::remove_dir_all(out) } else { Ok(()) }
 }
 
+#[cfg(all(test, unix))]
+mod pipeline_tests;
 #[cfg(test)]
 mod tests;
