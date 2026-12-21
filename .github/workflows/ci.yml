@@ -102,3 +102,14 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
+
+  # Rust files may not pass 500 lines. Files already longer are listed in
+  # scripts/file-size/baseline.txt and may only shrink.
+  file-size:
+    name: File size
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Rust file sizes
+        run: python3 scripts/file-size/check.py
