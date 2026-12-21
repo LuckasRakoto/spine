@@ -2,15 +2,15 @@
 # have. Numbers only go down: split a file, then run
 #   python3 scripts/file-size/check.py --update
 # Never add a file here or raise a number.
-src/ui_tests.rs 2665
-src/editor.rs 2151
-src/app.rs 1689
+src/ui_tests.rs 2611
+src/editor.rs 2107
+src/app.rs 1656
 src/whiteboard_view.rs 1500
 src/git.rs 1447
-src/vim.rs 1342
 src/settings_view.rs 1265
 src/library_view.rs 1222
 src/ai.rs 1171
+src/vim.rs 1139
 src/compiler.rs 1018
 src/assistant.rs 986
 src/bibtex.rs 950
