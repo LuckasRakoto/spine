@@ -1,6 +1,10 @@
 //! Keyboard and clipboard input for the editor's vim mode.
 
+use std::time::Instant;
+
 use egui::Key;
+
+use super::{Document, EditorResponse, track, undo_redo};
 
 /// Text on the system clipboard, for vim's p / P. egui only hands the
 /// clipboard over on Ctrl+V, so it is read directly.
@@ -66,4 +70,64 @@ pub(super) fn take_vim_keys(ui: &egui::Ui, vim: &crate::vim::Vim) -> Vec<crate::
         });
     });
     keys
+}
+
+/// Run this frame's keys through vim: they edit the document, move its
+/// cursor and may ask to undo, save, close (tab `idx`) or copy text.
+pub(super) fn vim_keys(
+    ui: &egui::Ui,
+    vim: &mut crate::vim::Vim,
+    doc: &mut Document,
+    idx: usize,
+    now: Instant,
+    resp: &mut EditorResponse,
+    close_pending: &mut Option<usize>,
+) {
+    let keys = take_vim_keys(ui, vim);
+    if !keys.is_empty() {
+        let mut changed = false;
+        // Set once vim yanks this frame: the system clipboard only
+        // gets that text at the end of the frame.
+        let mut yanked = false;
+        for k in keys {
+            if !yanked
+                && vim.wants_put(k)
+                && let Some(t) = read_clipboard()
+            {
+                vim.set_clipboard(&t);
+            }
+            let old = doc.text.clone();
+            let mut buf = crate::vim::Buffer { text: &mut doc.text, cursor: doc.cursor };
+            let effects = vim.key(&mut buf, k);
+            doc.cursor = buf.cursor;
+            if doc.text != old {
+                changed = true;
+                track(doc, now);
+            }
+            for e in effects {
+                match e {
+                    crate::vim::Effect::Undo => undo_redo(doc, true, resp),
+                    crate::vim::Effect::Redo => undo_redo(doc, false, resp),
+                    crate::vim::Effect::Save => resp.save_requested = true,
+                    crate::vim::Effect::Close => *close_pending = Some(idx),
+                    crate::vim::Effect::SaveAndClose => {
+                        resp.save_requested = true;
+                        *close_pending = Some(idx);
+                    }
+                    crate::vim::Effect::Yanked(t) => {
+                        yanked = true;
+                        ui.ctx().copy_text(t)
+                    }
+                    crate::vim::Effect::Message(m) => resp.message = Some(m),
+                    crate::vim::Effect::BreakUndo => doc.history.break_group(),
+                }
+            }
+        }
+        if changed {
+            doc.dirty = true;
+            doc.last_edit = Some(now);
+            resp.changed = true;
+        }
+        doc.pending_select = Some(vim.selection(&doc.text, doc.cursor).unwrap_or(doc.cursor..doc.cursor));
+    }
 }
