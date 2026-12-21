@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 mod vim;
 mod glyphs;
+mod panels;
 
 /// A thesis created from the template plus a small library. Compiles a short
 /// paper PDF to attach when pdflatex is available.
@@ -1723,47 +1724,6 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     h.get_by_label("Fix grammar").click();
     let answered = step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.assistant.busy() && w.assistant.messages.len() == 2));
     assert!(answered, "asked at once: {:?}", h.state().ws.as_ref().unwrap().assistant.error);
-}
-
-/// With animations on, the PDF panel slides in over about a tenth of a
-/// second (the editor narrows bit by bit); off, it's there at once.
-#[test]
-fn panels_slide_in_quickly_with_animations_on() {
-    for animations in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = demo_workspace(dir.path());
-        let config = crate::config::AppConfig { tour_seen: true, animations, ..Default::default() };
-        let mut h = harness_with_step(dir.path(), root, config, 1.0 / 60.0);
-        h.run_steps(5);
-        let width = |h: &Harness<'static, ThesisApp>| h.get_by_label("Editor: main.tex").rect().width();
-        let pdf = |h: &Harness<'static, ThesisApp>| h.get_all_by_label("PDF").find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).expect("the PDF button").click();
-        assert!(h.state().ws.as_ref().unwrap().show_preview);
-        pdf(&h);
-        h.run_steps(30);
-        let without = width(&h);
-        pdf(&h);
-        h.run_steps(30);
-        let with = width(&h);
-        assert!(with < without - 200.0, "the PDF takes room: {with} vs {without}");
-
-        // Again, frame by frame.
-        pdf(&h);
-        h.run_steps(30);
-        pdf(&h);
-        let mut widths = Vec::new();
-        for _ in 0..12 {
-            h.step();
-            widths.push(width(&h));
-        }
-        let between = widths.iter().filter(|&&w| w < without - 1.0 && w > with + 1.0).count();
-        if animations {
-            assert!(between >= 3, "slides in over several frames: {widths:?}");
-            let last_between = widths.iter().rposition(|&w| w > with + 1.0).unwrap();
-            assert!(last_between <= 9, "done in about a tenth of a second (6 frames at 60 fps): {widths:?}");
-        } else {
-            assert_eq!(between, 0, "at once: {widths:?}");
-        }
-    }
 }
 
 /// Settings > Editor: Tab inserts spaces, as many as chosen; Tab and

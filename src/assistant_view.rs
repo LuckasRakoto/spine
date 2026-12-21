@@ -234,9 +234,10 @@ impl WsState {
     }
 
     pub fn assistant_panel(&mut self, ui: &mut egui::Ui) {
+        let share = crate::theme::Share::right("assistant", 0.23);
         // Closed, and done sliding out: nothing to work out.
         if !self.show_assistant && !self.assistant.panel_drawn {
-            return;
+            return share.skip(ui);
         }
         let mut action: Option<Action> = None;
         let attach_text = self.editor.active_doc().and_then(|d| crate::assistant::text_attachment(&d.rel, &d.text, d.selection.clone()));
@@ -264,7 +265,6 @@ impl WsState {
             crate::assistant::request_tokens(&self.assistant.messages, &self.assistant.library_context, &self.assistant.input, &next)
         };
         let free_left = self.free_requests_left(ui.ctx());
-        let share = crate::theme::Share::right("assistant", 0.23);
         let shown = share.slide(share.panel().min_size(260.0), ui, self.show_assistant, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("Chatbot");
