@@ -387,13 +387,13 @@ impl WsState {
         let p = theme::current(ui);
         // Never more than 60 % of the window: the diff needs the rest.
         let most = (ui.available_width() * 0.6).max(260.0);
-        egui::Panel::left("git-panel")
-            .resizable(true)
-            .default_size(340.0)
+        let share = theme::Share::left("git-panel", 0.23);
+        let panel = share
+            .panel()
             .min_size(260.0)
             .max_size(most)
-            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 8 }))
-            .show(ui, |ui| self.git_panel(ui, &ctx));
+            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 8 }));
+        share.show(panel, ui, |ui| self.git_panel(ui, &ctx));
         egui::CentralPanel::default().show(ui, |ui| self.git_diff_area(ui));
         self.git_confirm_dialog(&ctx);
         if std::mem::take(&mut self.git_ui.commit_requested) {

@@ -1576,8 +1576,10 @@ fn editor_toolbar_scrolls_instead_of_overlapping() {
 
     // Narrow, without the file list: Wrap / Problems / PDF / Chatbot stay on the
     // right, the tools between scroll.
+    // (The PDF keeps its share of the window, so the editor is this narrow
+    // only in a small window.)
     h.state_mut().ws.as_mut().unwrap().show_files = false;
-    h.set_size(egui::vec2(880.0, 700.0));
+    h.set_size(egui::vec2(520.0, 700.0));
     h.run_steps(5);
     let compile = rect(&h, "Compile");
     let wrap = rect(&h, "Wrap");
@@ -1594,7 +1596,7 @@ fn editor_toolbar_scrolls_instead_of_overlapping() {
 
     // Narrower still: even the toggles don't fit, so they
     // scroll along after the tools. Nothing ever covers Compile.
-    h.set_size(egui::vec2(800.0, 700.0));
+    h.set_size(egui::vec2(440.0, 700.0));
     h.run_steps(5);
     let compile = rect(&h, "Compile");
     for label in ["Cite", "Wrap", "PDF"] {
@@ -1733,12 +1735,17 @@ fn new_thesis_can_be_cloned_from_git() {
 
 /// Stands in for the AI in tests: checks the selection was sent and
 /// answers with a correction in a code block.
-fn fake_ask(_access: &crate::ai::Access, body: &serde_json::Value) -> Result<(String, String), String> {
+fn fake_ask(_access: &crate::ai::Access, body: &serde_json::Value, on_text: &mut dyn FnMut(&str) -> bool) -> Result<(String, String), String> {
     let last = body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
     if !last.starts_with("Fix the grammar") || !last.contains("<<<\nTheir are two results.\n>>>") {
         return Err(format!("unexpected question: {last:?}"));
     }
-    Ok(("Corrected:\n```latex\nThere are two results.\n```\nChanged \"Their\" to \"There\".".into(), "test/model".into()))
+    let answer = "Corrected:\n```latex\nThere are two results.\n```\nChanged \"Their\" to \"There\".";
+    // Streamed in pieces, as providers send it.
+    for piece in answer.split_inclusive(' ') {
+        on_text(piece);
+    }
+    Ok((answer.into(), "test/model".into()))
 }
 
 /// Ask AI: select a sentence, ask about it, insert the corrected text.
@@ -1780,14 +1787,39 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     assert_eq!(w.assistant.messages.len(), 2);
     assert!(w.assistant.input.is_empty(), "the box is emptied for the next question");
     h.run_steps(2);
-    h.get_by_label("There are two results.");
-    h.get_by_label("Insert").click();
+    // The answer shows what it changes in the sentence sent, word by word.
+    h.get_by_label("Proposed change");
+    h.get_by_label("TheirThere are two results.");
+    h.get_by_label("Result").click();
     h.run_steps(2);
-    assert_eq!(editor_text(&h), "Intro.\nThere are two results.\nEnd.\n", "the correction replaced the selection");
+    h.get_by_label("There are two results.");
+    // Apply finds the sentence even when the cursor has moved on.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(0..0);
+    h.run_steps(3);
+    h.get_by_label("Apply change").click();
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "Intro.\nThere are two results.\nEnd.\n", "the correction replaced the sentence it rewrites");
+    // The editor shows the change, to keep or undo.
+    h.get_by_label_contains("Chatbot change");
+    h.get_by_label("Undo").click();
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "Intro.\nTheir are two results.\nEnd.\n", "undone");
+    assert!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().review.is_none());
 
     h.get_by_label("New chat").click();
     h.run_steps(2);
-    assert!(h.state().ws.as_ref().unwrap().assistant.messages.is_empty());
+    let w = h.state().ws.as_ref().unwrap();
+    assert!(w.assistant.messages.is_empty());
+    assert_eq!(w.assistant.past.len(), 1, "kept in History");
+    let saved = std::fs::read_to_string(w.ws.meta_dir().join("chats.json")).unwrap();
+    assert!(saved.contains("Fix the grammar"), "kept in the project");
+
+    // One click on the selection: no typing.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(sentence.clone());
+    h.run_steps(3);
+    h.get_by_label("Fix grammar").click();
+    let answered = step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.assistant.busy() && w.assistant.messages.len() == 2));
+    assert!(answered, "asked at once: {:?}", h.state().ws.as_ref().unwrap().assistant.error);
 }
 
 /// With animations on, the PDF panel slides in over about a tenth of a
@@ -1965,7 +1997,7 @@ fn ask_ai_screenshots() {
             Message {
                 role: Role::User,
                 text: "Is this sentence correct?".into(),
-                attachments: vec![Attachment { label: "chapters/introduction.tex, line 3 (selected)".into(), text: String::new() }],
+                attachments: vec![Attachment { label: "chapters/introduction.tex, line 3 (selected)".into(), text: "Transformers \\citep{vaswani2017attention} changed NLP.".into() }],
                 model: None,
             },
             Message {
@@ -1984,10 +2016,21 @@ fn ask_ai_screenshots() {
         for (label, text) in [("chapters/intro.tex, lines 3–5", "Their are two results."), ("chapters/methods.tex (whole file)", "\\chapter{Methods}\n\\begin{tabular}{ll}")] {
             w.assistant.pin(crate::assistant::Attachment { label: label.into(), text: text.into() });
         }
+        w.assistant.pin(crate::assistant::Attachment { label: "chapters/results.tex (whole file)".into(), text: "The results. ".repeat(2000) });
         w.assistant.input = "Are these consistent?".into();
+        // A change the chatbot made, shown in the editor.
+        w.editor.replace_passage("\\title{Learning Things Offline}", "\\title{Learning Without a Network}");
         h.run_steps(10);
         h.render().unwrap().save(out.join(format!("ask-ai-added-{name}.png"))).unwrap();
         h.state_mut().ws.as_mut().unwrap().assistant.pinned.clear();
+
+        // A key the provider refused.
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.assistant.input.clear();
+        w.assistant.error = Some("OpenRouter didn't accept the API key. Check it in Settings > AI.\n• This looks like a key from Groq (gsk_…), but OpenRouter is chosen. Choose Groq as the provider, or paste a key from OpenRouter (sk-or-v1-…).\n• Check at openrouter.ai/settings/keys that the key still exists: a deleted or regenerated key stops working at once.\n\nDetails: OpenRouter answered with error 401: “User not found.”".into());
+        h.run_steps(4);
+        h.render().unwrap().save(out.join(format!("ask-ai-error-{name}.png"))).unwrap();
+        h.state_mut().ws.as_mut().unwrap().assistant.error = None;
 
         // Settings > AI with Groq chosen.
         h.state_mut().config.ai.provider = crate::ai::Provider::Groq;
@@ -2032,7 +2075,7 @@ fn groq_can_be_chosen_in_settings() {
     h.state_mut().config.ai.groq_key = "gsk_test".into();
     h.run_steps(2);
     let w = h.state_mut().ws.as_mut().unwrap();
-    assert_eq!(w.ai.access(), Some(crate::ai::Access { provider: crate::ai::Provider::Groq, key: "gsk_test".into() }), "the thesis follows the preference");
+    assert_eq!(w.ai.access(), Some(crate::ai::Access { provider: crate::ai::Provider::Groq, key: "gsk_test".into(), from_env: false }), "the thesis follows the preference");
     w.view = View::Write;
     w.set_assistant_shown(true);
     h.run_steps(3);
@@ -2161,7 +2204,7 @@ fn whole_files_can_be_added_to_ask_ai() {
 }
 
 /// Stands in for the AI: the two added passages, and only them, were sent.
-fn fake_ask_added(_access: &crate::ai::Access, body: &serde_json::Value) -> Result<(String, String), String> {
+fn fake_ask_added(_access: &crate::ai::Access, body: &serde_json::Value, _: &mut dyn FnMut(&str) -> bool) -> Result<(String, String), String> {
     let last = body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
     let ok = last.contains("notes.tex, line 1:\n<<<\nFirst point.\n>>>") && last.contains("notes.tex, line 3:\n<<<\nThird point.\n>>>");
     if !ok || last.contains("Second point") || last.contains("(selected)") || last.contains("around the cursor") {
@@ -2509,4 +2552,114 @@ fn grapher_ui_flow_and_hidden_sidebar_tools() {
     assert!(h.query_by_label("Function grapher").is_none());
     assert!(h.query_by_label("Whiteboard").is_none());
     assert!(h.query_by_label("Library").is_some());
+}
+
+/// Resizing the window keeps each panel's share of it: the PDF doesn't take
+/// the whole window when it gets narrower, and comes back as it was when it
+/// grows again. Dragging the PDF's edge sets its new share.
+#[test]
+fn panels_keep_their_share_when_the_window_is_resized() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(5);
+    assert!(h.state().ws.as_ref().unwrap().show_preview);
+    let editor = |h: &Harness<'static, ThesisApp>| h.get_by_label("Editor: main.tex").rect();
+    // The PDF fills the window right of the editor.
+    let pdf_share = |h: &Harness<'static, ThesisApp>, w: f32| (w - editor(h).right()) / w;
+
+    let at_1500 = pdf_share(&h, 1500.0);
+    let editor_1500 = editor(&h).width() / 1500.0;
+    assert!((0.3..0.5).contains(&at_1500), "the PDF's default share: {at_1500}");
+
+    h.set_size(egui::vec2(900.0, 700.0));
+    h.run_steps(5);
+    let at_900 = pdf_share(&h, 900.0);
+    assert!((at_900 - at_1500).abs() < 0.03, "same share at 900: {at_900} vs {at_1500}");
+    assert!(editor(&h).width() > 250.0, "the editor keeps room: {:?}", editor(&h));
+
+    h.set_size(egui::vec2(1500.0, 950.0));
+    h.run_steps(5);
+    assert!((pdf_share(&h, 1500.0) - at_1500).abs() < 0.005, "back as it was");
+    assert!((editor(&h).width() / 1500.0 - editor_1500).abs() < 0.005, "the editor too");
+
+    // Drag the PDF's edge 300 points to the right: it gets narrower.
+    let from = egui::pos2(editor(&h).right() + 6.0, 500.0);
+    let to = from + egui::vec2(300.0, 0.0);
+    let drag_edge = |h: &mut Harness<'static, ThesisApp>| {
+        h.event(egui::Event::PointerMoved(from));
+        h.step();
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.step();
+        for i in 1..=10 {
+            h.event(egui::Event::PointerMoved(from + (to - from) * (i as f32 / 10.0)));
+            h.step();
+        }
+        h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.run_steps(3);
+    };
+    drag_edge(&mut h);
+    let dragged = pdf_share(&h, 1500.0);
+    assert!(dragged < at_1500 - 0.1, "the drag made the PDF narrower: {dragged} vs {at_1500}");
+    h.set_size(egui::vec2(1000.0, 700.0));
+    h.run_steps(5);
+    let after = pdf_share(&h, 1000.0);
+    assert!((after - dragged).abs() < 0.03, "the dragged share holds: {after} vs {dragged}");
+}
+
+/// Commands of the imported packages complete as they're typed, with their
+/// arguments as tab stops, and `\usepackage{…}` completes package names.
+#[test]
+fn package_commands_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.get_by_label("Write").click();
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").click();
+    h.run_steps(2);
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    assert!(!h.state().ws.as_ref().unwrap().scan.packages.iter().any(|p| p == "siunitx"));
+    assert!(!h.state().ws.as_ref().unwrap().completions.commands.iter().any(|c| c.name == "\\qtyrange"));
+
+    // \usepackage{siu → siunitx
+    h.get_by_label("Editor: main.tex").type_text("\n\\usepackage{siu");
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(editor_text(&h).ends_with("\n\\usepackage{siunitx}"), "{}", editor_text(&h));
+    let found = step_until(&mut h, Duration::from_secs(10), |a| a.ws.as_ref().unwrap().completions.commands.iter().any(|c| c.name == "\\qtyrange"));
+    assert!(found, "siunitx's commands after the scan");
+
+    // \qtyr → \qtyrange{}{}{}, Tab between the arguments
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("\n\\qtyr");
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    for (i, part) in ["1", "5", "\\metre"].iter().enumerate() {
+        if i > 0 {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+        }
+        h.get_by_label("Editor: main.tex").type_text(part);
+        h.run_steps(2);
+    }
+    assert!(editor_text(&h).ends_with("\n\\qtyrange{1}{5}{\\metre}"), "{}", editor_text(&h));
+
+    // A whole command name, then Enter: a new line, nothing inserted.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().snippet = None;
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("\n\\alpha");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(editor_text(&h).ends_with("\n\\alpha\n"), "{}", editor_text(&h));
 }

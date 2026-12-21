@@ -133,6 +133,8 @@ pub enum CompletionKind {
     Cite,
     Ref,
     Environment,
+    /// `\usepackage{…`
+    Package,
 }
 
 /// If the cursor is inside `\cite{…`, `\ref{…` or `\begin{…`, return the kind,
@@ -159,7 +161,9 @@ pub fn completion_context(text: &str, cursor: usize) -> Option<(CompletionKind, 
         return None;
     }
     let lower = name.to_ascii_lowercase();
-    let kind = if lower.contains("cite") {
+    let kind = if name == "usepackage" || name == "RequirePackage" {
+        CompletionKind::Package
+    } else if lower.contains("cite") {
         CompletionKind::Cite
     } else if lower.ends_with("ref") {
         CompletionKind::Ref
@@ -168,7 +172,7 @@ pub fn completion_context(text: &str, cursor: usize) -> Option<(CompletionKind, 
     } else {
         return None;
     };
-    let key_start_in_inside = if kind == CompletionKind::Cite { inside.rfind(',').map(|i| i + 1).unwrap_or(0) } else { 0 };
+    let key_start_in_inside = if matches!(kind, CompletionKind::Cite | CompletionKind::Package) { inside.rfind(',').map(|i| i + 1).unwrap_or(0) } else { 0 };
     let raw = &inside[key_start_in_inside..];
     let trimmed = raw.trim_start();
     let start = line_start + brace + 1 + key_start_in_inside + (raw.len() - trimmed.len());
@@ -198,6 +202,56 @@ pub fn apply_completion(text: &str, kind: CompletionKind, start: usize, prefix: 
     }
     out.push_str(&text[end..]);
     (out, cursor)
+}
+
+/// A command being typed: `\fr` right before the cursor (not inside a word,
+/// not escaped as in `\\fr`, not in a comment). Returns the byte of its
+/// backslash and what was typed, backslash included.
+pub fn command_context(text: &str, cursor: usize) -> Option<(usize, String)> {
+    let cursor = cursor.min(text.len());
+    if text[cursor..].chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let before = &text[..cursor];
+    let letters = before.bytes().rev().take_while(|b| b.is_ascii_alphabetic()).count();
+    let start = cursor - letters;
+    if letters == 0 || !before[..start].ends_with('\\') {
+        return None;
+    }
+    // An even run of backslashes is `\\` (a line break) and then letters.
+    let slashes = before[..start].bytes().rev().take_while(|&b| b == b'\\').count();
+    if slashes % 2 == 0 {
+        return None;
+    }
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line = &before[line_start..];
+    if crate::texscan::strip_comment(line).len() < line.len() {
+        return None;
+    }
+    Some((start - 1, before[start - 1..].to_string()))
+}
+
+/// Commands starting with `typed` (`\fr`), as (signature, detail), those
+/// that match its case first. None when `typed` is already a whole command
+/// name, so Enter after `\alpha` is just a new line.
+pub fn command_candidates<'a>(commands: &'a [crate::packages::Command], typed: &str, limit: usize) -> Vec<&'a crate::packages::Command> {
+    if commands.iter().any(|c| c.name == typed) {
+        return Vec::new();
+    }
+    let lower = typed.to_lowercase();
+    let mut exact: Vec<&crate::packages::Command> = Vec::new();
+    let mut other: Vec<&crate::packages::Command> = Vec::new();
+    for c in commands {
+        if c.name.starts_with(typed) {
+            exact.push(c);
+        } else if c.name.to_lowercase().starts_with(&lower) {
+            other.push(c);
+        }
+    }
+    exact.sort_by_key(|c| c.name.len());
+    exact.extend(other);
+    exact.truncate(limit);
+    exact
 }
 
 pub const COMMON_ENVIRONMENTS: &[&str] = &[
@@ -250,6 +304,41 @@ pub struct Document {
     pub history: crate::history::History,
     /// A 1-based line to highlight briefly (after a jump from the PDF), and since when.
     pub flash: Option<(usize, Instant)>,
+    /// A change the chatbot just made, shown until it is kept or undone.
+    pub review: Option<Review>,
+}
+
+/// A passage the chatbot changed: where, and what it was, to show the
+/// change in the editor (added words highlighted, a mark where words went)
+/// and undo it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Review {
+    /// The new passage in the text (bytes).
+    pub range: Range<usize>,
+    pub original: String,
+    /// Added words, in the text (bytes).
+    pub added: Vec<Range<usize>>,
+    /// Where words were taken out, and which.
+    pub removed: Vec<(usize, String)>,
+}
+
+impl Review {
+    /// The change from `original` to `new`, which now starts at `start`.
+    pub fn new(start: usize, original: &str, new: &str) -> Self {
+        use crate::assistant::Change;
+        let (mut at, mut added, mut removed) = (start, Vec::new(), Vec::new());
+        for (k, t) in crate::assistant::word_diff(original, new) {
+            match k {
+                Change::Same => at += t.len(),
+                Change::Added => {
+                    added.push(at..at + t.len());
+                    at += t.len();
+                }
+                Change::Removed => removed.push((at, t)),
+            }
+        }
+        Review { range: start..start + new.len(), original: original.to_string(), added, removed }
+    }
 }
 
 impl Document {
@@ -272,6 +361,7 @@ impl Document {
             snippet: None,
             history: crate::history::History::new(&text.replace("\r\n", "\n")),
             flash: None,
+            review: None,
         })
     }
 
@@ -345,6 +435,12 @@ pub struct Completions {
     pub cite: Vec<(String, String)>,
     /// (label, file:line)
     pub labels: Vec<(String, String)>,
+    /// LaTeX's commands, those of the imported packages and the project's own.
+    pub commands: Vec<crate::packages::Command>,
+    /// (environment, where it comes from); empty: the common ones.
+    pub environments: Vec<(String, String)>,
+    /// Known packages, for `\usepackage{…}`: (name, description).
+    pub packages: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -360,6 +456,8 @@ pub struct EditorResponse {
     pub add_to_assistant: bool,
     /// "Add whole file to Chatbot": the file, relative to the thesis folder.
     pub add_file_to_assistant: Option<String>,
+    /// "Ask the Chatbot to…" on the selection.
+    pub quick_action: Option<crate::assistant::QuickAction>,
 }
 
 pub struct Editor {
@@ -569,6 +667,36 @@ impl Editor {
         true
     }
 
+    /// Put `new` in place of the passage `old` in the active document (the
+    /// occurrence nearest the selection) and select it. False when the
+    /// passage isn't there (any more).
+    pub fn replace_passage(&mut self, old: &str, new: &str) -> bool {
+        let Some(doc) = self.active_doc_mut() else { return false };
+        if old.is_empty() {
+            return false;
+        }
+        let near = doc.selection.start;
+        let Some(start) = doc.text.match_indices(old).map(|(i, _)| i).min_by_key(|i| i.abs_diff(near)) else { return false };
+        doc.selection = start..start + old.len();
+        if !self.replace_selection(new) {
+            return false;
+        }
+        if let Some(doc) = self.active_doc_mut() {
+            doc.review = Some(Review::new(start, old, new));
+        }
+        true
+    }
+
+    /// Keep the chatbot's change (stop showing it) or undo it.
+    pub fn end_review(&mut self, undo: bool) {
+        let Some(doc) = self.active_doc_mut() else { return };
+        let Some(r) = doc.review.take() else { return };
+        if undo && r.range.end <= doc.text.len() && doc.text.is_char_boundary(r.range.start) && doc.text.is_char_boundary(r.range.end) {
+            doc.selection = r.range.clone();
+            self.replace_selection(&r.original);
+        }
+    }
+
     /// Insert text at the active document's cursor.
     pub fn insert_at_cursor(&mut self, s: &str) {
         if let Some(doc) = self.active_doc_mut() {
@@ -614,6 +742,31 @@ impl Editor {
         }
         if let Some(i) = close {
             self.request_close(i);
+        }
+    }
+
+    /// Keep or Undo the chatbot's change, while it is shown in the text.
+    fn review_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(r) = self.active_doc().and_then(|d| d.review.as_ref()) else { return };
+        let p = crate::theme::current(ui);
+        let what = match (r.added.len(), r.removed.len()) {
+            (0, _) => "red marks: words taken out",
+            (_, 0) => "green: added",
+            _ => "green: added, red marks: taken out",
+        };
+        let mut end = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Chatbot change").strong().color(p.success)).on_hover_text(what);
+            if ui.small_button("Keep").on_hover_text("Keep the change and stop showing it").clicked() {
+                end = Some(false);
+            }
+            if ui.small_button("Undo").on_hover_text("Put the passage back as it was").clicked() {
+                end = Some(true);
+            }
+            ui.weak(egui::RichText::new(what).small());
+        });
+        if let Some(undo) = end {
+            self.end_review(undo);
         }
     }
 
@@ -704,6 +857,7 @@ impl Editor {
         if self.find.open {
             self.find_bar(ui);
         }
+        self.review_bar(ui);
         ui.separator();
         let Some(idx) = self.active else { return resp };
         let font_size = self.font_size;
@@ -820,6 +974,8 @@ impl Editor {
 
         // Completion popup state (computed from last frame's cursor).
         let ctx_info = if latex { completion_context(&doc.text, doc.cursor) } else { None };
+        // Otherwise, a command being typed (`\fr` → `\frac{}{}`).
+        let cmd_ctx = if latex && ctx_info.is_none() { command_context(&doc.text, doc.cursor) } else { None };
         // Otherwise, a snippet trigger before the cursor (at a word's end).
         let snippet_ctx = if ctx_info.is_none() && !self.snippets.is_empty() {
             crate::snippets::trigger_before(&doc.text, doc.cursor)
@@ -833,7 +989,9 @@ impl Editor {
                 let items: &[(String, String)] = match kind {
                     CompletionKind::Cite => &completions.cite,
                     CompletionKind::Ref => &completions.labels,
+                    CompletionKind::Environment if !completions.environments.is_empty() => &completions.environments,
                     CompletionKind::Environment => env_items,
+                    CompletionKind::Package => &completions.packages,
                 };
                 filter_candidates(items, prefix, 8).into_iter().cloned().collect()
             }
@@ -853,6 +1011,19 @@ impl Editor {
             list.sort_by_key(|(t, _)| (t != word, t.len()));
             list.truncate(8);
             candidates = list;
+        }
+        // Commands come after the snippets that match.
+        if let Some((start, typed)) = &cmd_ctx
+            && doc.completion_dismissed_at != Some(*start)
+            && candidates.len() < 8
+        {
+            let room = 8 - candidates.len();
+            let more: Vec<(String, String)> = command_candidates(&completions.commands, typed, room)
+                .into_iter()
+                .filter(|c| !candidates.iter().any(|(k, _)| *k == c.signature))
+                .map(|c| (c.signature.clone(), c.detail.clone()))
+                .collect();
+            candidates.extend(more);
         }
         // Tab-stop navigation (when no popup wants Tab).
         if has_focus && candidates.is_empty() && doc.snippet.is_some() {
@@ -904,7 +1075,8 @@ impl Editor {
                     accept = Some(candidates[doc.completion_index].0.clone());
                 }
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
-                    doc.completion_dismissed_at = ctx_info.as_ref().map(|c| c.1);
+                    doc.completion_dismissed_at =
+                        ctx_info.as_ref().map(|c| c.1).or(snippet_ctx.as_ref().map(|c| c.0)).or(cmd_ctx.as_ref().map(|c| c.0));
                 }
             });
         } else {
@@ -998,6 +1170,7 @@ impl Editor {
         let mut output = None;
         let mut add_to_assistant = false;
         let mut add_file_to_assistant = false;
+        let mut quick_action = None;
         // How many characters fit on a line, for the automatic line break.
         let cols = {
             let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
@@ -1044,6 +1217,26 @@ impl Editor {
                     add_file_to_assistant = true;
                     ui.close();
                 }
+                ui.add_enabled_ui(selected, |ui| {
+                    ui.menu_button("Ask the Chatbot to…", |ui| {
+                        for a in crate::assistant::QuickAction::REWRITES {
+                            if ui.button(a.label()).clicked() {
+                                quick_action = Some(a);
+                                ui.close();
+                            }
+                        }
+                        ui.menu_button("Translate into", |ui| {
+                            for lang in crate::assistant::QuickAction::LANGUAGES {
+                                if ui.button(lang).clicked() {
+                                    quick_action = Some(crate::assistant::QuickAction::Translate(lang));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    })
+                    .response
+                    .on_disabled_hover_text("Select some text first");
+                });
             });
 
             // Indentation guides: a line at each level, on the first row of
@@ -1118,6 +1311,35 @@ impl Editor {
                     ui.ctx().request_repaint();
                 }
             }
+            // The chatbot's change: added words in green, a red mark where words went.
+            if let Some(r) = &doc.review
+                && r.range.end <= doc.text.len()
+            {
+                let p = crate::theme::current(ui);
+                let pos = |b: usize| out.galley.pos_from_cursor(CCursor::new(byte_to_char(&doc.text, b.min(doc.text.len())))).translate(out.galley_pos.to_vec2());
+                let left = out.galley_pos.x;
+                let right = out.galley_pos.x + out.galley.rect.width();
+                let painter = ui.painter();
+                for a in &r.added {
+                    let (s, e) = (pos(a.start), pos(a.end));
+                    if (s.min.y - e.min.y).abs() < 1.0 {
+                        painter.rect_filled(egui::Rect::from_min_max(s.min, egui::pos2(e.max.x.max(s.min.x + 2.0), e.max.y)), 2.0, p.success.gamma_multiply(0.25));
+                    } else {
+                        painter.rect_filled(egui::Rect::from_min_max(s.min, egui::pos2(right, s.max.y)), 0.0, p.success.gamma_multiply(0.25));
+                        if e.min.y > s.max.y + 0.5 {
+                            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(left, s.max.y), egui::pos2(right, e.min.y)), 0.0, p.success.gamma_multiply(0.25));
+                        }
+                        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(left, e.min.y), e.max), 0.0, p.success.gamma_multiply(0.25));
+                    }
+                }
+                for (at, gone) in &r.removed {
+                    let c = pos(*at);
+                    let mark = egui::Rect::from_min_max(egui::pos2(c.min.x - 1.0, c.min.y), egui::pos2(c.min.x + 1.5, c.max.y));
+                    painter.rect_filled(mark, 0.0, p.error);
+                    let hover = ui.interact(mark.expand2(egui::vec2(3.0, 0.0)), ui.scope_id().with(("review-removed", at)), egui::Sense::hover());
+                    hover.on_hover_text(format!("Taken out: {gone}"));
+                }
+            }
             if let Some(sel) = &pending {
                 let b = byte_to_char(&doc.text, sel.end.min(doc.text.len()));
                 scroll_to = Some(b);
@@ -1153,12 +1375,15 @@ impl Editor {
             output = Some(out);
         });
         resp.add_to_assistant = add_to_assistant;
+        resp.quick_action = quick_action;
         resp.add_file_to_assistant = add_file_to_assistant.then(|| doc.rel.clone());
         let Some(out) = output else { return resp };
         if out.response.changed() {
             doc.dirty = true;
             doc.last_edit = Some(Instant::now());
             doc.completion_dismissed_at = None;
+            // Typing keeps the chatbot's change: its places would shift.
+            doc.review = None;
             resp.changed = true;
         }
         if let Some(range) = out.cursor_range {
@@ -1239,6 +1464,21 @@ impl Editor {
         {
             let end = (*start + word.len()).min(doc.text.len());
             let (text, sel, session) = crate::snippets::insert(&doc.text, *start..end, sn);
+            doc.text = text;
+            doc.cursor = sel.end;
+            doc.pending_select = Some(sel);
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            resp.changed = true;
+            track(doc, Instant::now());
+            doc.snippet = session;
+        } else if let Some(key) = &accept
+            && let Some((start, typed)) = &cmd_ctx
+            && let Some(cmd) = completions.commands.iter().find(|c| c.signature == *key)
+        {
+            let end = (*start + typed.len()).min(doc.text.len());
+            let sn = crate::snippets::Snippet { trigger: String::new(), description: String::new(), body: cmd.body.clone() };
+            let (text, sel, session) = crate::snippets::insert(&doc.text, *start..end, &sn);
             doc.text = text;
             doc.cursor = sel.end;
             doc.pending_select = Some(sel);
@@ -1706,6 +1946,33 @@ mod tests {
         assert_eq!(completion_context("line one \\cite{\nnext", 20), None, "only the current line");
         let t = "\\cite{}";
         assert_eq!(completion_context(t, 6), Some((CompletionKind::Cite, 6, String::new())));
+    }
+
+    #[test]
+    fn command_contexts() {
+        assert_eq!(command_context("see \\fr", 7), Some((4, "\\fr".into())));
+        assert_eq!(command_context("\\textbf{a \\emp", 14), Some((10, "\\emp".into())));
+        assert_eq!(command_context("\\frac", 3), None, "inside a word");
+        assert_eq!(command_context("a \\\\fr", 6), None, "a line break, then letters");
+        assert_eq!(command_context("% \\fr", 5), None, "in a comment");
+        assert_eq!(command_context("50\\% \\fr", 8), Some((5, "\\fr".into())), "an escaped % isn't a comment");
+        assert_eq!(command_context("\\", 1), None);
+        assert_eq!(command_context("\\usepackage{siu", 15), None);
+        let t = "\\usepackage[utf8]{inputenc, ams";
+        assert_eq!(completion_context(t, t.len()), Some((CompletionKind::Package, t.len() - 3, "ams".into())));
+    }
+
+    #[test]
+    fn command_candidates_by_prefix() {
+        let cmds = crate::packages::commands_for(["booktabs"]);
+        let names = |typed: &str| command_candidates(&cmds, typed, 8).iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("\\topr"), vec!["\\toprule"]);
+        assert!(names("\\se").starts_with(&["\\section".to_string()]), "{:?}", names("\\se"));
+        // a whole name: nothing, so Enter is a new line
+        assert!(names("\\toprule").is_empty());
+        // matching case first: \Delta before \delta for \D
+        assert_eq!(names("\\D")[0], "\\Delta");
+        assert!(names("\\D").contains(&"\\delta".to_string()));
     }
 
     #[test]

@@ -6,7 +6,14 @@ and no services: everything lives in your project folder.
 
 - **LaTeX editor**: syntax highlighting, tabs, line numbers, find & replace,
   `⌘/` comment toggling, autosave, and completion for `\cite{…}` (from your
-  library), `\ref{…}` (from your labels) and `\begin{…}`. In a list, Enter
+  library), `\ref{…}` (from your labels) and `\begin{…}`. Commands complete
+  as you type them, from LaTeX itself, from the packages you load (about 50
+  common ones: amsmath, graphicx, hyperref, booktabs, siunitx, tikz,
+  biblatex, cleveref, glossaries, algorithms, listings…) and from your own
+  `\newcommand`s, also those in a `.sty` of the project: `\fr` gives
+  `\frac{}{}`, and Tab moves between the arguments. `\usepackage{…}`
+  completes package names, and the environments of the loaded packages
+  (`align`, `tikzpicture`, `subfigure`…) complete after `\begin{`. In a list, Enter
   starts the next `\item` (Enter on an empty `\item` leaves the list, and
   `Shift+Enter` is a plain new line). Indentation guides show which lines go
   together. Tab inserts a tab, or spaces (1 to 8, in Settings > Editor); with

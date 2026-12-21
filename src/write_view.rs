@@ -189,8 +189,8 @@ impl WsState {
         // At the far right, full height; the PDF stays next to the editor.
         self.assistant_panel(ui);
         self.bottom_panel(ui);
-        let default_w = ui.available_width() * 0.45;
-        let preview = theme::slide(egui::Panel::right("pdf-preview").resizable(true).default_size(default_w).min_size(200.0), ui, self.show_preview, |ui| {
+        let share = theme::Share::right("pdf-preview", 0.38);
+        let preview = share.slide(share.panel().min_size(200.0), ui, self.show_preview, |ui| {
             let r = self.preview.show(ui, None);
             if let Some((page, x, y)) = r.sync_click {
                 self.sync_from_pdf(page, x, y);
@@ -257,6 +257,9 @@ impl WsState {
             }
             if let Some(rel) = r.add_file_to_assistant {
                 self.add_file_to_assistant(&rel);
+            }
+            if let Some(a) = r.quick_action {
+                self.quick_action(ui.ctx(), a);
             }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
@@ -326,7 +329,8 @@ impl WsState {
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        let panel = theme::slide(egui::Panel::left("project-panel").resizable(true).default_size(230.0).min_size(150.0), ui, self.show_files, |ui| {
+        let share = theme::Share::left("project-panel", 0.16);
+        let panel = share.slide(share.panel().min_size(150.0), ui, self.show_files, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
@@ -643,7 +647,8 @@ impl WsState {
     }
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
-        theme::slide(egui::Panel::bottom("problems-panel").resizable(true).default_size(150.0).min_size(60.0), ui, self.show_bottom, |ui| {
+        let share = theme::Share::bottom("problems-panel", 0.17);
+        share.slide(share.panel().min_size(60.0), ui, self.show_bottom, |ui| {
             let diags = self.last_outcome.as_ref().map(|o| o.diagnostics.as_slice()).unwrap_or(&[]);
             let errors = diags.iter().filter(|d| d.severity == Severity::Error).count();
             let warnings = diags.iter().filter(|d| d.severity == Severity::Warning).count();
@@ -664,6 +669,7 @@ impl WsState {
             match self.bottom_tab {
                 BottomTab::Problems => {
                     let mut goto = None;
+                    let mut explain = None;
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         if diags.is_empty() {
                             ui.weak(if self.last_outcome.is_some() { "No problems 🎉" } else { "Compile to see errors and warnings." });
@@ -683,6 +689,11 @@ impl WsState {
                                 ui.colored_label(color, icon);
                                 let r = ui.selectable_label(false, &d.message);
                                 ui.weak(loc);
+                                if d.severity == Severity::Error
+                                    && ui.small_button("Ask Chatbot").on_hover_text("Explain this error and how to fix it, with the lines around it").clicked()
+                                {
+                                    explain = Some(d.clone());
+                                }
                                 r
                             });
                             if r.inner.clicked()
@@ -695,6 +706,9 @@ impl WsState {
                         && f.is_file() {
                             self.open_file(&f, l);
                         }
+                    if let Some(d) = explain {
+                        self.explain_diagnostic(ui.ctx(), &d);
+                    }
                 }
                 BottomTab::Log => {
                     let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
