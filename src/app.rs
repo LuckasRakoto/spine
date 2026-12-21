@@ -292,6 +292,7 @@ impl WsState {
             ws,
         };
         s.editor.snippets = snippets;
+        s.load_chats();
         s.editor.hard_wrap = cfg.hard_wrap;
         s.editor.set_indent(cfg);
         s.sync_bib_on_open();
@@ -368,6 +369,9 @@ impl WsState {
         if self.assistant.poll() {
             // The usage shown in Settings is out of date now.
             self.prefs.ai.checked_key = None;
+        }
+        if std::mem::take(&mut self.assistant.chats_changed) {
+            self.save_chats();
         }
         let Some((id, job)) = &self.ai_overview_job else { return };
         let id = *id;

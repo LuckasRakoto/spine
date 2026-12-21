@@ -250,6 +250,41 @@ pub struct Document {
     pub history: crate::history::History,
     /// A 1-based line to highlight briefly (after a jump from the PDF), and since when.
     pub flash: Option<(usize, Instant)>,
+    /// A change the chatbot just made, shown until it is kept or undone.
+    pub review: Option<Review>,
+}
+
+/// A passage the chatbot changed: where, and what it was, to show the
+/// change in the editor (added words highlighted, a mark where words went)
+/// and undo it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Review {
+    /// The new passage in the text (bytes).
+    pub range: Range<usize>,
+    pub original: String,
+    /// Added words, in the text (bytes).
+    pub added: Vec<Range<usize>>,
+    /// Where words were taken out, and which.
+    pub removed: Vec<(usize, String)>,
+}
+
+impl Review {
+    /// The change from `original` to `new`, which now starts at `start`.
+    pub fn new(start: usize, original: &str, new: &str) -> Self {
+        use crate::assistant::Change;
+        let (mut at, mut added, mut removed) = (start, Vec::new(), Vec::new());
+        for (k, t) in crate::assistant::word_diff(original, new) {
+            match k {
+                Change::Same => at += t.len(),
+                Change::Added => {
+                    added.push(at..at + t.len());
+                    at += t.len();
+                }
+                Change::Removed => removed.push((at, t)),
+            }
+        }
+        Review { range: start..start + new.len(), original: original.to_string(), added, removed }
+    }
 }
 
 impl Document {
@@ -272,6 +307,7 @@ impl Document {
             snippet: None,
             history: crate::history::History::new(&text.replace("\r\n", "\n")),
             flash: None,
+            review: None,
         })
     }
 
@@ -360,6 +396,8 @@ pub struct EditorResponse {
     pub add_to_assistant: bool,
     /// "Add whole file to Chatbot": the file, relative to the thesis folder.
     pub add_file_to_assistant: Option<String>,
+    /// "Ask the Chatbot to…" on the selection.
+    pub quick_action: Option<crate::assistant::QuickAction>,
 }
 
 pub struct Editor {
@@ -569,6 +607,36 @@ impl Editor {
         true
     }
 
+    /// Put `new` in place of the passage `old` in the active document (the
+    /// occurrence nearest the selection) and select it. False when the
+    /// passage isn't there (any more).
+    pub fn replace_passage(&mut self, old: &str, new: &str) -> bool {
+        let Some(doc) = self.active_doc_mut() else { return false };
+        if old.is_empty() {
+            return false;
+        }
+        let near = doc.selection.start;
+        let Some(start) = doc.text.match_indices(old).map(|(i, _)| i).min_by_key(|i| i.abs_diff(near)) else { return false };
+        doc.selection = start..start + old.len();
+        if !self.replace_selection(new) {
+            return false;
+        }
+        if let Some(doc) = self.active_doc_mut() {
+            doc.review = Some(Review::new(start, old, new));
+        }
+        true
+    }
+
+    /// Keep the chatbot's change (stop showing it) or undo it.
+    pub fn end_review(&mut self, undo: bool) {
+        let Some(doc) = self.active_doc_mut() else { return };
+        let Some(r) = doc.review.take() else { return };
+        if undo && r.range.end <= doc.text.len() && doc.text.is_char_boundary(r.range.start) && doc.text.is_char_boundary(r.range.end) {
+            doc.selection = r.range.clone();
+            self.replace_selection(&r.original);
+        }
+    }
+
     /// Insert text at the active document's cursor.
     pub fn insert_at_cursor(&mut self, s: &str) {
         if let Some(doc) = self.active_doc_mut() {
@@ -614,6 +682,31 @@ impl Editor {
         }
         if let Some(i) = close {
             self.request_close(i);
+        }
+    }
+
+    /// Keep or Undo the chatbot's change, while it is shown in the text.
+    fn review_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(r) = self.active_doc().and_then(|d| d.review.as_ref()) else { return };
+        let p = crate::theme::current(ui);
+        let what = match (r.added.len(), r.removed.len()) {
+            (0, _) => "red marks: words taken out",
+            (_, 0) => "green: added",
+            _ => "green: added, red marks: taken out",
+        };
+        let mut end = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Chatbot change").strong().color(p.success)).on_hover_text(what);
+            if ui.small_button("Keep").on_hover_text("Keep the change and stop showing it").clicked() {
+                end = Some(false);
+            }
+            if ui.small_button("Undo").on_hover_text("Put the passage back as it was").clicked() {
+                end = Some(true);
+            }
+            ui.weak(egui::RichText::new(what).small());
+        });
+        if let Some(undo) = end {
+            self.end_review(undo);
         }
     }
 
@@ -704,6 +797,7 @@ impl Editor {
         if self.find.open {
             self.find_bar(ui);
         }
+        self.review_bar(ui);
         ui.separator();
         let Some(idx) = self.active else { return resp };
         let font_size = self.font_size;
@@ -998,6 +1092,7 @@ impl Editor {
         let mut output = None;
         let mut add_to_assistant = false;
         let mut add_file_to_assistant = false;
+        let mut quick_action = None;
         // How many characters fit on a line, for the automatic line break.
         let cols = {
             let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
@@ -1044,6 +1139,26 @@ impl Editor {
                     add_file_to_assistant = true;
                     ui.close();
                 }
+                ui.add_enabled_ui(selected, |ui| {
+                    ui.menu_button("Ask the Chatbot to…", |ui| {
+                        for a in crate::assistant::QuickAction::REWRITES {
+                            if ui.button(a.label()).clicked() {
+                                quick_action = Some(a);
+                                ui.close();
+                            }
+                        }
+                        ui.menu_button("Translate into", |ui| {
+                            for lang in crate::assistant::QuickAction::LANGUAGES {
+                                if ui.button(lang).clicked() {
+                                    quick_action = Some(crate::assistant::QuickAction::Translate(lang));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    })
+                    .response
+                    .on_disabled_hover_text("Select some text first");
+                });
             });
 
             // Indentation guides: a line at each level, on the first row of
@@ -1118,6 +1233,35 @@ impl Editor {
                     ui.ctx().request_repaint();
                 }
             }
+            // The chatbot's change: added words in green, a red mark where words went.
+            if let Some(r) = &doc.review
+                && r.range.end <= doc.text.len()
+            {
+                let p = crate::theme::current(ui);
+                let pos = |b: usize| out.galley.pos_from_cursor(CCursor::new(byte_to_char(&doc.text, b.min(doc.text.len())))).translate(out.galley_pos.to_vec2());
+                let left = out.galley_pos.x;
+                let right = out.galley_pos.x + out.galley.rect.width();
+                let painter = ui.painter();
+                for a in &r.added {
+                    let (s, e) = (pos(a.start), pos(a.end));
+                    if (s.min.y - e.min.y).abs() < 1.0 {
+                        painter.rect_filled(egui::Rect::from_min_max(s.min, egui::pos2(e.max.x.max(s.min.x + 2.0), e.max.y)), 2.0, p.success.gamma_multiply(0.25));
+                    } else {
+                        painter.rect_filled(egui::Rect::from_min_max(s.min, egui::pos2(right, s.max.y)), 0.0, p.success.gamma_multiply(0.25));
+                        if e.min.y > s.max.y + 0.5 {
+                            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(left, s.max.y), egui::pos2(right, e.min.y)), 0.0, p.success.gamma_multiply(0.25));
+                        }
+                        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(left, e.min.y), e.max), 0.0, p.success.gamma_multiply(0.25));
+                    }
+                }
+                for (at, gone) in &r.removed {
+                    let c = pos(*at);
+                    let mark = egui::Rect::from_min_max(egui::pos2(c.min.x - 1.0, c.min.y), egui::pos2(c.min.x + 1.5, c.max.y));
+                    painter.rect_filled(mark, 0.0, p.error);
+                    let hover = ui.interact(mark.expand2(egui::vec2(3.0, 0.0)), ui.scope_id().with(("review-removed", at)), egui::Sense::hover());
+                    hover.on_hover_text(format!("Taken out: {gone}"));
+                }
+            }
             if let Some(sel) = &pending {
                 let b = byte_to_char(&doc.text, sel.end.min(doc.text.len()));
                 scroll_to = Some(b);
@@ -1153,12 +1297,15 @@ impl Editor {
             output = Some(out);
         });
         resp.add_to_assistant = add_to_assistant;
+        resp.quick_action = quick_action;
         resp.add_file_to_assistant = add_file_to_assistant.then(|| doc.rel.clone());
         let Some(out) = output else { return resp };
         if out.response.changed() {
             doc.dirty = true;
             doc.last_edit = Some(Instant::now());
             doc.completion_dismissed_at = None;
+            // Typing keeps the chatbot's change: its places would shift.
+            doc.review = None;
             resp.changed = true;
         }
         if let Some(range) = out.cursor_range {
