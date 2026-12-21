@@ -175,8 +175,8 @@ fn deleting_a_paper_trashes_its_pdf_and_can_stop_asking() {
     let pdf = ws.papers_dir().join("lecun2015deep.pdf");
     std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
     std::fs::write(&pdf, b"%PDF-1.4").unwrap();
-    // Not relative_to: it canonicalizes, and macOS temp dirs sit behind a symlink.
-    let rel = pdf.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+    // Against ws.root, not root: the workspace may resolve symlinks (macOS temp dirs).
+    let rel = pdf.strip_prefix(&ws.root).unwrap().to_string_lossy().replace('\\', "/");
     let lecun = lib.papers.iter().find(|p| p.entry.key == "lecun2015deep").unwrap().id;
     lib.get_mut(lecun).unwrap().pdf = Some(rel);
     lib.save(&ws.library_path()).unwrap();
