@@ -8,7 +8,7 @@ mod parse;
 mod text;
 
 pub(crate) use parse::parse_bibtex;
-pub(crate) use text::{split_authors, last_name, latex_to_plain, to_ascii_key_part, generate_key, unique_key};
+pub(crate) use text::{generate_key, last_name, latex_to_plain, split_authors, to_ascii_key_part, unique_key};
 
 /// Description of one BibTeX entry type and the fields the form should offer.
 ///

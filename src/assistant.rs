@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 mod attachments;
 mod proposal;
 
-pub(crate) use attachments::{text_attachment, file_attachment, selection_attachment, lines_attachment, paper_attachment, library_context, errors_attachment};
-pub(crate) use proposal::{Change, Proposal, word_diff, proposal};
+pub(crate) use attachments::{errors_attachment, file_attachment, library_context, lines_attachment, paper_attachment, selection_attachment, text_attachment};
+pub(crate) use proposal::{Change, Proposal, proposal, word_diff};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

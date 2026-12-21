@@ -10,7 +10,7 @@ use std::ops::Range;
 mod motions;
 mod normal;
 
-use motions::{next_char, prev_char, char_at, line_start, line_end, first_non_blank, line_offset, clamp_normal, text_object};
+use motions::{char_at, clamp_normal, first_non_blank, line_end, line_offset, line_start, next_char, prev_char, text_object};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {

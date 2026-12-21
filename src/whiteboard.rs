@@ -10,7 +10,7 @@ mod geometry;
 
 use geometry::add;
 
-pub(crate) use geometry::{dist_to_segment, dist_to_polyline, MIN_SIZE, Handle, resize_box, fit, zoom_about};
+pub(crate) use geometry::{Handle, MIN_SIZE, dist_to_polyline, dist_to_segment, fit, resize_box, zoom_about};
 
 pub type Point = [f32; 2];
 

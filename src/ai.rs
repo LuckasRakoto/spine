@@ -16,11 +16,11 @@ mod http;
 mod models;
 mod pdf_text;
 
-use http::{agent, network_error, with_key_hints, check_sendable, read_reply, error_of, post_chat, send_chat, without_thinking};
+use http::{agent, check_sendable, error_of, network_error, post_chat, read_reply, send_chat, with_key_hints, without_thinking};
 
-pub(crate) use chat::{write_overview, chat, test_key};
+pub(crate) use chat::{chat, test_key, write_overview};
 pub(crate) use http::{key_problem, visible_answer};
-pub(crate) use models::{KeyInfo, fetch_key_info, fetch_free_models, fetch_groq_models};
+pub(crate) use models::{KeyInfo, fetch_free_models, fetch_groq_models, fetch_key_info};
 pub(crate) use pdf_text::pdf_text;
 
 pub const API: &str = "https://openrouter.ai/api/v1";

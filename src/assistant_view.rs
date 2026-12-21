@@ -9,7 +9,7 @@ use egui::{Key, Modifiers};
 mod blocks;
 mod panel;
 
-use blocks::{size_meter, code_text, cached_proposal, proposal_block, error_box, code_block};
+use blocks::{cached_proposal, code_block, code_text, error_box, proposal_block, size_meter};
 
 /// Questions to start from, shown in an empty chat.
 const EXAMPLES: &[&str] = &[

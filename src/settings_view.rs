@@ -12,7 +12,7 @@ mod appearance;
 mod shortcuts;
 mod snippets;
 
-use appearance::{personalization, editor_settings};
+use appearance::{editor_settings, personalization};
 
 /// Sections of the settings page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
