@@ -93,7 +93,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          cargo llvm-cov --locked --summary-only --fail-under-lines 78 > coverage.txt || status=$?
+          cargo llvm-cov --locked --summary-only --fail-under-lines 80 > coverage.txt || status=$?
           cat coverage.txt
           {
             echo '### Test coverage'
@@ -103,13 +103,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
-  # Rust files may not pass 500 lines. Files already longer are listed in
-  # scripts/file-size/baseline.txt and may only shrink.
+  # No source file (Rust or script) may pass 500 lines, with no exceptions.
   file-size:
     name: File size
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check Rust file sizes
+      - name: Check source file sizes
         run: python3 scripts/file-size/check.py
