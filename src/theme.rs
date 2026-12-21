@@ -202,6 +202,125 @@ pub fn slide<R>(panel: egui::Panel, ui: &mut egui::Ui, open: bool, add_contents:
     panel.drag_to_open(false).show_collapsible(ui, &mut open, add_contents)
 }
 
+/// A resizable panel that keeps its share of the window when the window is
+/// resized, so the editor, the PDF and the side panels all grow and shrink
+/// together instead of one of them taking the whole window.
+///
+/// egui remembers a panel's size in points; this remembers it as a share of
+/// the window instead. Dragging the panel's edge sets the share, and each
+/// frame the panel is sized from it (and still held to its minimum).
+#[derive(Clone, Copy, Debug)]
+pub struct Share {
+    salt: &'static str,
+    side: Side,
+    /// The share before the user has dragged the panel.
+    default: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+    Bottom,
+}
+
+impl Share {
+    /// No panel may take more than this share: the editor always keeps room.
+    pub const MOST: f32 = 0.7;
+
+    pub const fn left(salt: &'static str, default: f32) -> Self {
+        Share { salt, side: Side::Left, default }
+    }
+
+    pub const fn right(salt: &'static str, default: f32) -> Self {
+        Share { salt, side: Side::Right, default }
+    }
+
+    pub const fn bottom(salt: &'static str, default: f32) -> Self {
+        Share { salt, side: Side::Bottom, default }
+    }
+
+    /// The resizable egui panel, to add a minimum size or a frame to.
+    pub fn panel(self) -> egui::Panel {
+        match self.side {
+            Side::Left => egui::Panel::left(self.salt),
+            Side::Right => egui::Panel::right(self.salt),
+            Side::Bottom => egui::Panel::bottom(self.salt),
+        }
+        .resizable(true)
+    }
+
+    fn axis(self) -> usize {
+        if self.side == Side::Bottom { 1 } else { 0 }
+    }
+
+    /// The same id egui keeps the panel's size under.
+    fn id(self, ui: &egui::Ui) -> egui::Id {
+        ui.scope_id().with(self.salt)
+    }
+
+    fn window(self, ui: &egui::Ui) -> f32 {
+        ui.ctx().content_rect().size()[self.axis()].max(1.0)
+    }
+
+    /// The panel's share of the window, as last set by the user.
+    pub fn get(self, ui: &egui::Ui) -> f32 {
+        let id = self.id(ui).with("share");
+        if let Some(share) = ui.ctx().data_mut(|d| d.get_persisted::<f32>(id)) {
+            return share;
+        }
+        // A size saved before shares were: keep the layout the user had.
+        let old = egui::PanelState::load(ui.ctx(), self.id(ui)).map(|s| s.size()[self.axis()] / self.window(ui));
+        let share = old.unwrap_or(self.default).clamp(0.0, Self::MOST);
+        ui.ctx().data_mut(|d| d.insert_persisted(id, share));
+        share
+    }
+
+    /// Before the panel is shown: size it from its share of the window.
+    fn fit(self, ui: &egui::Ui) {
+        let id = self.id(ui);
+        let axis = self.axis();
+        let target = self.get(ui) * self.window(ui);
+        let ctx = ui.ctx();
+        let mut rect = egui::PanelState::load(ctx, id).map(|s| s.outer_rect).unwrap_or(egui::Rect::ZERO);
+        if axis == 0 {
+            rect.set_width(target);
+        } else {
+            rect.set_height(target);
+        }
+        ctx.data_mut(|d| d.insert_persisted(id, egui::PanelState { outer_rect: rect }));
+    }
+
+    /// After: when the user dragged the panel's edge, its new size becomes
+    /// its share.
+    fn note(self, ui: &egui::Ui, rect: egui::Rect) {
+        let id = self.id(ui);
+        let resizing = ui.ctx().read_response(id.with("__resize")).is_some_and(|r| r.dragged() || r.drag_stopped());
+        if resizing {
+            let share = (rect.size()[self.axis()] / self.window(ui)).clamp(0.0, Self::MOST);
+            ui.ctx().data_mut(|d| d.insert_persisted(id.with("share"), share));
+        }
+    }
+
+    /// Show `panel` (from [`Self::panel`]) at its share of the window.
+    pub fn show<R>(self, panel: egui::Panel, ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+        self.fit(ui);
+        let r = panel.show(ui, add_contents);
+        self.note(ui, r.response.rect);
+        r
+    }
+
+    /// Like [`slide`], at its share of the window.
+    pub fn slide<R>(self, panel: egui::Panel, ui: &mut egui::Ui, open: bool, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> Option<egui::InnerResponse<R>> {
+        self.fit(ui);
+        let r = slide(panel, ui, open, add_contents);
+        if let Some(r) = &r {
+            self.note(ui, r.response.rect);
+        }
+        r
+    }
+}
+
 /// Install both theme styles and select the preferred one. With
 /// `animations` off, nothing animates: panels appear and go at once.
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice, zoom: f32, animations: bool) {
