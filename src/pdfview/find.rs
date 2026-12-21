@@ -47,15 +47,15 @@ impl PageText {
     }
 }
 
-/// Ligature characters some fonts map to: "ﬁ" is searched as "fi".
+/// Ligature characters some fonts map to: the fi ligature is searched as "fi".
 fn expand_ligature(c: char) -> Vec<char> {
     let s = match c {
-        'ﬀ' => "ff",
-        'ﬁ' => "fi",
-        'ﬂ' => "fl",
-        'ﬃ' => "ffi",
-        'ﬄ' => "ffl",
-        'ﬅ' | 'ﬆ' => "st",
+        '\u{FB00}' => "ff",
+        '\u{FB01}' => "fi",
+        '\u{FB02}' => "fl",
+        '\u{FB03}' => "ffi",
+        '\u{FB04}' => "ffl",
+        '\u{FB05}' | '\u{FB06}' => "st",
         _ => return vec![c],
     };
     s.chars().collect()
@@ -396,7 +396,7 @@ mod tests {
     fn ligatures_split_into_letters() {
         let mut t = PageText::default();
         t.push_glyph("e", Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(5.0, 10.0)));
-        t.push_glyph("ﬃ", Rect::from_min_max(Pos2::new(5.0, 0.0), Pos2::new(14.0, 10.0)));
+        t.push_glyph("\u{FB03}", Rect::from_min_max(Pos2::new(5.0, 0.0), Pos2::new(14.0, 10.0)));
         assert_eq!(t.chars.iter().collect::<String>(), "effi");
         assert_eq!(find_in_page(0, &t, &normalize("ffi", false), false).len(), 1);
     }

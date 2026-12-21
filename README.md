@@ -26,6 +26,8 @@ and no services: everything lives in your project folder.
 - **PDF preview** next to the editor, with SyncTeX (like Overleaf):
   double-click a line of the source to find it in the PDF, and double-click
   in the PDF to jump to that line of the source. `⌘J` and `⌘`-click do the same.
+  `⌘F` searches the PDF after a click in it (the editor otherwise), and in
+  the paper reader too.
 - **Paper library**: add papers through a form that follows the BibTeX entry
   type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
   generated automatically. Swipe left on a paper with two fingers on the
