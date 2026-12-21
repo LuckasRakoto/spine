@@ -83,6 +83,10 @@ pub(super) fn personalization(ui: &mut egui::Ui, cfg: &mut AppConfig) {
             "The PDF, Chatbot, Files and Problems panels slide in and out, and menus fade, all in about a tenth of a second. Off: they appear and go at once.",
         );
         ui.end_row();
+        ui.label("Library");
+        ui.checkbox(&mut cfg.confirm_paper_delete, "Ask before deleting a paper")
+            .on_hover_text(format!("Deleting a paper also moves its PDF to the {}. Off: it happens without asking.", crate::file_ops::trash_name()));
+        ui.end_row();
     });
     ui.add_space(18.0);
     ui.label(egui::RichText::new("Sidebar").strong());

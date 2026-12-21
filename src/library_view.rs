@@ -7,6 +7,7 @@ use crate::bibform::BibForm;
 use crate::library::{self, Library, Paper, ReadStatus};
 use egui::{Color32, RichText};
 
+mod delete;
 mod list;
 mod paper;
 
@@ -77,6 +78,8 @@ pub struct LibraryUi {
     pub new_tag: String,
     pub hide_reader_notes: bool,
     reader_loaded: Option<(u64, String)>,
+    /// The delete dialog's "Never show this again" box.
+    pub never_confirm_delete: bool,
     pub swipe: RowSwipe,
 }
 
@@ -302,7 +305,7 @@ impl WsState {
         });
     }
 
-    pub fn library_view(&mut self, ui: &mut egui::Ui) {
+    pub fn library_view(&mut self, ui: &mut egui::Ui, cfg: &mut crate::config::AppConfig) {
         let share = crate::theme::Share::left("paper-list", 0.25);
         share.show(share.panel().min_size(240.0), ui, |ui| {
             self.paper_list(ui);
@@ -322,41 +325,7 @@ impl WsState {
             }
         });
         self.anchor(crate::tour::Anchor::PaperDetails, central.response.rect);
-        self.delete_dialog(ui.ctx());
-    }
-
-    fn delete_dialog(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.lib_ui.confirm_delete else { return };
-        let Some(p) = self.library.get(id) else {
-            self.lib_ui.confirm_delete = None;
-            return;
-        };
-        let title = p.entry.display_title();
-        let notes = !p.notes.trim().is_empty() || !p.annotations.is_empty();
-        egui::Modal::new(egui::Id::unique("delete-paper")).show(ctx, |ui| {
-            ui.label(format!("Delete “{title}” from the library?"));
-            if notes {
-                ui.colored_label(ui.visuals().warn_fg_color, "Its notes and annotations will be lost.");
-            }
-            ui.weak("The PDF file stays in the papers folder.");
-            ui.horizontal(|ui| {
-                if ui.button("Delete").clicked() {
-                    self.library.remove(id);
-                    if self.lib_ui.selected == Some(id) {
-                        self.lib_ui.selected = None;
-                    }
-                    if self.lib_ui.reader_loaded.as_ref().is_some_and(|(r, _)| *r == id) {
-                        self.reader.close();
-                        self.lib_ui.reader_loaded = None;
-                    }
-                    self.lib_ui.confirm_delete = None;
-                    self.mark_library_dirty();
-                }
-                if ui.button("Cancel").clicked() {
-                    self.lib_ui.confirm_delete = None;
-                }
-            });
-        });
+        self.delete_dialog(ui.ctx(), cfg);
     }
 }
 

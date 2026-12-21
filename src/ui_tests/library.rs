@@ -1,5 +1,5 @@
 //! The paper library: missing keys, PDFs kept outside the .bib, and swiping a
-//! paper away.
+//! paper away, which moves its PDF to the Trash.
 
 use super::*;
 
@@ -162,4 +162,55 @@ fn swiping_a_paper_left_offers_to_delete_it() {
     assert!(!has(&h, "lecun2015deep"));
     assert!(has(&h, "vaswani2017attention"), "only that one");
     assert!(h.query_by_label("Delete paper").is_none());
+}
+
+/// The PDF of a deleted paper leaves the papers folder, and "Never show this
+/// again" makes the next delete happen without asking.
+#[test]
+fn deleting_a_paper_trashes_its_pdf_and_can_stop_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let ws = Workspace::open(&root).unwrap();
+    let mut lib = Library::load(&ws.library_path()).unwrap();
+    let pdf = ws.papers_dir().join("lecun2015deep.pdf");
+    std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+    std::fs::write(&pdf, b"%PDF-1.4").unwrap();
+    // Against ws.root, not root: the workspace may resolve symlinks (macOS temp dirs).
+    let rel = pdf.strip_prefix(&ws.root).unwrap().to_string_lossy().replace('\\', "/");
+    let lecun = lib.papers.iter().find(|p| p.entry.key == "lecun2015deep").unwrap().id;
+    lib.get_mut(lecun).unwrap().pdf = Some(rel);
+    lib.save(&ws.library_path()).unwrap();
+
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.get_by_label("Library").click();
+    h.run_steps(3);
+    let has = |h: &Harness<'static, ThesisApp>, key: &str| h.state().ws.as_ref().unwrap().library.papers.iter().any(|p| p.entry.key == key);
+
+    h.state_mut().ws.as_mut().unwrap().lib_ui.confirm_delete = Some(lecun);
+    h.run_steps(3);
+    h.get_by_label_contains("is moved to the");
+    // Cancel keeps both, and the box isn't remembered.
+    h.get_by_label("Never show this again").click();
+    h.run_steps(2);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(has(&h, "lecun2015deep") && pdf.exists());
+    assert!(h.state().config.confirm_paper_delete);
+
+    h.state_mut().ws.as_mut().unwrap().lib_ui.confirm_delete = Some(lecun);
+    h.run_steps(3);
+    h.get_by_label("Never show this again").click();
+    h.run_steps(2);
+    h.get_by_label("Delete").click();
+    h.run_steps(3);
+    assert!(!has(&h, "lecun2015deep"));
+    assert!(!pdf.exists(), "the PDF went to the Trash");
+    assert!(!h.state().config.confirm_paper_delete, "never asks again");
+
+    let vaswani = h.state().ws.as_ref().unwrap().library.papers.iter().find(|p| p.entry.key == "vaswani2017attention").unwrap().id;
+    h.state_mut().ws.as_mut().unwrap().lib_ui.confirm_delete = Some(vaswani);
+    h.run_steps(3);
+    assert!(!has(&h, "vaswani2017attention"), "deleted without asking");
+    assert!(h.query_by_label_contains("from the library?").is_none());
 }

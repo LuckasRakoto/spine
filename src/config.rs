@@ -49,6 +49,8 @@ pub struct AppConfig {
     /// Tools left out of the sidebar (ids from [`SIDEBAR_TOOLS`]). Their
     /// shortcuts still work.
     pub hidden_tools: Vec<String>,
+    /// Ask before deleting a paper (and moving its PDF to the Trash).
+    pub confirm_paper_delete: bool,
 }
 
 /// Sidebar tools that can be hidden: id, name. Write and Settings always show.
@@ -77,6 +79,7 @@ impl Default for AppConfig {
             keybindings: Default::default(),
             ai: Default::default(),
             hidden_tools: Vec::new(),
+            confirm_paper_delete: true,
         }
     }
 }
