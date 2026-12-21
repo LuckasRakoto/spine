@@ -67,3 +67,38 @@ jobs:
       # themselves; the GPU screenshot test stays ignored.
       - name: Test
         run: cargo test --locked
+
+  # Line coverage of the tests on Linux. The run fails if it drops below
+  # the floor: raise --fail-under-lines as tests are added, never lower it.
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Install Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev mesa-vulkan-drivers
+
+      - name: Measure coverage
+        shell: bash
+        run: |
+          status=0
+          cargo llvm-cov --locked --summary-only --fail-under-lines 78 > coverage.txt || status=$?
+          cat coverage.txt
+          {
+            echo '### Test coverage'
+            echo '```'
+            cat coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
