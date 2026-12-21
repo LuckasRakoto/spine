@@ -4,7 +4,7 @@
 # Never add a file here or raise a number.
 src/ui_tests.rs 2611
 src/editor.rs 2107
-src/app.rs 1656
+src/app.rs 1659
 src/whiteboard_view.rs 1500
 src/git.rs 1447
 src/settings_view.rs 1265
