@@ -1797,10 +1797,27 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     h.get_by_label("Apply change").click();
     h.run_steps(2);
     assert_eq!(editor_text(&h), "Intro.\nThere are two results.\nEnd.\n", "the correction replaced the sentence it rewrites");
+    // The editor shows the change, to keep or undo.
+    h.get_by_label_contains("Chatbot change");
+    h.get_by_label("Undo").click();
+    h.run_steps(2);
+    assert_eq!(editor_text(&h), "Intro.\nTheir are two results.\nEnd.\n", "undone");
+    assert!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().review.is_none());
 
     h.get_by_label("New chat").click();
     h.run_steps(2);
-    assert!(h.state().ws.as_ref().unwrap().assistant.messages.is_empty());
+    let w = h.state().ws.as_ref().unwrap();
+    assert!(w.assistant.messages.is_empty());
+    assert_eq!(w.assistant.past.len(), 1, "kept in History");
+    let saved = std::fs::read_to_string(w.ws.meta_dir().join("chats.json")).unwrap();
+    assert!(saved.contains("Fix the grammar"), "kept in the project");
+
+    // One click on the selection: no typing.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(sentence.clone());
+    h.run_steps(3);
+    h.get_by_label("Fix grammar").click();
+    let answered = step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| !w.assistant.busy() && w.assistant.messages.len() == 2));
+    assert!(answered, "asked at once: {:?}", h.state().ws.as_ref().unwrap().assistant.error);
 }
 
 /// With animations on, the PDF panel slides in over about a tenth of a
@@ -1997,7 +2014,10 @@ fn ask_ai_screenshots() {
         for (label, text) in [("chapters/intro.tex, lines 3–5", "Their are two results."), ("chapters/methods.tex (whole file)", "\\chapter{Methods}\n\\begin{tabular}{ll}")] {
             w.assistant.pin(crate::assistant::Attachment { label: label.into(), text: text.into() });
         }
+        w.assistant.pin(crate::assistant::Attachment { label: "chapters/results.tex (whole file)".into(), text: "The results. ".repeat(2000) });
         w.assistant.input = "Are these consistent?".into();
+        // A change the chatbot made, shown in the editor.
+        w.editor.replace_passage("\\title{Learning Things Offline}", "\\title{Learning Without a Network}");
         h.run_steps(10);
         h.render().unwrap().save(out.join(format!("ask-ai-added-{name}.png"))).unwrap();
         h.state_mut().ws.as_mut().unwrap().assistant.pinned.clear();

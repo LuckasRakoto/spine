@@ -917,6 +917,34 @@ impl PrefsUi {
             });
             ui.end_row();
 
+            ui.label("");
+            ui.vertical(|ui| {
+                let access = cfg.ai.access();
+                ui.horizontal(|ui| {
+                    let busy = self.ai.test_job.is_some();
+                    let test = ui
+                        .add_enabled(access.is_some() && !busy, egui::Button::new("Test key"))
+                        .on_hover_text("Send a one-word question with this key and model, to see that they work")
+                        .on_disabled_hover_text("Add a key first");
+                    if test.clicked()
+                        && let Some(a) = access
+                    {
+                        self.ai.test(ui.ctx(), a, cfg.ai.model().to_string());
+                    }
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                match &self.ai.test_result {
+                    Some(Ok(m)) => {
+                        ui.label(egui::RichText::new(m).color(p.success));
+                    }
+                    Some(Err(e)) => error_text(ui, e),
+                    None => {}
+                }
+            });
+            ui.end_row();
+
             ui.label("Model");
             ui.vertical(|ui| {
                 let (model, list, list_label) = match provider {

@@ -560,6 +560,42 @@ impl Provider {
         }
     }
 }
+/// How much one chat request can hold, in tokens (about 4 characters of
+/// English each), before it is likely to be refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    /// Above this, warn: some models or plans won't take it.
+    pub warn: usize,
+    /// Above this, it will most likely be refused.
+    pub max: usize,
+}
+
+impl Provider {
+    pub fn budget(self) -> Budget {
+        match self {
+            // Groq's free plan allows 6,000–12,000 tokens a minute per model,
+            // question and answer together.
+            Provider::Groq => Budget { warn: 4_000, max: 6_000 },
+            // Free models on OpenRouter read 32K tokens or more; some less.
+            Provider::OpenRouter => Budget { warn: 16_000, max: 32_000 },
+        }
+    }
+
+    /// What `budget().max` stands for, in a sentence.
+    pub fn budget_reason(self) -> &'static str {
+        match self {
+            Provider::Groq => "Groq's free plan takes about 6,000 tokens a minute for most models, question and answer together.",
+            Provider::OpenRouter => "Many free models on OpenRouter read at most about 32,000 tokens at a time.",
+        }
+    }
+}
+
+/// Tokens in `chars` characters of text, roughly (LaTeX and non-English
+/// text use a few more).
+pub fn estimate_tokens(chars: usize) -> usize {
+    chars.div_ceil(4)
+}
+
 /// Room for the answer, plus a little thinking on models that reason.
 const MAX_ANSWER_TOKENS: u32 = 1200;
 
@@ -696,6 +732,20 @@ fn read_stream(provider: Provider, reader: impl std::io::BufRead, asked: &str, o
         return Err(empty_answer(finish.as_deref()));
     }
     Ok((text, model.unwrap_or_else(|| asked.to_string())))
+}
+
+/// Send a tiny question to check the key and the model work.
+pub fn test_key(access: &Access, model: &str) -> Result<String, String> {
+    let start = std::time::Instant::now();
+    let body = json!({
+        "model": model,
+        "messages": [{ "role": "user", "content": "Reply with the single word OK." }],
+        "max_tokens": 300,
+        "reasoning": { "effort": "low", "exclude": true },
+    });
+    let reply = post_chat(access, body, 60)?;
+    let (_, used) = parse_chat(&reply, model, |s| s.trim().to_string())?;
+    Ok(format!("The key works: {used} answered in {:.1} s.", start.elapsed().as_secs_f32()))
 }
 
 /// Tidy extracted text and keep it to `max` characters: the reference list
@@ -860,6 +910,9 @@ pub struct AiUi {
     pub groq_checked_key: Option<String>,
     /// Why the Groq key couldn't list the models (a refused key, often).
     pub groq_error: Option<String>,
+    /// "Test key": the request on its way, and what came back.
+    pub test_job: Option<Job<String>>,
+    pub test_result: Option<Result<String, String>>,
 }
 
 impl AiUi {
@@ -881,7 +934,17 @@ impl AiUi {
         }
     }
 
+    /// Send a tiny question with the key and model.
+    pub fn test(&mut self, ctx: &egui::Context, access: Access, model: String) {
+        self.test_result = None;
+        self.test_job = Some(Job::spawn(ctx, move || test_key(&access, &model)));
+    }
+
     pub fn poll(&mut self) {
+        if let Some(r) = self.test_job.as_ref().and_then(Job::poll) {
+            self.test_result = Some(r);
+            self.test_job = None;
+        }
         if let Some(r) = self.account_job.as_ref().and_then(Job::poll) {
             self.account = Some(r);
             self.account_job = None;

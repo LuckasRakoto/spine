@@ -5,32 +5,92 @@
 
 use crate::job::Job;
 use crate::logparse::{Diagnostic, Severity};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Role {
     User,
     Assistant,
 }
 
 /// Text sent along with a question: part of the open file, or compile errors.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     /// What it is, as the panel shows it ("chapters/intro.tex, lines 3–8 (selected)").
     pub label: String,
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub role: Role,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     /// The model that wrote an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+}
+
+/// A conversation put aside with "New chat", to open again later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedChat {
+    /// The first question, shortened.
+    pub title: String,
+    /// Unix seconds of the last message.
+    pub updated: u64,
+    pub messages: Vec<Message>,
+}
+
+/// The project's chats, as kept in `.spine/chats.json`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatFile {
+    pub current: Vec<Message>,
+    /// Newest first.
+    pub past: Vec<SavedChat>,
+}
+
+/// Past chats kept at most.
+pub const MAX_PAST_CHATS: usize = 30;
+
+/// One-click requests on the editor's selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickAction {
+    Grammar,
+    Concise,
+    Formal,
+    Translate(&'static str),
+}
+
+impl QuickAction {
+    pub const REWRITES: [QuickAction; 3] = [QuickAction::Grammar, QuickAction::Concise, QuickAction::Formal];
+    pub const LANGUAGES: [&'static str; 5] = ["English", "French", "Spanish", "German", "Italian"];
+
+    pub fn label(self) -> String {
+        match self {
+            QuickAction::Grammar => "Fix grammar and spelling".into(),
+            QuickAction::Concise => "Make clearer and more concise".into(),
+            QuickAction::Formal => "Make more formal".into(),
+            QuickAction::Translate(lang) => format!("Translate into {lang}"),
+        }
+    }
+
+    /// The question sent with the selection.
+    pub fn question(self) -> String {
+        let task = match self {
+            QuickAction::Grammar => "Fix the grammar, spelling and punctuation of this passage. Change nothing else.".to_string(),
+            QuickAction::Concise => "Make this passage clearer and more concise, keeping its meaning.".to_string(),
+            QuickAction::Formal => "Make this passage more formal and academic in tone, keeping its meaning.".to_string(),
+            QuickAction::Translate(lang) => format!("Translate this passage into {lang}."),
+        };
+        format!("{task} Keep the LaTeX commands. Give the whole passage, changed, in one code block, then list the main changes in a few short lines.")
+    }
 }
 
 /// Sends a request, passes each piece of the answer to the callback as it
@@ -60,6 +120,12 @@ pub struct Assistant {
     /// Passages added with "Add to Chatbot" (like VS Code's chat): sent with
     /// the next question instead of the selection or the lines around the cursor.
     pub pinned: Vec<Attachment>,
+    /// Conversations put aside with "New chat", newest first.
+    pub past: Vec<SavedChat>,
+    /// The chats changed: save them.
+    pub chats_changed: bool,
+    /// The project's papers, by citation key, for the model to cite.
+    pub library_context: String,
     pub ask: Ask,
 }
 
@@ -78,6 +144,9 @@ impl Default for Assistant {
             focus_input: false,
             panel_drawn: false,
             pinned: Vec::new(),
+            past: Vec::new(),
+            chats_changed: false,
+            library_context: String::new(),
             ask: crate::ai::chat,
         }
     }
@@ -97,7 +166,7 @@ impl Assistant {
     /// Send the conversation as it is (again, after an error).
     pub fn resend(&mut self, ctx: &egui::Context, access: crate::ai::Access, model: &str) {
         self.error = None;
-        let body = request(model, &self.messages);
+        let body = request(model, &self.messages, &self.library_context);
         let ask = self.ask;
         log::info!("AI assistant: asking {model} on {} ({} messages)", access.provider.name(), self.messages.len());
         // Fresh ones, so a stopped request still running can't write into this one.
@@ -134,10 +203,54 @@ impl Assistant {
         let Some(result) = self.job.as_ref().and_then(Job::poll) else { return false };
         self.job = None;
         match result {
-            Ok((text, model)) => self.messages.push(Message { role: Role::Assistant, text, attachments: Vec::new(), model: Some(model) }),
+            Ok((text, model)) => {
+                self.messages.push(Message { role: Role::Assistant, text, attachments: Vec::new(), model: Some(model) });
+                self.chats_changed = true;
+            }
             Err(e) => self.error = Some(e),
         }
         true
+    }
+
+    /// Load the project's chats.
+    pub fn load(&mut self, file: ChatFile) {
+        self.messages = file.current;
+        self.past = file.past;
+    }
+
+    /// The chats to save.
+    pub fn file(&self) -> ChatFile {
+        ChatFile { current: self.messages.clone(), past: self.past.clone() }
+    }
+
+    /// Put the conversation aside (in `past`) and start a new one.
+    pub fn new_chat(&mut self) {
+        let messages = std::mem::take(&mut self.messages);
+        if let Some(first) = messages.iter().find(|m| m.role == Role::User) {
+            let title: String = first.text.lines().next().unwrap_or("").chars().take(60).collect();
+            self.past.insert(0, SavedChat { title, updated: crate::library::now_unix(), messages });
+            self.past.truncate(MAX_PAST_CHATS);
+        }
+        self.clear();
+    }
+
+    /// Open a past conversation again; the current one is put aside.
+    pub fn open_past(&mut self, i: usize) {
+        if i >= self.past.len() {
+            return;
+        }
+        let chat = self.past.remove(i);
+        self.new_chat();
+        self.messages = chat.messages;
+        self.chats_changed = true;
+    }
+
+    /// Forget a past conversation.
+    pub fn delete_past(&mut self, i: usize) {
+        if i < self.past.len() {
+            self.past.remove(i);
+            self.chats_changed = true;
+        }
     }
 
     /// Stop the answer: what has arrived stays in the chat.
@@ -147,6 +260,7 @@ impl Assistant {
         if !so_far.is_empty() {
             let model = format!("{}, stopped", self.asked_model);
             self.messages.push(Message { role: Role::Assistant, text: so_far, attachments: Vec::new(), model: Some(model) });
+            self.chats_changed = true;
         }
     }
 
@@ -160,6 +274,7 @@ impl Assistant {
         self.messages.clear();
         self.stop_request();
         self.error = None;
+        self.chats_changed = true;
     }
 
     /// Add a passage for the next question. False if it is there already.
@@ -201,7 +316,8 @@ Rules:
 - When correcting text, keep the LaTeX commands, the meaning and the author's voice; then list the main changes in a few short lines.
 - Plain text outside code blocks: no headings, tables or bold.
 - Text the student attached is between <<< and >>>. Compile errors come from the TeX log.
-- Don't invent packages, commands or references. Say so when you aren't sure.";
+- Don't invent packages, commands or references. Say so when you aren't sure.
+- Cite only with the citation keys of the student's papers, listed below or attached (\\cite{key}). Never make up a key or a paper: say when none of the papers fits.";
 
 /// The latest messages sent at most, so a long chat stays small.
 const MAX_HISTORY: usize = 16;
@@ -216,15 +332,17 @@ pub const MAX_FILE_CHARS: usize = crate::ai::GROQ_MAX_PAPER_CHARS;
 pub const LINES_AROUND: usize = 10;
 const MAX_ANSWER_TOKENS: u32 = 2000;
 
-/// The chat request for the conversation so far.
-pub fn request(model: &str, messages: &[Message]) -> Value {
+/// The chat request for the conversation so far; `library` lists the
+/// project's papers (see [`library_context`]).
+pub fn request(model: &str, messages: &[Message], library: &str) -> Value {
     let mut start = messages.len().saturating_sub(MAX_HISTORY);
     // The history starts with a question.
     while messages.get(start).is_some_and(|m| m.role == Role::Assistant) {
         start += 1;
     }
     let recent = messages.iter().enumerate().filter(|(_, m)| m.role == Role::User).map(|(i, _)| i).rev().nth(ATTACHMENTS_KEPT - 1).unwrap_or(0);
-    let mut sent = vec![json!({ "role": "system", "content": SYSTEM })];
+    let system = if library.is_empty() { SYSTEM.to_string() } else { format!("{SYSTEM}\n\nThe student's papers (citation key: authors, year, title):\n{library}") };
+    let mut sent = vec![json!({ "role": "system", "content": system })];
     for (i, m) in messages.iter().enumerate().skip(start) {
         let role = match m.role {
             Role::User => "user",
@@ -247,6 +365,26 @@ pub fn request(model: &str, messages: &[Message]) -> Value {
         "temperature": 0.3,
         "reasoning": { "effort": "low", "exclude": true },
     })
+}
+
+/// Tokens the next request would send, roughly: the system text, the
+/// history and the question with its attachments.
+pub fn request_tokens(messages: &[Message], library: &str, question: &str, attachments: &[Attachment]) -> usize {
+    let mut all = messages.to_vec();
+    all.push(Message { role: Role::User, text: question.to_string(), attachments: attachments.to_vec(), model: None });
+    let body = request("m", &all, library);
+    let chars: usize = body["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).map(|c| c.chars().count()).sum();
+    crate::ai::estimate_tokens(chars)
+}
+
+/// Tokens of one attachment, roughly.
+pub fn attachment_tokens(a: &Attachment) -> usize {
+    crate::ai::estimate_tokens(a.text.chars().count() + a.label.len())
+}
+
+/// "3.2k", for token counts.
+pub fn short_count(n: usize) -> String {
+    if n < 1000 { n.to_string() } else { format!("{:.1}k", n as f32 / 1000.0).replace(".0k", "k") }
 }
 
 // ---------------------------------------------------------------- attachments
@@ -323,6 +461,66 @@ pub fn selection_attachment(rel: &str, text: &str, selection: Range<usize>) -> O
     let line_of = |b: usize| crate::editor::line_of_byte(text, b);
     let (a, b) = (line_of(start), line_of(end - 1));
     Some(Attachment { label: format!("{rel}, {}", lines_label(a, b)), text: clip(&text[start..end], MAX_ATTACHED_CHARS) })
+}
+
+/// Lines `a`–`b` (1-based, inclusive) of `text`, exactly as they are (so a
+/// corrected version can replace them), with `why` in the label.
+pub fn lines_attachment(rel: &str, text: &str, a: usize, b: usize, why: &str) -> Option<Attachment> {
+    let last = text.lines().count().max(1);
+    let (a, b) = (a.clamp(1, last), b.clamp(1, last));
+    let start = crate::editor::line_start_byte(text, a);
+    let end = text[crate::editor::line_start_byte(text, b)..].find('\n').map_or(text.len(), |n| crate::editor::line_start_byte(text, b) + n);
+    let slice = &text[start..end];
+    if slice.trim().is_empty() {
+        return None;
+    }
+    Some(Attachment { label: format!("{rel}, {} ({why})", lines_label(a, b)), text: clip(slice, MAX_ATTACHED_CHARS) })
+}
+
+/// Characters of a paper's text sent at most, when it has no overview.
+pub const MAX_PAPER_TEXT_CHARS: usize = 12_000;
+
+/// A paper of the library, for a question: what the bibliography, the
+/// student's notes and the AI overview say, or else the start of its text.
+pub fn paper_attachment(p: &crate::library::Paper, pdf_text: Option<&str>) -> Attachment {
+    let plain = |f: &str| crate::bibtex::latex_to_plain(p.entry.get(f));
+    let title = crate::bibtex::latex_to_plain(&p.entry.display_title());
+    let mut text = format!("Citation key: {}\nTitle: {title}\n", p.entry.key);
+    for (label, value) in [("Authors", plain("author").replace(" and ", "; ")), ("Year", plain("year")), ("Abstract", plain("abstract"))] {
+        if !value.trim().is_empty() {
+            text.push_str(&format!("{label}: {}\n", value.trim()));
+        }
+    }
+    for (label, value) in [("The student's notes", &p.notes), ("The student's ideas", &p.ideas)] {
+        if !value.trim().is_empty() {
+            text.push_str(&format!("{label}: {}\n", value.trim()));
+        }
+    }
+    if let Some(o) = &p.ai_overview {
+        text.push_str(&format!("Overview:\n{}\n", o.text));
+    } else if let Some(t) = pdf_text {
+        text.push_str(&format!("Start of the paper:\n{}\n", crate::ai::prepare_text_within(t, MAX_PAPER_TEXT_CHARS)));
+    }
+    Attachment { label: format!("paper {} ({})", p.entry.key, clip(&title, 60)), text: text.trim_end().to_string() }
+}
+
+/// Characters of the list of papers sent at most.
+const MAX_LIBRARY_CHARS: usize = 4_000;
+
+/// The papers, one line each, for the model to cite with real keys.
+pub fn library_context(papers: &[crate::library::Paper]) -> String {
+    let mut out = String::new();
+    for p in papers.iter().filter(|p| !p.entry.key.is_empty()) {
+        let plain = |f: &str| crate::bibtex::latex_to_plain(p.entry.get(f));
+        let first_author = plain("author").split(" and ").next().unwrap_or("").trim().to_string();
+        let line = format!("{}: {}, {}, {}\n", p.entry.key, first_author, plain("year"), clip(&crate::bibtex::latex_to_plain(&p.entry.display_title()), 100));
+        if out.len() + line.len() > MAX_LIBRARY_CHARS {
+            out.push_str("(and more)\n");
+            break;
+        }
+        out.push_str(&line);
+    }
+    out.trim_end().to_string()
 }
 
 /// The errors of the last compile, if there were any.
@@ -426,6 +624,41 @@ pub struct Proposal {
     /// The passage as it was sent (what "Replace" looks for in the editor).
     pub original: String,
     pub diff: Vec<(Change, String)>,
+}
+
+impl Proposal {
+    /// The changes: ranges of `diff` with no unchanged part in them.
+    pub fn hunks(&self) -> Vec<Range<usize>> {
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for (i, (k, _)) in self.diff.iter().enumerate() {
+            if *k == Change::Same {
+                continue;
+            }
+            match out.last_mut() {
+                Some(r) if r.end == i => r.end = i + 1,
+                _ => out.push(i..i + 1),
+            }
+        }
+        out
+    }
+
+    /// The passage with the changes kept (`keep[h]` for hunk `h`; missing
+    /// ones are kept) and the others left as they were.
+    pub fn apply(&self, keep: &[bool]) -> String {
+        let hunks = self.hunks();
+        let mut out = String::new();
+        for (i, (k, t)) in self.diff.iter().enumerate() {
+            let h = hunks.iter().position(|r| r.contains(&i));
+            let kept = h.is_none_or(|h| keep.get(h).copied().unwrap_or(true));
+            match k {
+                Change::Same => out.push_str(t),
+                Change::Added if kept => out.push_str(t),
+                Change::Removed if !kept => out.push_str(t),
+                _ => {}
+            }
+        }
+        out
+    }
 }
 
 /// Words, runs of spaces, and single other characters (so `\emph{x}` compares
@@ -540,7 +773,7 @@ mod tests {
     #[test]
     fn request_sends_the_chat_with_its_attachments() {
         let chat = vec![user("Is this correct?", vec![att("intro.tex, line 3 (selected)", "Their are two.")])];
-        let r = request("openrouter/free", &chat);
+        let r = request("openrouter/free", &chat, "");
         assert_eq!(r["model"], "openrouter/free");
         let msgs = r["messages"].as_array().unwrap();
         assert_eq!(msgs[0]["role"], "system");
@@ -554,12 +787,12 @@ mod tests {
         chat.push(user("q2", vec![att("b.tex, line 2 (selected)", "MIDDLE")]));
         chat.push(answer("a2"));
         chat.push(user("q3", vec![att("c.tex, line 3 (selected)", "NEW")]));
-        let body = request("m", &chat).to_string();
+        let body = request("m", &chat, "").to_string();
         assert!(!body.contains("OLD") && body.contains("Attached then: a.tex, line 1 (selected)."));
         assert!(body.contains("MIDDLE") && body.contains("NEW"), "the latest two are sent");
 
         let long: Vec<Message> = (0..40).map(|i| if i % 2 == 0 { user(&format!("q{i}"), vec![]) } else { answer(&format!("a{i}")) }).collect();
-        let r = request("m", &long[..39]);
+        let r = request("m", &long[..39], "");
         let msgs = r["messages"].as_array().unwrap();
         assert!(msgs.len() <= MAX_HISTORY + 1);
         assert_eq!(msgs[1]["role"], "user", "the history starts with a question");
@@ -647,6 +880,69 @@ mod tests {
         assert!(proposal(&sent, "\\begin{figure}\n\\centering\n\\end{figure}").is_none(), "new code isn't a rewrite");
         assert!(proposal(&sent, "Their are two results.").is_none(), "nothing changed");
         assert!(proposal(&[att("a.tex (first 24,000 of 30,000 characters)", "Their are two results…")], "There are two results.").is_none(), "cut passages aren't compared");
+    }
+
+    #[test]
+    fn each_change_can_be_kept_or_left_out() {
+        let p = proposal(&[att("a.tex, line 1 (selected)", "Their are two result.")], "There are two results.").unwrap();
+        assert_eq!(p.hunks().len(), 2);
+        assert_eq!(p.apply(&[]), "There are two results.", "all kept");
+        assert_eq!(p.apply(&[true, false]), "There are two result.");
+        assert_eq!(p.apply(&[false, false]), "Their are two result.");
+    }
+
+    #[test]
+    fn quick_actions_lines_and_papers() {
+        assert!(QuickAction::Grammar.question().contains("one code block"));
+        assert_eq!(QuickAction::Translate("French").label(), "Translate into French");
+        let text = "a\nb\nc\nd\n";
+        let a = lines_attachment("x.tex", text, 2, 3, "around the error").unwrap();
+        assert_eq!((a.label.as_str(), a.text.as_str()), ("x.tex, lines 2–3 (around the error)", "b\nc"));
+        assert_eq!(lines_attachment("x.tex", text, 0, 99, "e").unwrap().text, "a\nb\nc\nd", "clamped to the file");
+
+        let mut entry = crate::bibtex::BibEntry { key: "vaswani2017".into(), ..Default::default() };
+        entry.set("title", "Attention Is All You Need");
+        entry.set("author", "Vaswani, Ashish and Shazeer, Noam");
+        entry.set("year", "2017");
+        let mut lib = crate::library::Library::default();
+        let id = lib.add(entry);
+        let mut paper = lib.get(id).unwrap().clone();
+        paper.notes = "Key paper for chapter 2.".into();
+        let a = paper_attachment(&paper, None);
+        assert!(a.label.starts_with("paper vaswani2017"));
+        assert!(a.text.contains("Citation key: vaswani2017") && a.text.contains("notes: Key paper"));
+        assert_eq!(library_context(std::slice::from_ref(&paper)), "vaswani2017: Vaswani, Ashish, 2017, Attention Is All You Need");
+        let r = request("m", &[user("Which paper?", vec![])], &library_context(&[paper]));
+        assert!(r["messages"][0]["content"].as_str().unwrap().ends_with("vaswani2017: Vaswani, Ashish, 2017, Attention Is All You Need"));
+    }
+
+    #[test]
+    fn request_size_is_estimated() {
+        let small = request_tokens(&[], "", "Hi", &[]);
+        let big = request_tokens(&[], "", "Hi", &[att("a.tex (whole file)", &"word ".repeat(8000))]);
+        assert!(small < 500 && big > 10_000 && big < 11_000, "{small} {big}");
+        assert_eq!(attachment_tokens(&att("x", "abcdefg")), 2);
+        assert_eq!((short_count(950), short_count(3200), short_count(12000)), ("950".into(), "3.2k".into(), "12k".into()));
+    }
+
+    #[test]
+    fn chats_are_kept_and_reopened() {
+        let mut ai = Assistant { messages: vec![user("First question\nmore", vec![]), answer("a")], ..Default::default() };
+        ai.new_chat();
+        assert!(ai.messages.is_empty() && ai.chats_changed);
+        assert_eq!(ai.past[0].title, "First question");
+        ai.messages = vec![user("Second", vec![])];
+        ai.open_past(0);
+        assert_eq!(ai.messages[0].text, "First question\nmore");
+        assert_eq!(ai.past.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), vec!["Second"], "the current one is put aside");
+        ai.new_chat();
+        ai.new_chat();
+        assert_eq!(ai.past.len(), 2, "an empty chat isn't kept");
+        let json = serde_json::to_string(&ai.file()).unwrap();
+        let back: ChatFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, ai.file());
+        let old: ChatFile = serde_json::from_str("{}").unwrap();
+        assert!(old.current.is_empty());
     }
 
     #[test]

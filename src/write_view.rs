@@ -258,6 +258,9 @@ impl WsState {
             if let Some(rel) = r.add_file_to_assistant {
                 self.add_file_to_assistant(&rel);
             }
+            if let Some(a) = r.quick_action {
+                self.quick_action(ui.ctx(), a);
+            }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);
     }
@@ -664,6 +667,7 @@ impl WsState {
             match self.bottom_tab {
                 BottomTab::Problems => {
                     let mut goto = None;
+                    let mut explain = None;
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         if diags.is_empty() {
                             ui.weak(if self.last_outcome.is_some() { "No problems 🎉" } else { "Compile to see errors and warnings." });
@@ -683,6 +687,11 @@ impl WsState {
                                 ui.colored_label(color, icon);
                                 let r = ui.selectable_label(false, &d.message);
                                 ui.weak(loc);
+                                if d.severity == Severity::Error
+                                    && ui.small_button("Ask Chatbot").on_hover_text("Explain this error and how to fix it, with the lines around it").clicked()
+                                {
+                                    explain = Some(d.clone());
+                                }
                                 r
                             });
                             if r.inner.clicked()
@@ -695,6 +704,9 @@ impl WsState {
                         && f.is_file() {
                             self.open_file(&f, l);
                         }
+                    if let Some(d) = explain {
+                        self.explain_diagnostic(ui.ctx(), &d);
+                    }
                 }
                 BottomTab::Log => {
                     let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
