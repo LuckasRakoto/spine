@@ -331,11 +331,11 @@ impl WsState {
     fn left_panel(&mut self, ui: &mut egui::Ui) {
         let share = theme::Share::left("project-panel", 0.16);
         let panel = share.slide(share.panel().min_size(150.0), ui, self.show_files, |ui| {
-            ui.horizontal(|ui| {
+            egui::ScrollArea::horizontal().id_salt("left-tabs").show(ui, |ui| ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Todos, format!("TODO ({})", self.scan.todos.len()));
-            });
+            }));
             ui.separator();
             match self.left_tab {
                 LeftTab::Files => self.files_tab(ui),
@@ -364,7 +364,7 @@ impl WsState {
             let mut create = false;
             let mut cancel = false;
             ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(name).desired_width(150.0));
+                let r = ui.add(egui::TextEdit::singleline(name).desired_width((ui.available_width() - 50.0).clamp(60.0, 150.0)));
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     create = true;
                 }
@@ -410,7 +410,7 @@ impl WsState {
         let mut action = None;
         let cut = self.file_clip.as_ref().filter(|c| c.cut).map(|c| self.ws.rel(&c.path));
         let can_paste = self.file_clip.as_ref().is_some_and(|c| c.path.exists());
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             tree_ui(ui, &self.file_tree, &self.ws.settings.main_file, active.as_deref(), cut.as_deref(), can_paste, &mut action);
             // Right-click below the files: the thesis folder itself.
             let rest = ui.allocate_response(ui.available_size().max(egui::vec2(0.0, 40.0)), egui::Sense::click());
@@ -608,7 +608,7 @@ impl WsState {
             return;
         }
         let mut goto = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             for item in &self.scan.outline {
                 ui.horizontal(|ui| {
                     ui.add_space(item.level as f32 * 12.0);
@@ -633,7 +633,7 @@ impl WsState {
             return;
         }
         let mut goto = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             for t in &self.scan.todos {
                 let loc = format!("{}:{}", self.ws.rel(&t.file), t.line);
                 if ui.selectable_label(false, format!("☐ {}", t.text)).on_hover_text(&loc).clicked() {
