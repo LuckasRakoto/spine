@@ -189,8 +189,8 @@ impl WsState {
         // At the far right, full height; the PDF stays next to the editor.
         self.assistant_panel(ui);
         self.bottom_panel(ui);
-        let default_w = ui.available_width() * 0.45;
-        let preview = theme::slide(egui::Panel::right("pdf-preview").resizable(true).default_size(default_w).min_size(200.0), ui, self.show_preview, |ui| {
+        let share = theme::Share::right("pdf-preview", 0.38);
+        let preview = share.slide(share.panel().min_size(200.0), ui, self.show_preview, |ui| {
             let r = self.preview.show(ui, None);
             if let Some((page, x, y)) = r.sync_click {
                 self.sync_from_pdf(page, x, y);
@@ -326,7 +326,8 @@ impl WsState {
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        let panel = theme::slide(egui::Panel::left("project-panel").resizable(true).default_size(230.0).min_size(150.0), ui, self.show_files, |ui| {
+        let share = theme::Share::left("project-panel", 0.16);
+        let panel = share.slide(share.panel().min_size(150.0), ui, self.show_files, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
@@ -643,7 +644,8 @@ impl WsState {
     }
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
-        theme::slide(egui::Panel::bottom("problems-panel").resizable(true).default_size(150.0).min_size(60.0), ui, self.show_bottom, |ui| {
+        let share = theme::Share::bottom("problems-panel", 0.17);
+        share.slide(share.panel().min_size(60.0), ui, self.show_bottom, |ui| {
             let diags = self.last_outcome.as_ref().map(|o| o.diagnostics.as_slice()).unwrap_or(&[]);
             let errors = diags.iter().filter(|d| d.severity == Severity::Error).count();
             let warnings = diags.iter().filter(|d| d.severity == Severity::Warning).count();
