@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 mod formatting;
 mod glyphs;
+mod library_delete;
 mod panels;
 mod vim;
 
@@ -2294,58 +2295,6 @@ fn ask_ai_without_a_key_points_to_settings() {
     let w = h.state().ws.as_ref().unwrap();
     assert_eq!(w.view, View::Settings);
     assert_eq!(w.prefs.tab, crate::settings_view::SettingsTab::Ai);
-}
-
-/// Library: two fingers left on a paper show its Delete button, which asks
-/// before deleting; Esc hides the button again.
-#[test]
-fn swiping_a_paper_left_offers_to_delete_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = demo_workspace(dir.path());
-    let mut h = harness(dir.path(), root);
-    h.run_steps(3);
-    h.get_by_label("Library").click();
-    h.run_steps(3);
-    let swipe = |h: &mut Harness<'static, ThesisApp>, title: &str, dx: f32| {
-        let at = h.get_by_label_contains(title).rect().center();
-        h.event(egui::Event::PointerMoved(at));
-        h.step();
-        let wheel = |phase, dx| egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(dx, 0.0),
-            phase,
-            source: egui::MouseWheelSource::Trackpad,
-            modifiers: Default::default(),
-        };
-        h.event(wheel(egui::TouchPhase::Start, 0.0));
-        h.step();
-        for _ in 0..3 {
-            h.event(wheel(egui::TouchPhase::Move, dx / 3.0));
-            h.step();
-        }
-        h.event(wheel(egui::TouchPhase::End, 0.0));
-        h.run_steps(3);
-    };
-    let has = |h: &Harness<'static, ThesisApp>, key: &str| h.state().ws.as_ref().unwrap().library.papers.iter().any(|p| p.entry.key == key);
-
-    assert!(h.query_by_label("Delete paper").is_none());
-    swipe(&mut h, "Deep learning", -90.0);
-    assert_eq!(h.state().ws.as_ref().unwrap().lib_ui.swipe.open, h.state().ws.as_ref().unwrap().library.papers.iter().find(|p| p.entry.key == "lecun2015deep").map(|p| p.id));
-    // Esc hides it.
-    h.key_press(egui::Key::Escape);
-    h.run_steps(3);
-    assert!(h.query_by_label("Delete paper").is_none());
-
-    swipe(&mut h, "Deep learning", -90.0);
-    h.get_by_label("Delete paper").click();
-    h.run_steps(3);
-    h.get_by_label_contains("from the library?");
-    assert!(has(&h, "lecun2015deep"), "not before it's confirmed");
-    h.get_by_label("Delete").click();
-    h.run_steps(3);
-    assert!(!has(&h, "lecun2015deep"));
-    assert!(has(&h, "vaswani2017attention"), "only that one");
-    assert!(h.query_by_label("Delete paper").is_none());
 }
 
 #[test]

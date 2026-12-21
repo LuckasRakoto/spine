@@ -1125,7 +1125,7 @@ impl WsState {
         self.status_bar(ui);
         match self.view {
             View::Write => self.write_view(ui, cfg),
-            View::Library => self.library_view(ui),
+            View::Library => self.library_view(ui, cfg),
             View::Grapher => self.grapher_view(ui),
             View::Whiteboard => self.whiteboard_view(ui),
             View::Git => self.git_view(ui),
