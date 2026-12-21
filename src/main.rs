@@ -18,6 +18,8 @@ mod file_ops;
 mod fsutil;
 mod git;
 mod git_view;
+mod grapher;
+mod grapher_view;
 mod highlight;
 mod history;
 mod keymap;

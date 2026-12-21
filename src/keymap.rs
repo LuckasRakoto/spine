@@ -80,6 +80,7 @@ commands! {
     ViewLibrary => "view-library", "Go to Library", "Navigation", Thesis, ["Cmd+2"];
     ViewGit => "view-git", "Go to Source control", "Navigation", Thesis, ["Cmd+3"];
     ViewWhiteboard => "view-whiteboard", "Go to Whiteboard", "Navigation", Thesis, ["Cmd+4"];
+    ViewGrapher => "view-grapher", "Go to Function grapher", "Navigation", Thesis, ["Cmd+5"];
     NewThesis => "new-thesis", "New project", "Project", Global, ["Cmd+N"];
     OpenThesis => "open-thesis", "Open project", "Project", Global, ["Cmd+O"];
     AddPaper => "add-paper", "Add paper", "Project", Thesis, ["Cmd+Shift+N"];

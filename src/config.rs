@@ -46,7 +46,13 @@ pub struct AppConfig {
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
     /// OpenRouter key and model for the AI features.
     pub ai: crate::ai::AiSettings,
+    /// Tools left out of the sidebar (ids from [`SIDEBAR_TOOLS`]). Their
+    /// shortcuts still work.
+    pub hidden_tools: Vec<String>,
 }
+
+/// Sidebar tools that can be hidden: id, name. Write and Settings always show.
+pub const SIDEBAR_TOOLS: [(&str, &str); 4] = [("library", "Library"), ("grapher", "Function grapher"), ("git", "Source control"), ("whiteboard", "Whiteboard")];
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -70,6 +76,7 @@ impl Default for AppConfig {
             indent_guides: true,
             keybindings: Default::default(),
             ai: Default::default(),
+            hidden_tools: Vec::new(),
         }
     }
 }
@@ -86,6 +93,18 @@ impl AppConfig {
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         crate::fsutil::write_atomic(path, json.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    /// Is the sidebar tool `id` shown?
+    pub fn shows_tool(&self, id: &str) -> bool {
+        !self.hidden_tools.iter().any(|t| t == id)
+    }
+
+    pub fn set_tool_shown(&mut self, id: &str, shown: bool) {
+        self.hidden_tools.retain(|t| t != id);
+        if !shown {
+            self.hidden_tools.push(id.to_string());
+        }
     }
 
     /// Move `ws` to the front of the recent list (max 10 entries).

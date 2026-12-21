@@ -81,6 +81,7 @@ impl Toasts {
 pub enum View {
     Write,
     Library,
+    Grapher,
     Whiteboard,
     Git,
     Settings,
@@ -191,6 +192,8 @@ pub struct WsState {
     pub git_ui: crate::git_view::GitUi,
     pub boards: crate::whiteboard::Whiteboards,
     pub board_ui: crate::whiteboard_view::BoardUi,
+    pub graph: crate::grapher::Graph,
+    pub graph_ui: crate::grapher_view::GraphUi,
     pub anchors: crate::tour::Anchors,
     pub tour: Option<crate::tour::Tour>,
     /// Mirrors the preference; ⌘S compiles too.
@@ -230,6 +233,10 @@ impl WsState {
         }
         log::debug!("TeX search folders: {:?}", toolchain.dirs);
         let (boards, boards_error) = WsState::load_boards(&ws);
+        let (graph, graph_error) = WsState::load_graph(&ws);
+        if let Some(e) = &graph_error {
+            toasts.error(format!("Could not read the grapher — it will not be modified until fixed: {e}"));
+        }
         let (snippets, snippets_locked) = match crate::snippets::load(&ws.root) {
             Ok(s) => (s, None),
             Err(e) => {
@@ -278,6 +285,8 @@ impl WsState {
             git_ui: Default::default(),
             boards,
             board_ui: crate::whiteboard_view::BoardUi::with_lock(boards_error),
+            graph,
+            graph_ui: crate::grapher_view::GraphUi::with_lock(graph_error),
             anchors: Default::default(),
             tour: None,
             compile_on_save: cfg.compile_on_save,
@@ -399,6 +408,7 @@ impl WsState {
     /// Save the library JSON and regenerate the .bib file.
     pub fn save_library_now(&mut self) {
         self.save_boards_now();
+        self.save_graph_now();
         self.library_dirty = None;
         if self.library_locked.is_some() {
             return;
@@ -652,6 +662,7 @@ impl WsState {
             self.request_scan();
         }
         self.tick_boards(ctx);
+        self.tick_graph(ctx);
         let now = Instant::now();
         // Autosave editor buffers.
         let secs = self.autosave_secs;
@@ -816,44 +827,58 @@ impl WsState {
                     }
                     self.view = View::Write;
                 }
-                let library = icons::sidebar_button(
-                    ui,
-                    Icon::Library,
-                    self.view == View::Library,
-                    "Library",
-                    &crate::keymap::fill(ui.ctx(), &format!("{} papers, notes and annotations · {{key:view-library}}", self.library.papers.len())),
-                );
-                self.anchor(Anchor::SidebarLibrary, library.rect);
-                if library.clicked() {
-                    self.view = View::Library;
+                if cfg.shows_tool("library") {
+                    let library = icons::sidebar_button(
+                        ui,
+                        Icon::Library,
+                        self.view == View::Library,
+                        "Library",
+                        &crate::keymap::fill(ui.ctx(), &format!("{} papers, notes and annotations · {{key:view-library}}", self.library.papers.len())),
+                    );
+                    self.anchor(Anchor::SidebarLibrary, library.rect);
+                    if library.clicked() {
+                        self.view = View::Library;
+                    }
                 }
-                let changes = self.git.change_count();
-                let desc = if self.git.repo.is_none() {
-                    "Turn on version history · {key:view-git}".to_string()
-                } else if changes > 0 {
-                    format!("{changes} uncommitted change(s) · commit, roll back, push · {{key:view-git}}")
-                } else {
-                    "Commit, roll back and sync with a remote · {key:view-git}".to_string()
-                };
-                let desc = crate::keymap::fill(ui.ctx(), &desc);
-                let git = icons::sidebar_button(ui, Icon::Git, self.view == View::Git, "Source control", &desc);
-                icons::badge(ui, git.rect, changes);
-                self.anchor(Anchor::SidebarGit, git.rect);
-                if git.clicked() {
-                    self.view = View::Git;
-                    self.git.refresh(ui.ctx());
+                if cfg.shows_tool("grapher") {
+                    let desc = crate::keymap::fill(ui.ctx(), "Plot functions of x or y and export them as TikZ · {key:view-grapher}");
+                    let grapher = icons::sidebar_button(ui, Icon::Grapher, self.view == View::Grapher, "Function grapher", &desc);
+                    self.anchor(Anchor::SidebarGrapher, grapher.rect);
+                    if grapher.clicked() {
+                        self.view = View::Grapher;
+                    }
                 }
-                let boards = self.boards.boards.len();
-                let board_desc = if boards == 0 {
-                    "Sketch ideas with notes, arrows and papers · {key:view-whiteboard}".to_string()
-                } else {
-                    format!("{boards} board(s) for notes, arrows and papers · {{key:view-whiteboard}}")
-                };
-                let board_desc = crate::keymap::fill(ui.ctx(), &board_desc);
-                let board = icons::sidebar_button(ui, Icon::Whiteboard, self.view == View::Whiteboard, "Whiteboard", &board_desc);
-                self.anchor(Anchor::SidebarWhiteboard, board.rect);
-                if board.clicked() {
-                    self.view = View::Whiteboard;
+                if cfg.shows_tool("git") {
+                    let changes = self.git.change_count();
+                    let desc = if self.git.repo.is_none() {
+                        "Turn on version history · {key:view-git}".to_string()
+                    } else if changes > 0 {
+                        format!("{changes} uncommitted change(s) · commit, roll back, push · {{key:view-git}}")
+                    } else {
+                        "Commit, roll back and sync with a remote · {key:view-git}".to_string()
+                    };
+                    let desc = crate::keymap::fill(ui.ctx(), &desc);
+                    let git = icons::sidebar_button(ui, Icon::Git, self.view == View::Git, "Source control", &desc);
+                    icons::badge(ui, git.rect, changes);
+                    self.anchor(Anchor::SidebarGit, git.rect);
+                    if git.clicked() {
+                        self.view = View::Git;
+                        self.git.refresh(ui.ctx());
+                    }
+                }
+                if cfg.shows_tool("whiteboard") {
+                    let boards = self.boards.boards.len();
+                    let board_desc = if boards == 0 {
+                        "Sketch ideas with notes, arrows and papers · {key:view-whiteboard}".to_string()
+                    } else {
+                        format!("{boards} board(s) for notes, arrows and papers · {{key:view-whiteboard}}")
+                    };
+                    let board_desc = crate::keymap::fill(ui.ctx(), &board_desc);
+                    let board = icons::sidebar_button(ui, Icon::Whiteboard, self.view == View::Whiteboard, "Whiteboard", &board_desc);
+                    self.anchor(Anchor::SidebarWhiteboard, board.rect);
+                    if board.clicked() {
+                        self.view = View::Whiteboard;
+                    }
                 }
             });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -1184,6 +1209,7 @@ impl WsState {
         match self.view {
             View::Write => self.write_view(ui, cfg),
             View::Library => self.library_view(ui),
+            View::Grapher => self.grapher_view(ui),
             View::Whiteboard => self.whiteboard_view(ui),
             View::Git => self.git_view(ui),
             View::Settings => self.settings_view(ui, cfg),

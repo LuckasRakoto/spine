@@ -287,6 +287,12 @@ impl WsState {
         }
         self.boards = boards;
         self.board_ui = crate::whiteboard_view::BoardUi::with_lock(error);
+        let (graph, error) = WsState::load_graph(&self.ws);
+        if let Some(e) = &error {
+            self.toasts.error(format!("Could not reload the grapher: {e}"));
+        }
+        self.graph = graph;
+        self.graph_ui = crate::grapher_view::GraphUi::with_lock(error);
         match crate::snippets::load(&self.ws.root) {
             Ok(s) => {
                 self.editor.snippets = s;
