@@ -264,8 +264,8 @@ impl WsState {
             crate::assistant::request_tokens(&self.assistant.messages, &self.assistant.library_context, &self.assistant.input, &next)
         };
         let free_left = self.free_requests_left(ui.ctx());
-        let panel = egui::Panel::right("assistant").resizable(true).default_size(340.0).min_size(260.0);
-        let shown = crate::theme::slide(panel, ui, self.show_assistant, |ui| {
+        let share = crate::theme::Share::right("assistant", 0.23);
+        let shown = share.slide(share.panel().min_size(260.0), ui, self.show_assistant, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("Chatbot");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

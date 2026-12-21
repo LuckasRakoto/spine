@@ -300,7 +300,8 @@ impl WsState {
     }
 
     pub fn library_view(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("paper-list").resizable(true).default_size(360.0).min_size(240.0).show(ui, |ui| {
+        let share = crate::theme::Share::left("paper-list", 0.25);
+        share.show(share.panel().min_size(240.0), ui, |ui| {
             self.paper_list(ui);
         });
         let central = egui::CentralPanel::default().show(ui, |ui| {
@@ -928,8 +929,8 @@ impl WsState {
 
     fn paper_reader(&mut self, ui: &mut egui::Ui, id: u64) {
         self.ensure_reader_loaded(id);
-        let notes = egui::Panel::right("reader-notes").resizable(true).default_size(280.0).min_size(180.0);
-        crate::theme::slide(notes, ui, !self.lib_ui.hide_reader_notes, |ui| {
+        let share = crate::theme::Share::right("reader-notes", 0.2);
+        share.slide(share.panel().min_size(180.0), ui, !self.lib_ui.hide_reader_notes, |ui| {
             let mut changed = false;
             if let Some(p) = self.library.get_mut(id) {
                 ui.horizontal(|ui| {
