@@ -111,7 +111,7 @@ impl NewThesisDialog {
         NewThesisDialog {
             mode: Mode::New,
             parent,
-            name: "my-thesis".into(),
+            name: "my-project".into(),
             name_edited: false,
             title: String::new(),
             author: String::new(),
@@ -162,11 +162,11 @@ impl NewThesisDialog {
         let modal = egui::Modal::new(egui::Id::unique("new-thesis")).show(ctx, |ui| {
             ui.set_width(560.0);
             let p = theme::current(ui);
-            ui.label(RichText::new("New thesis").size(20.0).strong());
+            ui.label(RichText::new("New project").size(20.0).strong());
             ui.add_space(8.0);
             ui.add_enabled_ui(self.cloning.is_none(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.mode, Mode::New, "Start a new thesis");
+                    ui.selectable_value(&mut self.mode, Mode::New, "Start a new project");
                     ui.selectable_value(&mut self.mode, Mode::Clone, "Clone from git");
                 });
             });
@@ -178,13 +178,13 @@ impl NewThesisDialog {
 
             egui::Grid::new("new-thesis-fields").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 ui.label("Title");
-                let r = ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("My Thesis").desired_width(400.0)).accessible_name("Thesis title");
+                let r = ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("My Project").desired_width(400.0)).accessible_name("Project title");
                 if r.changed() && !self.name_edited {
                     self.name = folder_name_for(&self.title);
                 }
                 ui.end_row();
                 ui.label("Author");
-                let _ = ui.add(egui::TextEdit::singleline(&mut self.author).hint_text("Your Name").desired_width(400.0)).accessible_name("Thesis author");
+                let _ = ui.add(egui::TextEdit::singleline(&mut self.author).hint_text("Your Name").desired_width(400.0)).accessible_name("Project author");
                 ui.end_row();
                 ui.label("Folder name");
                 if ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(400.0)).accessible_name("Folder name").changed() {
@@ -195,7 +195,7 @@ impl NewThesisDialog {
                 ui.horizontal(|ui| {
                     ui.add(egui::Label::new(RichText::new(pretty_path(&self.parent)).monospace()).truncate());
                     if ui.button("Choose…").clicked()
-                        && let Some(d) = rfd::FileDialog::new().set_title("Where should the thesis folder go?").set_directory(&self.parent).pick_folder()
+                        && let Some(d) = rfd::FileDialog::new().set_title("Where should the project folder go?").set_directory(&self.parent).pick_folder()
                     {
                         self.parent = d;
                     }
@@ -204,14 +204,14 @@ impl NewThesisDialog {
             });
 
             ui.add_space(12.0);
-            ui.label(RichText::new("Do you want to start from the thesis template?").strong());
+            ui.label(RichText::new("Do you want to start from the full template?").strong());
             ui.add_space(4.0);
             ui.columns(2, |cols| {
                 template_card(
                     &mut cols[0],
                     &mut self.template,
                     Template::Thesis,
-                    "Thesis template",
+                    "Full template",
                     "Title page, abstract, table of contents, a file per chapter and a natbib bibliography. Recommended.",
                     &["main.tex", "chapters/  (5 chapter files)", "figures/", "references.bib"],
                 );
@@ -238,7 +238,7 @@ impl NewThesisDialog {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let ok = target.is_ok();
-                    let r = ui.add_enabled_ui(ok, |ui| icons::accent_button(ui, Icon::Plus, "Create thesis")).inner;
+                    let r = ui.add_enabled_ui(ok, |ui| icons::accent_button(ui, Icon::Plus, "Create project")).inner;
                     let enter = ok && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
                     if (r.clicked() || enter)
                         && let Ok(root) = target
@@ -265,7 +265,7 @@ impl NewThesisDialog {
             egui::Grid::new("clone-fields").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 ui.label("Repository");
                 let r = ui
-                    .add(egui::TextEdit::singleline(&mut self.url).hint_text("https://github.com/me/thesis.git or git@github.com:me/thesis.git").desired_width(400.0))
+                    .add(egui::TextEdit::singleline(&mut self.url).hint_text("https://github.com/me/project.git or git@github.com:me/project.git").desired_width(400.0))
                     .accessible_name("Repository address");
                 if r.changed() {
                     self.clone_error = None;
@@ -283,7 +283,7 @@ impl NewThesisDialog {
                 ui.horizontal(|ui| {
                     ui.add(egui::Label::new(RichText::new(pretty_path(&self.parent)).monospace()).truncate());
                     if ui.button("Choose…").clicked()
-                        && let Some(d) = rfd::FileDialog::new().set_title("Where should the thesis folder go?").set_directory(&self.parent).pick_folder()
+                        && let Some(d) = rfd::FileDialog::new().set_title("Where should the project folder go?").set_directory(&self.parent).pick_folder()
                     {
                         self.parent = d;
                     }
@@ -380,8 +380,8 @@ mod tests {
     #[test]
     fn target_folder_validation() {
         let dir = tempfile::tempdir().unwrap();
-        let root = target_folder(dir.path(), " my-thesis ").unwrap();
-        assert_eq!(root, dir.path().join("my-thesis"));
+        let root = target_folder(dir.path(), " my-project ").unwrap();
+        assert_eq!(root, dir.path().join("my-project"));
         assert!(target_folder(dir.path(), "").is_err());
         assert!(target_folder(dir.path(), "a/b").is_err());
         assert!(target_folder(dir.path(), "..").is_err());

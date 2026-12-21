@@ -1,8 +1,8 @@
 # Spine
 
-A fast, offline desktop app for writing and organising a LaTeX thesis, written
+A fast, offline desktop app for writing and organising LaTeX projects, written
 in Rust ([egui](https://github.com/emilk/egui)). It needs no internet connection
-and no services: everything lives in your thesis folder.
+and no services: everything lives in your project folder.
 
 - **LaTeX editor**: syntax highlighting, tabs, line numbers, find & replace,
   `⌘/` comment toggling, autosave, and completion for `\cite{…}` (from your
@@ -26,18 +26,18 @@ and no services: everything lives in your thesis folder.
 - **Papers just for reading**: **Add PDFs…** (or drop PDFs onto the window)
   puts papers in the library without making them references: they're marked
   *not in .bib* and left out of `references.bib`. **Add to .bib** fills in
-  their details when you need them; citing one in the thesis adds it by
+  their details when you need them; citing one in the project adds it by
   itself. An uncited reference can go back with **Out of .bib**.
 - **Paper reader**: read attached PDFs in the app with a highlighter, pen,
   post-it notes and an eraser. Annotations are saved in the library and never
   change the PDF file.
-- **Paper overview**: summary/notes, ideas for the thesis, tags, rating,
+- **Paper overview**: summary/notes, ideas for the project, tags, rating,
   reading status, date added / last opened / times opened, reading progress,
-  the list of annotations, and every place the paper is cited in the thesis.
-- **Ask AI**: a chat beside the editor for questions about LaTeX, wording
-  and grammar (`Shift+⌘A`, or **AI** in the editor's toolbar). It can include
+  the list of annotations, and every place the paper is cited in the project.
+- **Chatbot**: a chat beside the editor for questions about LaTeX, wording
+  and grammar (`Shift+⌘A`, or the speech-bubble icon in the editor's toolbar). It can include
   your selection (or the lines around the cursor) and the last compile errors.
-  Like VS Code's chat, `⌘L` (or right-click → **Add to Ask AI**) adds the
+  Like VS Code's chat, `⌘L` (or right-click → **Add to Chatbot**) adds the
   selection as a passage for the next question; add several, from any file.
   Whole files go too: right-click one in Files or in the editor, or use
   **+ Add file** (unsaved changes included; long files are cut). Code in an
@@ -47,7 +47,7 @@ and no services: everything lives in your thesis folder.
   models, some free) or [Groq](https://groq.com) (fast open models, a free
   plan and a cheap paid one), chosen in Settings > AI. Each keeps its own key
   and model; keys can also come from `OPENROUTER_API_KEY` / `GROQ_API_KEY`.
-- **Thesis overview**: outline, TODO list (`% TODO …` and `\todo{…}`), word
+- **Project overview**: outline, TODO list (`% TODO …` and `\todo{…}`), word
   count, and citations missing from the library.
 - **Source control** (git, VS Code style): commit with a message, stage or
   discard single files, see coloured diffs of changes and of any past commit,
@@ -67,18 +67,18 @@ and no services: everything lives in your thesis folder.
   the centre); arrows are reshaped by dragging their ends. Arrow keys nudge,
   right-click to duplicate, delete or bring to front. Pan with the scroll
   wheel, Space-drag, middle-drag or the hand tool (H). A board can be started
-  from the thesis outline. Saved in `.spine/whiteboards.json`.
-- **Snippets** for each thesis: reusable LaTeX with places to fill in
+  from the project outline. Saved in `.spine/whiteboards.json`.
+- **Snippets** for each project: reusable LaTeX with places to fill in
   (`$1`, `${1:default}`, `$0`). Type a trigger and press Tab or Enter
   (Shift+Enter for a plain new line), or pick one from the Snippets toolbar
   menu. Tab and Shift+Tab move between the places.
   Manage them in Settings > Snippets, which has starter examples. Saved in
-  `.spine/snippets.json`, so they go into source control with the thesis.
+  `.spine/snippets.json`, so they go into source control with the project.
 - **Undo/redo** per file, **compile on save**, **rebindable shortcuts** and
   an optional **vim mode** (see below).
 - **Light, dark or system theme**, a single icon sidebar with tooltips, and a
   **guided tour** on first launch (replay it from Settings > Help). Panels
-  (PDF, Ask AI, Files, Problems, the reader's notes) slide in and out in about
+  (PDF, Chatbot, Files, Problems, the reader's notes) slide in and out in about
   a tenth of a second; turn that off in Settings > Personalization >
   Animations.
 
@@ -86,10 +86,10 @@ and no services: everything lives in your thesis folder.
 
 ```sh
 cargo run --release                 # opens the welcome screen
-cargo run --release -- path/to/thesis
+cargo run --release -- path/to/project
 ```
 
-On the welcome screen choose **New thesis** (creates `main.tex`, chapters,
+On the welcome screen choose **New project** (creates `main.tex`, chapters,
 `references.bib` and `papers/` from a template) or **Open** an existing folder
 (any folder with a `.tex` file containing `\documentclass` works).
 
@@ -109,7 +109,7 @@ builds `dist/Spine/` containing the app (a `.app` bundle on macOS),
 profile), and an empty `tex/` folder. To compile on computers without TeX,
 put a portable TeX distribution such as TinyTeX in `tex/` (see
 `tex/README.txt`); it is used before any system TeX. Copy the folder and your
-thesis folder to a USB stick and both work anywhere, offline.
+project folder to a USB stick and both work anywhere, offline.
 
 Apart from push, pull and fetch in source control, and AI requests (which
 run only when you click them), the app never uses the network. PDF rendering uses
@@ -121,29 +121,29 @@ bundled into the binary. UI text is set in
 The app is not code-signed: on another Mac, open it the first time with
 right-click → Open.
 
-## Thesis folder layout
+## Project folder layout
 
 ```text
-my-thesis/
+my-project/
   main.tex, chapters/…     your LaTeX sources
   references.bib           generated from the library (don't edit by hand)
   papers/                  attached PDFs, named after their citation keys
   build/                   compiler output (PDF, logs, SyncTeX)
-  .spine/settings.json     thesis settings (files, compiler)
+  .spine/settings.json     project settings (files, compiler)
   .spine/library.json      papers, notes, ideas, annotations
   .spine/whiteboards.json  whiteboards
   .spine/snippets.json     snippets
 ```
 
-Your own preferences are kept apart from any thesis, in one global file:
+Your own preferences are kept apart from any project, in one global file:
 appearance, editor options, autosave, compile on save, vim mode and
 shortcuts. It's `~/Library/Application Support/spine/config.json` on macOS,
 `%APPDATA%\spine\config.json` on Windows and `~/.config/spine/config.json`
 on Linux, or `spine-data/` next to the app in portable mode. Settings > Help
 shows both locations.
 
-Theses made before the rename to Spine keep their data in `.thesis/`. That
-folder is moved to `.spine/` the first time the thesis is opened, and
+Projects made before the rename to Spine keep their data in `.thesis/`. That
+folder is moved to `.spine/` the first time the project is opened, and
 preferences from the old `thesis-studio` folder are copied over once.
 
 If you open a folder whose `.bib` was written by hand and the library is
@@ -203,10 +203,10 @@ command you never touched picks up any new default in later versions.
 | `⌘F`, `⌘G`, `Shift+⌘G` | Find, next, previous |
 | `⌘/` | Toggle comment |
 | `Shift+⌘C` | Insert a citation from the library |
-| `Shift+⌘A` | Show or hide Ask AI |
-| `⌘L` | Add the selection to Ask AI |
+| `Shift+⌘A` | Show or hide the chatbot |
+| `⌘L` | Add the selection to the chatbot |
 | `Shift+⌘N` | Add a paper |
-| `⌘N` / `⌘O` | New thesis / open thesis |
+| `⌘N` / `⌘O` | New project / open project |
 | `⌘1` / `⌘2` / `⌘3` / `⌘4` | Write / Library / Source control / Whiteboard |
 | `⌘Enter` in the commit message | Commit |
 | `⌘W` | Close tab |
@@ -245,7 +245,7 @@ You can also drop files onto the window: PDFs go in the library for reading
 Spine writes a diagnostic log, `logs/spine.log`, next to its preferences
 file (in `spine-data/logs/` in portable mode). **Settings > Help > Open log
 folder** opens it; send `spine.log` along with a bug report. It records
-what the app did (theses opened, compiles and their errors, git commands,
+what the app did (projects opened, compiles and their errors, git commands,
 updates, AI requests, file operations, every message shown on screen) and
 any crash with its backtrace. API keys and passwords in remote URLs are
 never written. The file is rotated at 5 MB (the previous one is kept as
@@ -283,4 +283,4 @@ installed.
   rectangles you drag over the text, not text-based selections.
 - No spell checker.
 - Line-number gutter and highlighting are tuned for files up to a few hundred
-  kilobytes (normal chapters); huge single-file theses will feel slower.
+  kilobytes (normal chapters); huge single-file projects will feel slower.

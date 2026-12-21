@@ -48,7 +48,7 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Write),
         anchor: Some(Anchor::SidebarMenu),
         title: "Menu",
-        body: "New, open and recent theses, Save all, Import .bib, Export PDF and Close live here. {key:new-thesis} and {key:open-thesis} work everywhere.",
+        body: "New, open and recent projects, Save all, Import .bib, Export PDF and Close live here. {key:new-thesis} and {key:open-thesis} work everywhere.",
     },
     Step {
         view: Some(View::Write),
@@ -59,7 +59,7 @@ pub const STEPS: &[Step] = &[
     Step {
         view: Some(View::Write),
         anchor: Some(Anchor::Files),
-        title: "Your thesis at a glance",
+        title: "Your project at a glance",
         body: "Files, the outline of chapters and sections, and every TODO in your sources (% TODO … or \\todo{…}). Right-click a .tex file to make it the main file.",
     },
     Step {
@@ -96,13 +96,13 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Library),
         anchor: Some(Anchor::PaperDetails),
         title: "Notes, ideas and the reader",
-        body: "Keep a summary, ideas for your thesis, tags and reading status. Read PDF opens the paper with a highlighter, a pen and post-it notes.",
+        body: "Keep a summary, ideas for your project, tags and reading status. Read PDF opens the paper with a highlighter, a pen and post-it notes.",
     },
     Step {
         view: Some(View::Git),
         anchor: Some(Anchor::SidebarGit),
         title: "Source control",
-        body: "Save snapshots (commits) of your thesis, see exactly what changed, roll back to any earlier version and push to a remote as a backup ({key:view-git}).",
+        body: "Save snapshots (commits) of your project, see exactly what changed, roll back to any earlier version and push to a remote as a backup ({key:view-git}).",
     },
     Step {
         view: Some(View::Whiteboard),
@@ -120,13 +120,13 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Settings),
         anchor: Some(Anchor::SidebarSettings),
         title: "Settings",
-        body: "Personalization, the editor, your thesis files and the compiler. Replay this tour from Settings > Help.",
+        body: "Personalization, the editor, your project files and the compiler. Replay this tour from Settings > Help.",
     },
     Step {
         view: Some(View::Write),
         anchor: Some(Anchor::StatusBar),
         title: "Status line",
-        body: "The last compile result, the number of citations and the word count of your thesis are always shown here.",
+        body: "The last compile result, the number of citations and the word count of your project are always shown here.",
     },
     Step { view: Some(View::Write), anchor: None, title: "You're all set", body: "Happy writing! Everything works offline." },
 ];

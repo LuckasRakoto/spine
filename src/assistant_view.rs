@@ -1,4 +1,4 @@
-//! The Ask AI panel beside the editor: a chat about LaTeX, wording and
+//! The Chatbot panel beside the editor: a chat about LaTeX, wording and
 //! grammar (see [`crate::assistant`]).
 
 use crate::app::{View, WsState};
@@ -44,7 +44,7 @@ impl WsState {
             return;
         };
         if !self.assistant.pin(a) {
-            self.toasts.info("That passage is already in Ask AI.");
+            self.toasts.info("That passage is already in the chatbot.");
         }
         self.set_assistant_shown(true);
     }
@@ -54,7 +54,7 @@ impl WsState {
     pub fn add_file_to_assistant(&mut self, rel: &str) {
         let path = self.ws.root.join(rel);
         if !crate::workspace::is_text_file(&path) {
-            self.toasts.info(format!("{rel} isn't a text file Ask AI can read."));
+            self.toasts.info(format!("{rel} isn't a text file the chatbot can read."));
             return;
         }
         let text = match self.editor.text_of(&path) {
@@ -72,10 +72,10 @@ impl WsState {
             return;
         };
         if text.chars().count() > crate::assistant::MAX_FILE_CHARS {
-            self.toasts.info(format!("{rel} is long: only its first part goes to Ask AI. Select a passage to ask about a later one."));
+            self.toasts.info(format!("{rel} is long: only its first part goes to the chatbot. Select a passage to ask about a later one."));
         }
         if !self.assistant.pin(a) {
-            self.toasts.info(format!("{rel} is already in Ask AI."));
+            self.toasts.info(format!("{rel} is already in the chatbot."));
         }
         self.set_assistant_shown(true);
     }
@@ -117,13 +117,13 @@ impl WsState {
         let panel = egui::Panel::right("assistant").resizable(true).default_size(340.0).min_size(260.0);
         let shown = crate::theme::slide(panel, ui, self.show_assistant, |ui| {
             ui.horizontal(|ui| {
-                ui.strong("Ask AI");
+                ui.strong("Chatbot");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("×").on_hover_text(crate::keymap::fill(ui.ctx(), "Close ({key:toggle-assistant})")).clicked() {
                         action = Some(Action::Close);
                     }
                     let any = !self.assistant.messages.is_empty() || self.assistant.error.is_some();
-                    if ui.add_enabled(any, egui::Button::new("New chat").small()).on_hover_text("Start over: the AI forgets this conversation").clicked() {
+                    if ui.add_enabled(any, egui::Button::new("New chat").small()).on_hover_text("Start over: the chatbot forgets this conversation").clicked() {
                         action = Some(Action::Clear);
                     }
                 });
@@ -133,7 +133,7 @@ impl WsState {
             if access.is_none() {
                 ui.add_space(8.0);
                 ui.label(format!(
-                    "Ask AI answers questions about LaTeX, wording and grammar. It uses AI through {provider}, like the paper overviews: add an API key in Settings > AI (both OpenRouter and Groq have free plans)."
+                    "The chatbot answers questions about LaTeX, wording and grammar. It uses AI through {provider}, like the paper overviews: add an API key in Settings > AI (both OpenRouter and Groq have free plans)."
                 ));
                 ui.add_space(6.0);
                 if ui.button("Open Settings > AI").clicked() {
@@ -167,7 +167,7 @@ impl WsState {
                     match &attach_text {
                         Some(a) => {
                             ui.checkbox(&mut self.assistant.attach_text, format!("Include {}", a.label)).on_hover_text(
-                                "Sent with the question, so the AI can see what you're asking about. Select text in the editor to send just that, or add passages with Add selection.",
+                                "Sent with the question, so the chatbot can see what you're asking about. Select text in the editor to send just that, or add passages with Add selection.",
                             );
                         }
                         None => {
@@ -185,7 +185,7 @@ impl WsState {
                     // A small button like "+ Add selection", opening a list of files.
                     let add_file = ui
                         .add_enabled(!files.is_empty(), egui::Button::new("+ Add file").small())
-                        .on_hover_text("Add a whole file of the thesis to this question (or right-click it in Files). Long files are cut.");
+                        .on_hover_text("Add a whole file of the project to this question (or right-click it in Files). Long files are cut.");
                     egui::Popup::menu(&add_file).show(|ui| {
                         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                             for f in &files {
@@ -252,7 +252,7 @@ impl WsState {
                                 });
                             }
                             Role::Assistant => {
-                                ui.weak(egui::RichText::new(format!("AI · {}", m.model.as_deref().unwrap_or(""))).small());
+                                ui.weak(egui::RichText::new(format!("Chatbot · {}", m.model.as_deref().unwrap_or(""))).small());
                                 for piece in crate::assistant::pieces(&m.text) {
                                     match piece {
                                         Piece::Text(t) => {

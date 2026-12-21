@@ -461,7 +461,7 @@ impl WsState {
         ui.vertical_centered(|ui| {
             ui.set_max_width(460.0);
             ui.label(RichText::new("Think on a whiteboard").size(20.0).strong());
-            ui.label(RichText::new("Sketch the structure of your thesis, map arguments with sticky notes and arrows, and pin papers from your library next to your ideas.").color(p.muted));
+            ui.label(RichText::new("Sketch the structure of your project, map arguments with sticky notes and arrows, and pin papers from your library next to your ideas.").color(p.muted));
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
@@ -470,7 +470,7 @@ impl WsState {
                     self.boards_changed();
                 }
                 let has_outline = !self.scan.outline.is_empty();
-                let r = ui.add_enabled_ui(has_outline && self.board_ui.locked.is_none(), |ui| icons::secondary_button(ui, Icon::Write, "From thesis outline"));
+                let r = ui.add_enabled_ui(has_outline && self.board_ui.locked.is_none(), |ui| icons::secondary_button(ui, Icon::Write, "From project outline"));
                 if r.inner.on_hover_text("One sticky note per chapter, with its sections").on_disabled_hover_text("Add \\chapter or \\section commands first").clicked() {
                     self.board_from_outline();
                 }
@@ -492,7 +492,7 @@ impl WsState {
                 }
             }
         }
-        let id = self.boards.create("Thesis outline");
+        let id = self.boards.create("Project outline");
         let board = self.boards.active_mut().expect("just created");
         let colors = [[245, 205, 50], [120, 180, 240], [130, 210, 150], [240, 160, 190], [200, 170, 240], [245, 170, 90]];
         for (i, (title, sections)) in chapters.iter().enumerate() {

@@ -805,20 +805,20 @@ fn new_thesis_dialog_and_menu() {
     h.run_steps(2);
     assert!(h.state().ws.is_none(), "welcome screen");
 
-    h.get_by_label("New thesis…").click();
+    h.get_by_label("New project…").click();
     h.run_steps(2);
     assert!(h.state().new_dialog.is_some());
     h.state_mut().new_dialog.as_mut().unwrap().parent = parent.clone();
     // The modal re-centres for a couple of frames while its grid measures
     // the (Nunito) text; click only once it has stopped moving.
     h.run_steps(3);
-    h.get_by_label("Thesis title").click();
-    h.get_by_label("Thesis title").type_text("Quiet Work");
+    h.get_by_label("Project title").click();
+    h.get_by_label("Project title").type_text("Quiet Work");
     h.run_steps(2);
     assert_eq!(h.state().new_dialog.as_ref().unwrap().name, "quiet-work", "folder name follows the title");
     h.get_by_label("Choose Empty project").click();
     h.run_steps(2);
-    h.get_by_label("Create thesis").click();
+    h.get_by_label("Create project").click();
     h.run_steps(3);
     let root = parent.join("quiet-work");
     assert!(h.state().new_dialog.is_none());
@@ -830,17 +830,17 @@ fn new_thesis_dialog_and_menu() {
     // The menu has the file actions; New thesis from it opens the dialog again.
     h.get_by_label("Menu").click();
     h.run_steps(2);
-    for item in ["Open thesis…", "Open recent", "New file…", "Add paper…", "Import .bib…", "Export PDF…", "Close thesis", "Quit"] {
+    for item in ["Open project…", "Open recent", "New file…", "Add paper…", "Import .bib…", "Export PDF…", "Close project", "Quit"] {
         h.get_by_label_contains(item);
     }
-    h.get_by_label_contains("New thesis… ").click();
+    h.get_by_label_contains("New project… ").click();
     h.run_steps(2);
     let d = h.state_mut().new_dialog.as_mut().unwrap();
     assert_eq!(d.parent, parent, "defaults next to the last thesis");
     d.title = "Second".into();
     d.name = "second".into();
     h.run_steps(1);
-    h.get_by_label("Create thesis").click();
+    h.get_by_label("Create project").click();
     h.run_steps(3);
     let ws = h.state().ws.as_ref().unwrap();
     assert_eq!(ws.ws.root, parent.join("second"));
@@ -850,7 +850,7 @@ fn new_thesis_dialog_and_menu() {
     // Close thesis returns to the welcome screen.
     h.get_by_label("Menu").click();
     h.run_steps(2);
-    h.get_by_label_contains("Close thesis").click();
+    h.get_by_label_contains("Close project").click();
     h.run_steps(2);
     assert!(h.state().ws.is_none());
 }
@@ -1569,12 +1569,15 @@ fn editor_toolbar_scrolls_instead_of_overlapping() {
             h.step();
         }
         h.run_steps(10);
+        // Away from the toolbar: its tooltips repeat the button names.
+        h.hover_at(egui::pos2(400.0, 400.0));
+        h.run_steps(2);
     };
 
-    // Narrow, without the file list: Wrap / Problems / PDF / AI stay on the
+    // Narrow, without the file list: Wrap / Problems / PDF / Chatbot stay on the
     // right, the tools between scroll.
     h.state_mut().ws.as_mut().unwrap().show_files = false;
-    h.set_size(egui::vec2(1080.0, 700.0));
+    h.set_size(egui::vec2(880.0, 700.0));
     h.run_steps(5);
     let compile = rect(&h, "Compile");
     let wrap = rect(&h, "Wrap");
@@ -1589,9 +1592,9 @@ fn editor_toolbar_scrolls_instead_of_overlapping() {
     assert!(moved.left() < snippets.left() - 20.0, "the wheel scrolls the tools: {snippets:?} → {moved:?}");
     assert_eq!(rect(&h, "Wrap"), wrap, "the toggles stay put");
 
-    // Narrower still, with the file list: even the toggles don't fit, so they
+    // Narrower still: even the toggles don't fit, so they
     // scroll along after the tools. Nothing ever covers Compile.
-    h.state_mut().ws.as_mut().unwrap().show_files = true;
+    h.set_size(egui::vec2(800.0, 700.0));
     h.run_steps(5);
     let compile = rect(&h, "Compile");
     for label in ["Cite", "Wrap", "PDF"] {
@@ -1646,7 +1649,7 @@ fn settings_from_the_welcome_screen() {
     assert!(h.state().welcome_settings);
     // Only the settings for every thesis: a thesis's own need one open.
     assert_eq!(h.query_all_by_label("Personalization").count(), 2, "the tab, and its page");
-    for tab in ["Thesis", "Compiler", "Snippets"] {
+    for tab in ["Project", "Compiler", "Snippets"] {
         assert!(h.query_by_label(tab).is_none(), "{tab} needs a thesis");
     }
     h.get_by_label("Editor").click();
@@ -1666,7 +1669,7 @@ fn settings_from_the_welcome_screen() {
     h.get_by_label("Close settings").click();
     h.run_steps(2);
     assert!(!h.state().welcome_settings);
-    h.get_by_label("New thesis…");
+    h.get_by_label("New project…");
 
     // Opening a thesis takes the settings state along: Help is still the tab.
     h.state_mut().open_workspace(&egui::Context::default(), &root);
@@ -1677,7 +1680,7 @@ fn settings_from_the_welcome_screen() {
     w.view = crate::app::View::Settings;
     h.run_steps(2);
     h.get_by_label("Take the tour");
-    h.get_by_label("Thesis").click();
+    h.get_by_label("Project").click();
     h.run_steps(2);
     h.get_by_label("Main file");
 }
@@ -1702,7 +1705,7 @@ fn new_thesis_can_be_cloned_from_git() {
     crate::config::AppConfig { theme: crate::theme::ThemeChoice::Dark, tour_seen: true, ..Default::default() }.save(&cfg).unwrap();
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| ThesisApp::with_config(cc, cfg, None));
     h.run_steps(2);
-    h.get_by_label("New thesis…").click();
+    h.get_by_label("New project…").click();
     h.run_steps(2);
     h.state_mut().new_dialog.as_mut().unwrap().parent = parent.clone();
     // Let the modal stop re-centring before clicking in it.
@@ -1762,7 +1765,7 @@ fn ask_ai_about_the_selection_and_insert_the_answer() {
     h.run_steps(3);
     assert_eq!(h.state().ws.as_ref().unwrap().editor.active_doc().unwrap().selection, sentence);
 
-    h.get_by_label("AI").click();
+    h.get_by_label("Chatbot").click();
     h.run_steps(3);
     assert!(h.state().ws.as_ref().unwrap().show_assistant);
     h.get_by_label("Include notes.tex, line 2 (selected)");
@@ -2125,7 +2128,7 @@ fn whole_files_can_be_added_to_ask_ai() {
     // Files: right-click a file.
     h.query_all_by_label("introduction.tex").next().expect("in Files").click_secondary();
     h.run_steps(2);
-    h.get_by_label("Add to Ask AI").click();
+    h.get_by_label("Add to Chatbot").click();
     h.run_steps(3);
     assert!(h.state().ws.as_ref().unwrap().show_assistant, "Ask AI opens");
     assert_eq!(pinned(&h), vec!["chapters/introduction.tex (whole file)"]);
@@ -2135,7 +2138,7 @@ fn whole_files_can_be_added_to_ask_ai() {
     // The editor: right-click.
     h.get_by_label("Editor: notes.tex").click_secondary();
     h.run_steps(2);
-    h.get_by_label("Add whole file to Ask AI").click();
+    h.get_by_label("Add whole file to Chatbot").click();
     h.run_steps(3);
     assert_eq!(pinned(&h)[1], "notes.tex (whole file)");
     assert_eq!(h.state().ws.as_ref().unwrap().assistant.pinned[1].text, "Saved line.\nUnsaved line.\n", "with what isn't saved");
@@ -2210,7 +2213,7 @@ fn passages_can_be_added_to_ask_ai() {
     select(&mut h, "Second point.");
     h.get_by_label("Editor: notes.tex").click_secondary();
     h.run_steps(2);
-    h.get_by_label_contains("Add to Ask AI").click();
+    h.get_by_label_contains("Add to Chatbot").click();
     h.run_steps(3);
     assert_eq!(pinned(&h), vec!["notes.tex, line 1", "notes.tex, line 2"]);
 

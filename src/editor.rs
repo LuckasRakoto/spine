@@ -356,9 +356,9 @@ pub struct EditorResponse {
     pub message: Option<String>,
     /// A LaTeX line was double-clicked: show the cursor's position in the PDF.
     pub sync_to_pdf: bool,
-    /// "Add to Ask AI" was chosen in the editor's menu.
+    /// "Add to Chatbot" was chosen in the editor's menu.
     pub add_to_assistant: bool,
-    /// "Add whole file to Ask AI": the file, relative to the thesis folder.
+    /// "Add whole file to Chatbot": the file, relative to the thesis folder.
     pub add_file_to_assistant: Option<String>,
 }
 
@@ -988,7 +988,7 @@ impl Editor {
             ui.memory_mut(|m| m.request_focus(id));
         }
         // A right-click keeps the selection (the text box would move the caret
-        // to it), so the editor's menu can add the selection to Ask AI.
+        // to it), so the editor's menu can add the selection to the chatbot.
         let right_button = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary) || i.pointer.button_down(egui::PointerButton::Secondary));
         let kept = right_button
             .then(|| egui::text_edit::TextEditState::load(ui.ctx(), id))
@@ -1035,12 +1035,12 @@ impl Editor {
             let selected = !doc.selection.is_empty();
             out.response.response.context_menu(|ui| {
                 let shortcut = crate::keymap::label(ui.ctx(), crate::keymap::Command::AddToAssistant);
-                let item = egui::Button::new("Add to Ask AI").shortcut_text(shortcut);
+                let item = egui::Button::new("Add to Chatbot").shortcut_text(shortcut);
                 if ui.add_enabled(selected, item).on_disabled_hover_text("Select some text first").clicked() {
                     add_to_assistant = true;
                     ui.close();
                 }
-                if ui.button("Add whole file to Ask AI").clicked() {
+                if ui.button("Add whole file to Chatbot").clicked() {
                     add_file_to_assistant = true;
                     ui.close();
                 }

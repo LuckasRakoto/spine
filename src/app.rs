@@ -115,10 +115,10 @@ fn shortcut_text(ctx: &egui::Context, c: crate::keymap::Command) -> String {
 /// New / Open / Open recent: shared by the welcome screen and the thesis menu.
 fn file_menu_section(ui: &mut egui::Ui, recent: &[PathBuf], current: Option<&Path>, action: &mut Option<AppAction>) {
     let ctx = ui.ctx().clone();
-    if ui.add(egui::Button::new("New thesis…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::NewThesis))).clicked() {
+    if ui.add(egui::Button::new("New project…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::NewThesis))).clicked() {
         *action = Some(AppAction::NewThesis);
     }
-    if ui.add(egui::Button::new("Open thesis…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::OpenThesis))).clicked() {
+    if ui.add(egui::Button::new("Open project…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::OpenThesis))).clicked() {
         *action = Some(AppAction::OpenThesis);
     }
     let others: Vec<&PathBuf> = recent.iter().filter(|p| Some(p.as_path()) != current).collect();
@@ -206,7 +206,7 @@ pub struct WsState {
     pub ai: crate::ai::AiSettings,
     /// The AI overview being written, and for which paper (one at a time).
     pub ai_overview_job: Option<(u64, crate::ai::Job<crate::library::AiOverview>)>,
-    /// The Ask AI chat beside the editor.
+    /// The chatbot beside the editor.
     pub assistant: crate::assistant::Assistant,
     pub show_assistant: bool,
     /// The file the last scan started from: rescan when it changes.
@@ -829,10 +829,10 @@ impl WsState {
                 }
             });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                if icons::sidebar_button(ui, Icon::Folder, false, "Switch thesis", &format!("Close “{}” and open another", self.ws.name())).clicked() {
+                if icons::sidebar_button(ui, Icon::Folder, false, "Switch project", &format!("Close “{}” and open another", self.ws.name())).clicked() {
                     *action = Some(AppAction::CloseWorkspace);
                 }
-                let settings = icons::sidebar_button(ui, Icon::Settings, self.view == View::Settings, "Settings", "Personalization, thesis, compiler and help");
+                let settings = icons::sidebar_button(ui, Icon::Settings, self.view == View::Settings, "Settings", "Personalization, project, compiler and help");
                 self.anchor(Anchor::SidebarSettings, settings.rect);
                 if settings.clicked() {
                     self.view = View::Settings;
@@ -877,7 +877,7 @@ impl WsState {
             self.import_bib_file(&p);
         }
         let pdf = self.compiled_pdf();
-        let export = ui.add_enabled(pdf.is_some(), egui::Button::new("Export PDF…")).on_disabled_hover_text("Compile the thesis first");
+        let export = ui.add_enabled(pdf.is_some(), egui::Button::new("Export PDF…")).on_disabled_hover_text("Compile the project first");
         if export.clicked()
             && let Some(pdf) = pdf
         {
@@ -887,7 +887,7 @@ impl WsState {
             let _ = crate::fsutil::open_external(&self.ws.root);
         }
         ui.separator();
-        if ui.button("Close thesis").clicked() {
+        if ui.button("Close project").clicked() {
             *action = Some(AppAction::CloseWorkspace);
         }
         if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::Quit))).clicked() {
@@ -1301,7 +1301,7 @@ impl ThesisApp {
         {
             return; // already open
         }
-        log::info!("opening thesis {}", path.display());
+        log::info!("opening project {}", path.display());
         match Workspace::open(path) {
             Ok(ws) => self.show_workspace(ctx, ws),
             Err(e) => self.toasts.error(e),
@@ -1310,7 +1310,7 @@ impl ThesisApp {
 
     fn show_workspace(&mut self, ctx: &egui::Context, ws: Workspace) {
         self.close_workspace(ctx);
-        log::info!("thesis open: {} (main file {})", ws.root.display(), ws.settings.main_file);
+        log::info!("project open: {} (main file {})", ws.root.display(), ws.settings.main_file);
         self.config.push_recent(&ws.root);
         self.save_config();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Spine", ws.name())));
@@ -1322,7 +1322,7 @@ impl ThesisApp {
 
     fn close_workspace(&mut self, ctx: &egui::Context) {
         let Some(mut ws) = self.ws.take() else { return };
-        log::info!("closing thesis {}", ws.ws.root.display());
+        log::info!("closing project {}", ws.ws.root.display());
         self.prefs = std::mem::take(&mut ws.prefs);
         ws.save_all();
         ws.cancel_compile();
@@ -1337,7 +1337,7 @@ impl ThesisApp {
             AppAction::CloseWorkspace => self.close_workspace(ctx),
             AppAction::NewThesis => self.new_dialog = Some(crate::new_thesis::NewThesisDialog::new(&self.config.recent_workspaces)),
             AppAction::OpenThesis => {
-                if let Some(dir) = rfd::FileDialog::new().set_title("Open a thesis folder").pick_folder() {
+                if let Some(dir) = rfd::FileDialog::new().set_title("Open a project folder").pick_folder() {
                     self.open_workspace(ctx, &dir);
                 }
             }
@@ -1421,7 +1421,7 @@ impl ThesisApp {
                     });
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    if self.welcome_settings && icons::sidebar_button(ui, Icon::Close, false, "Close settings", "Back to New thesis and Open").clicked() {
+                    if self.welcome_settings && icons::sidebar_button(ui, Icon::Close, false, "Close settings", "Back to New project and Open").clicked() {
                         self.welcome_settings = false;
                     }
                     if icons::sidebar_button(ui, Icon::Settings, self.welcome_settings, "Settings", "Personalization, editor, shortcuts, AI and help").clicked() {
@@ -1444,7 +1444,7 @@ impl ThesisApp {
             ui.vertical_centered(|ui| {
                 ui.set_max_width(width);
                 ui.label(egui::RichText::new("Spine").size(30.0).strong().color(p.text));
-                ui.label(egui::RichText::new("Write, compile and organise your thesis. Fully offline.").color(p.muted));
+                ui.label(egui::RichText::new("Write, compile and organise your projects. Fully offline.").color(p.muted));
                 ui.add_space(28.0);
             });
             let card = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
@@ -1462,10 +1462,10 @@ impl ThesisApp {
                 ui.set_max_width(width);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     card(ui, &mut |ui| {
-                        ui.label(egui::RichText::new("New thesis").size(16.0).strong());
-                        ui.label(egui::RichText::new("Start from the thesis template (title page, chapters, bibliography) or from an empty project.").color(p.muted));
+                        ui.label(egui::RichText::new("New project").size(16.0).strong());
+                        ui.label(egui::RichText::new("Start from the full template (title page, chapters, bibliography) or from an empty project.").color(p.muted));
                         ui.add_space(6.0);
-                        if icons::accent_button(ui, Icon::Plus, "New thesis…").clicked() {
+                        if icons::accent_button(ui, Icon::Plus, "New project…").clicked() {
                             action = Some(AppAction::NewThesis);
                         }
                     });
@@ -1499,7 +1499,7 @@ impl ThesisApp {
                             }
                         }
                         if self.config.recent_workspaces.is_empty() {
-                            ui.label(egui::RichText::new("No recent theses yet").color(p.muted));
+                            ui.label(egui::RichText::new("No recent projects yet").color(p.muted));
                         }
                         if let Some(path) = open {
                             action = Some(AppAction::OpenRecent(path));
@@ -1563,7 +1563,7 @@ impl ThesisApp {
             ws.cancel_compile();
             ws.save_library_now();
             if let Err(e) = ws.ws.save_settings() {
-                log::error!("could not save the thesis settings: {e}");
+                log::error!("could not save the project settings: {e}");
             }
         }
         self.save_config();

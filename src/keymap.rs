@@ -73,17 +73,17 @@ commands! {
     FindPrevious => "find-previous", "Find previous", "Editing", Thesis, ["Cmd+Shift+G"];
     InsertCitation => "insert-citation", "Insert citation", "Editing", Thesis, ["Cmd+Shift+C"];
     ShowInPdf => "show-in-pdf", "Show cursor position in PDF", "Editing", Thesis, ["Cmd+J"];
-    ToggleAssistant => "toggle-assistant", "Show or hide Ask AI", "Editing", Thesis, ["Cmd+Shift+A"];
-    AddToAssistant => "add-to-assistant", "Add the selection to Ask AI", "Editing", Thesis, ["Cmd+L"];
+    ToggleAssistant => "toggle-assistant", "Show or hide the chatbot", "Editing", Thesis, ["Cmd+Shift+A"];
+    AddToAssistant => "add-to-assistant", "Add the selection to the chatbot", "Editing", Thesis, ["Cmd+L"];
     CloseTab => "close-tab", "Close tab", "Editing", Thesis, ["Cmd+W"];
     ViewWrite => "view-write", "Go to Write", "Navigation", Thesis, ["Cmd+1"];
     ViewLibrary => "view-library", "Go to Library", "Navigation", Thesis, ["Cmd+2"];
     ViewGit => "view-git", "Go to Source control", "Navigation", Thesis, ["Cmd+3"];
     ViewWhiteboard => "view-whiteboard", "Go to Whiteboard", "Navigation", Thesis, ["Cmd+4"];
-    NewThesis => "new-thesis", "New thesis", "Thesis", Global, ["Cmd+N"];
-    OpenThesis => "open-thesis", "Open thesis", "Thesis", Global, ["Cmd+O"];
-    AddPaper => "add-paper", "Add paper", "Thesis", Thesis, ["Cmd+Shift+N"];
-    Quit => "quit", "Quit", "Thesis", Global, ["Cmd+Q"];
+    NewThesis => "new-thesis", "New project", "Project", Global, ["Cmd+N"];
+    OpenThesis => "open-thesis", "Open project", "Project", Global, ["Cmd+O"];
+    AddPaper => "add-paper", "Add paper", "Project", Thesis, ["Cmd+Shift+N"];
+    Quit => "quit", "Quit", "Project", Global, ["Cmd+Q"];
     Commit => "commit", "Commit (in the message box)", "Source control", Commit, ["Cmd+Enter"];
     Duplicate => "whiteboard-duplicate", "Duplicate selection", "Whiteboard", Whiteboard, ["Cmd+D"];
 }
