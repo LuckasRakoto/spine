@@ -14,6 +14,7 @@ pub enum Anchor {
     SidebarMenu,
     SidebarWrite,
     SidebarLibrary,
+    SidebarGrapher,
     SidebarGit,
     SidebarWhiteboard,
     SidebarTheme,
@@ -97,6 +98,12 @@ pub const STEPS: &[Step] = &[
         anchor: Some(Anchor::PaperDetails),
         title: "Notes, ideas and the reader",
         body: "Keep a summary, ideas for your project, tags and reading status. Read PDF opens the paper with a highlighter, a pen and post-it notes.",
+    },
+    Step {
+        view: Some(View::Grapher),
+        anchor: Some(Anchor::SidebarGrapher),
+        title: "Function grapher",
+        body: "See what a function looks like: type y = … or x = …, pick colours, then copy it as a TikZ picture or insert it in your document ({key:view-grapher}).",
     },
     Step {
         view: Some(View::Git),
