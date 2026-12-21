@@ -351,12 +351,12 @@ impl WsState {
 
     pub fn whiteboard_view(&mut self, ui: &mut egui::Ui) {
         let p = theme::current(ui);
-        egui::Panel::left("boards-list")
-            .resizable(true)
-            .default_size(200.0)
+        let share = theme::Share::left("boards-list", 0.14);
+        let panel = share
+            .panel()
             .min_size(150.0)
-            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 10, right: 8, top: 12, bottom: 8 }))
-            .show(ui, |ui| self.boards_list(ui));
+            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 10, right: 8, top: 12, bottom: 8 }));
+        share.show(panel, ui, |ui| self.boards_list(ui));
         if let Some(e) = self.board_ui.locked.clone() {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.colored_label(p.error, format!("The whiteboards file could not be read, so nothing will be changed until it is fixed:\n{e}"));
