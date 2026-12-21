@@ -133,6 +133,8 @@ pub enum CompletionKind {
     Cite,
     Ref,
     Environment,
+    /// `\usepackage{…`
+    Package,
 }
 
 /// If the cursor is inside `\cite{…`, `\ref{…` or `\begin{…`, return the kind,
@@ -159,7 +161,9 @@ pub fn completion_context(text: &str, cursor: usize) -> Option<(CompletionKind, 
         return None;
     }
     let lower = name.to_ascii_lowercase();
-    let kind = if lower.contains("cite") {
+    let kind = if name == "usepackage" || name == "RequirePackage" {
+        CompletionKind::Package
+    } else if lower.contains("cite") {
         CompletionKind::Cite
     } else if lower.ends_with("ref") {
         CompletionKind::Ref
@@ -168,7 +172,7 @@ pub fn completion_context(text: &str, cursor: usize) -> Option<(CompletionKind, 
     } else {
         return None;
     };
-    let key_start_in_inside = if kind == CompletionKind::Cite { inside.rfind(',').map(|i| i + 1).unwrap_or(0) } else { 0 };
+    let key_start_in_inside = if matches!(kind, CompletionKind::Cite | CompletionKind::Package) { inside.rfind(',').map(|i| i + 1).unwrap_or(0) } else { 0 };
     let raw = &inside[key_start_in_inside..];
     let trimmed = raw.trim_start();
     let start = line_start + brace + 1 + key_start_in_inside + (raw.len() - trimmed.len());
@@ -198,6 +202,56 @@ pub fn apply_completion(text: &str, kind: CompletionKind, start: usize, prefix: 
     }
     out.push_str(&text[end..]);
     (out, cursor)
+}
+
+/// A command being typed: `\fr` right before the cursor (not inside a word,
+/// not escaped as in `\\fr`, not in a comment). Returns the byte of its
+/// backslash and what was typed, backslash included.
+pub fn command_context(text: &str, cursor: usize) -> Option<(usize, String)> {
+    let cursor = cursor.min(text.len());
+    if text[cursor..].chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let before = &text[..cursor];
+    let letters = before.bytes().rev().take_while(|b| b.is_ascii_alphabetic()).count();
+    let start = cursor - letters;
+    if letters == 0 || !before[..start].ends_with('\\') {
+        return None;
+    }
+    // An even run of backslashes is `\\` (a line break) and then letters.
+    let slashes = before[..start].bytes().rev().take_while(|&b| b == b'\\').count();
+    if slashes % 2 == 0 {
+        return None;
+    }
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line = &before[line_start..];
+    if crate::texscan::strip_comment(line).len() < line.len() {
+        return None;
+    }
+    Some((start - 1, before[start - 1..].to_string()))
+}
+
+/// Commands starting with `typed` (`\fr`), as (signature, detail), those
+/// that match its case first. None when `typed` is already a whole command
+/// name, so Enter after `\alpha` is just a new line.
+pub fn command_candidates<'a>(commands: &'a [crate::packages::Command], typed: &str, limit: usize) -> Vec<&'a crate::packages::Command> {
+    if commands.iter().any(|c| c.name == typed) {
+        return Vec::new();
+    }
+    let lower = typed.to_lowercase();
+    let mut exact: Vec<&crate::packages::Command> = Vec::new();
+    let mut other: Vec<&crate::packages::Command> = Vec::new();
+    for c in commands {
+        if c.name.starts_with(typed) {
+            exact.push(c);
+        } else if c.name.to_lowercase().starts_with(&lower) {
+            other.push(c);
+        }
+    }
+    exact.sort_by_key(|c| c.name.len());
+    exact.extend(other);
+    exact.truncate(limit);
+    exact
 }
 
 pub const COMMON_ENVIRONMENTS: &[&str] = &[
@@ -345,6 +399,12 @@ pub struct Completions {
     pub cite: Vec<(String, String)>,
     /// (label, file:line)
     pub labels: Vec<(String, String)>,
+    /// LaTeX's commands, those of the imported packages and the project's own.
+    pub commands: Vec<crate::packages::Command>,
+    /// (environment, where it comes from); empty: the common ones.
+    pub environments: Vec<(String, String)>,
+    /// Known packages, for `\usepackage{…}`: (name, description).
+    pub packages: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -820,6 +880,8 @@ impl Editor {
 
         // Completion popup state (computed from last frame's cursor).
         let ctx_info = if latex { completion_context(&doc.text, doc.cursor) } else { None };
+        // Otherwise, a command being typed (`\fr` → `\frac{}{}`).
+        let cmd_ctx = if latex && ctx_info.is_none() { command_context(&doc.text, doc.cursor) } else { None };
         // Otherwise, a snippet trigger before the cursor (at a word's end).
         let snippet_ctx = if ctx_info.is_none() && !self.snippets.is_empty() {
             crate::snippets::trigger_before(&doc.text, doc.cursor)
@@ -833,7 +895,9 @@ impl Editor {
                 let items: &[(String, String)] = match kind {
                     CompletionKind::Cite => &completions.cite,
                     CompletionKind::Ref => &completions.labels,
+                    CompletionKind::Environment if !completions.environments.is_empty() => &completions.environments,
                     CompletionKind::Environment => env_items,
+                    CompletionKind::Package => &completions.packages,
                 };
                 filter_candidates(items, prefix, 8).into_iter().cloned().collect()
             }
@@ -853,6 +917,19 @@ impl Editor {
             list.sort_by_key(|(t, _)| (t != word, t.len()));
             list.truncate(8);
             candidates = list;
+        }
+        // Commands come after the snippets that match.
+        if let Some((start, typed)) = &cmd_ctx
+            && doc.completion_dismissed_at != Some(*start)
+            && candidates.len() < 8
+        {
+            let room = 8 - candidates.len();
+            let more: Vec<(String, String)> = command_candidates(&completions.commands, typed, room)
+                .into_iter()
+                .filter(|c| !candidates.iter().any(|(k, _)| *k == c.signature))
+                .map(|c| (c.signature.clone(), c.detail.clone()))
+                .collect();
+            candidates.extend(more);
         }
         // Tab-stop navigation (when no popup wants Tab).
         if has_focus && candidates.is_empty() && doc.snippet.is_some() {
@@ -904,7 +981,8 @@ impl Editor {
                     accept = Some(candidates[doc.completion_index].0.clone());
                 }
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
-                    doc.completion_dismissed_at = ctx_info.as_ref().map(|c| c.1);
+                    doc.completion_dismissed_at =
+                        ctx_info.as_ref().map(|c| c.1).or(snippet_ctx.as_ref().map(|c| c.0)).or(cmd_ctx.as_ref().map(|c| c.0));
                 }
             });
         } else {
@@ -1239,6 +1317,21 @@ impl Editor {
         {
             let end = (*start + word.len()).min(doc.text.len());
             let (text, sel, session) = crate::snippets::insert(&doc.text, *start..end, sn);
+            doc.text = text;
+            doc.cursor = sel.end;
+            doc.pending_select = Some(sel);
+            doc.dirty = true;
+            doc.last_edit = Some(Instant::now());
+            resp.changed = true;
+            track(doc, Instant::now());
+            doc.snippet = session;
+        } else if let Some(key) = &accept
+            && let Some((start, typed)) = &cmd_ctx
+            && let Some(cmd) = completions.commands.iter().find(|c| c.signature == *key)
+        {
+            let end = (*start + typed.len()).min(doc.text.len());
+            let sn = crate::snippets::Snippet { trigger: String::new(), description: String::new(), body: cmd.body.clone() };
+            let (text, sel, session) = crate::snippets::insert(&doc.text, *start..end, &sn);
             doc.text = text;
             doc.cursor = sel.end;
             doc.pending_select = Some(sel);
@@ -1706,6 +1799,33 @@ mod tests {
         assert_eq!(completion_context("line one \\cite{\nnext", 20), None, "only the current line");
         let t = "\\cite{}";
         assert_eq!(completion_context(t, 6), Some((CompletionKind::Cite, 6, String::new())));
+    }
+
+    #[test]
+    fn command_contexts() {
+        assert_eq!(command_context("see \\fr", 7), Some((4, "\\fr".into())));
+        assert_eq!(command_context("\\textbf{a \\emp", 14), Some((10, "\\emp".into())));
+        assert_eq!(command_context("\\frac", 3), None, "inside a word");
+        assert_eq!(command_context("a \\\\fr", 6), None, "a line break, then letters");
+        assert_eq!(command_context("% \\fr", 5), None, "in a comment");
+        assert_eq!(command_context("50\\% \\fr", 8), Some((5, "\\fr".into())), "an escaped % isn't a comment");
+        assert_eq!(command_context("\\", 1), None);
+        assert_eq!(command_context("\\usepackage{siu", 15), None);
+        let t = "\\usepackage[utf8]{inputenc, ams";
+        assert_eq!(completion_context(t, t.len()), Some((CompletionKind::Package, t.len() - 3, "ams".into())));
+    }
+
+    #[test]
+    fn command_candidates_by_prefix() {
+        let cmds = crate::packages::commands_for(["booktabs"]);
+        let names = |typed: &str| command_candidates(&cmds, typed, 8).iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("\\topr"), vec!["\\toprule"]);
+        assert!(names("\\se").starts_with(&["\\section".to_string()]), "{:?}", names("\\se"));
+        // a whole name: nothing, so Enter is a new line
+        assert!(names("\\toprule").is_empty());
+        // matching case first: \Delta before \delta for \D
+        assert_eq!(names("\\D")[0], "\\Delta");
+        assert!(names("\\D").contains(&"\\delta".to_string()));
     }
 
     #[test]
