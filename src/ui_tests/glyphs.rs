@@ -10,7 +10,7 @@ fn all_ui_glyphs_are_in_bundled_fonts() {
     let mut chars = std::collections::BTreeSet::new();
     // Modules split into folders (src/git/parse.rs) count too.
     let mut files = Vec::new();
-    let mut dirs = vec![src_dir];
+    let mut dirs = vec![src_dir.clone()];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
@@ -18,8 +18,11 @@ fn all_ui_glyphs_are_in_bundled_fonts() {
         }
     }
     for path in files {
-        // Text tables for TeX accents / transliteration are data, not UI.
-        if path.file_name().is_some_and(|n| n == "bibtex.rs" || n == "ui_tests.rs") {
+        // Text tables for TeX accents / transliteration are data, not UI,
+        // and the UI tests' own messages are never shown: those modules
+        // (and the files they are split into) are left out.
+        let module = path.strip_prefix(&src_dir).ok().and_then(|p| p.components().next()).map(|c| c.as_os_str().to_string_lossy().trim_end_matches(".rs").to_string());
+        if module.is_some_and(|m| m == "bibtex" || m == "ui_tests") {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
