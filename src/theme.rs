@@ -310,6 +310,13 @@ impl Share {
         r
     }
 
+    /// For a closed panel that isn't drawn at all, in place of [`Self::slide`]:
+    /// egui still learns it's closed, so its first opening slides in too
+    /// (a panel egui first meets open is there at once).
+    pub fn skip(self, ui: &mut egui::Ui) {
+        slide(self.panel(), ui, false, |_| {});
+    }
+
     /// Like [`slide`], at its share of the window.
     pub fn slide<R>(self, panel: egui::Panel, ui: &mut egui::Ui, open: bool, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> Option<egui::InnerResponse<R>> {
         self.fit(ui);
