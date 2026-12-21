@@ -10,8 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
+mod find;
 mod show;
 mod worker;
+
+#[cfg(test)]
+pub use find::tiny_pdf;
 
 use worker::{Cmd, Msg, spawn_worker};
 
@@ -154,6 +158,9 @@ pub struct PdfViewer {
     editing: Option<u64>,
     focus_editor: bool,
     last_offset: Vec2,
+    find: find::PdfFind,
+    /// The last click was in this viewer: ⌘F searches the PDF.
+    pub active: bool,
 }
 
 impl PdfViewer {
@@ -182,6 +189,8 @@ impl PdfViewer {
             editing: None,
             focus_editor: false,
             last_offset: Vec2::ZERO,
+            find: find::PdfFind::default(),
+            active: false,
         }
     }
 
@@ -232,6 +241,26 @@ impl PdfViewer {
     #[cfg(test)]
     pub fn flash(&self) -> Option<(usize, f32)> {
         self.flash.map(|(page, y, _)| (page, y))
+    }
+
+    /// ⌘F: open the find bar (or focus it again).
+    pub fn open_find(&mut self) {
+        self.find.open();
+    }
+
+    #[cfg(test)]
+    pub fn find_is_open(&self) -> bool {
+        self.find.open
+    }
+
+    /// ⌘G / ⌘⇧G: the next or previous match.
+    pub fn find_next(&mut self, backwards: bool) {
+        if !self.find.open {
+            return self.find.open();
+        }
+        if let Some(target) = self.find.step(backwards) {
+            self.pending_scroll = Some(target);
+        }
     }
 
     pub fn open_annotation(&mut self, page: usize, id: u64, y: f32) {
@@ -313,6 +342,9 @@ impl PdfViewer {
                         self.color = c;
                     }
                 }
+            }
+            if ui.small_button("🔍").on_hover_text(crate::keymap::hint(ui.ctx(), "Find in the PDF", crate::keymap::Command::Find)).clicked() {
+                self.find.open();
             }
             if let Some(path) = &self.path
                 && ui.small_button("↗").on_hover_text("Open in the system PDF viewer").clicked() {

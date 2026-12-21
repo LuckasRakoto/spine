@@ -60,11 +60,8 @@ impl WsState {
         // In vim mode the editor's own shortcuts give way to vim's
         // (:w, / ? n N, :q); the keys are swallowed so nothing else fires.
         let vim_editor = self.editor.vim.is_some() && self.view == View::Write;
-        let (save, find, find_next, find_prev, close_tab) = if vim_editor {
-            (false, false, false, false, false)
-        } else {
-            (save, find, find_next, find_prev, close_tab)
-        };
+        let (save, close_tab) = if vim_editor { (false, false) } else { (save, close_tab) };
+        self.find_keys(find, find_next, find_prev, vim_editor);
         if save {
             self.save_and_compile(ctx);
         }
@@ -72,15 +69,6 @@ impl WsState {
             self.compile(ctx);
         }
         if self.view == View::Write {
-            if find {
-                self.editor.open_find();
-            }
-            if find_next {
-                self.editor.find_next(false);
-            }
-            if find_prev {
-                self.editor.find_next(true);
-            }
             if close_tab
                 && let Some(i) = self.editor.active {
                     self.editor.request_close(i);

@@ -174,3 +174,52 @@ fn long_outline_titles_scroll_inside_the_panel() {
     let compile = h.get_by_label("Compile").rect();
     assert!(compile.left() - panel.right() < 40.0, "the editor starts right after the panel: {panel:?} {compile:?}");
 }
+
+/// ⌘F searches the pane clicked last: the PDF after a click in it, the
+/// source after a click in the editor.
+#[test]
+fn find_goes_to_the_pane_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let pdf = dir.path().join("t.pdf");
+    std::fs::write(&pdf, crate::pdfview::tiny_pdf()).unwrap();
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.state_mut().ws.as_mut().unwrap().preview.load(&pdf);
+    for _ in 0..50 {
+        h.run_steps(1);
+        if h.state().ws.as_ref().unwrap().preview.page_count() == 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(h.state().ws.as_ref().unwrap().preview.page_count(), 1);
+
+    // A click in the PDF's toolbar, then ⌘F: the PDF's find bar.
+    h.get_by_label("+").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(2);
+    let ws = h.state().ws.as_ref().unwrap();
+    assert!(ws.preview.find_is_open());
+    assert!(!ws.editor.find.open, "the editor's find stays closed");
+    h.event(egui::Event::Text("brave".into())); // the find field has the focus
+    for _ in 0..50 {
+        h.run_steps(1);
+        if h.get_all_by_label("1 / 1").count() == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // "1 / 1" twice: the page number, and the one match.
+    assert_eq!(h.get_all_by_label("1 / 1").count(), 2, "one match in the PDF");
+
+    // A click in the editor, then ⌘F: the editor's find bar.
+    h.get_by_label("Editor: main.tex").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(2);
+    let ws = h.state().ws.as_ref().unwrap();
+    assert!(ws.editor.find.open);
+    assert!(!ws.preview.active);
+}

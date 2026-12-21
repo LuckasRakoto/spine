@@ -7,12 +7,20 @@ impl PdfViewer {
     /// Show the viewer. Pass the paper to enable annotation display and tools.
     pub fn show(&mut self, ui: &mut egui::Ui, mut paper: Option<&mut Paper>) -> PdfResponse {
         let mut resp = PdfResponse::default();
+        if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin()).flatten()) {
+            self.active = ui.max_rect().contains(p);
+        }
         self.poll(ui.ctx(), &mut resp);
         let annotating = paper.is_some();
         if !annotating {
             self.tool = Tool::Browse;
         }
         self.toolbar(ui, annotating, ui.available_width());
+        if self.find.open
+            && let Some(target) = self.find.bar(ui, self.path.as_deref(), self.generation, self.current_page)
+        {
+            self.pending_scroll = Some(target);
+        }
         ui.separator();
 
         if let Some(err) = &self.error {
@@ -112,6 +120,7 @@ impl PdfViewer {
                 if let Some(p) = paper.as_deref() {
                     draw_annotations(&painter, p, i, r, zoom, self.editing);
                 }
+                self.find.paint(&painter, i, r, zoom);
             }
 
             // Forward-search flash marker.
