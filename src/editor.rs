@@ -1,6 +1,6 @@
 //! Multi-tab LaTeX editor: syntax highlighting, line numbers, find/replace,
-//! go-to-line, comment toggling and inline completion of citation keys,
-//! labels and environments.
+//! go-to-line, comment toggling, text formatting shortcuts and inline
+//! completion of citation keys, labels and environments.
 
 use crate::highlight::CachedHighlighter;
 use egui::text::{CCursor, CCursorRange};
@@ -9,7 +9,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
+mod format;
 mod vim_keys;
+use format::SelectionEdit;
 use vim_keys::{read_clipboard, take_vim_keys};
 
 // ---------------------------------------------------------------------------
@@ -94,41 +96,6 @@ pub fn replace_all(text: &str, query: &str, replacement: &str, case_sensitive: b
     }
     out.push_str(&text[pos..]);
     (out, count)
-}
-
-/// Toggle `% ` comments on all lines touched by the byte range.
-/// Returns the new text and the new byte range covering the same lines.
-pub fn toggle_comment(text: &str, sel: Range<usize>) -> (String, Range<usize>) {
-    let start = text[..sel.start.min(text.len())].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let mut end = sel.end.max(sel.start).min(text.len());
-    if end > start && text.as_bytes().get(end - 1) == Some(&b'\n') && end > sel.start {
-        end -= 1;
-    }
-    let end = text[end..].find('\n').map(|i| i + end).unwrap_or(text.len());
-    let block = &text[start..end];
-    let lines: Vec<&str> = block.split('\n').collect();
-    let all_commented = lines.iter().filter(|l| !l.trim().is_empty()).all(|l| l.trim_start().starts_with('%'));
-    let new_lines: Vec<String> = lines
-        .iter()
-        .map(|l| {
-            if l.trim().is_empty() {
-                l.to_string()
-            } else if all_commented {
-                let indent = l.len() - l.trim_start().len();
-                let rest = &l[indent..];
-                let rest = rest.strip_prefix("% ").or_else(|| rest.strip_prefix('%')).unwrap_or(rest);
-                format!("{}{}", &l[..indent], rest)
-            } else {
-                format!("% {l}")
-            }
-        })
-        .collect();
-    let new_block = new_lines.join("\n");
-    let mut out = String::with_capacity(text.len() + lines.len() * 2);
-    out.push_str(&text[..start]);
-    out.push_str(&new_block);
-    out.push_str(&text[end..]);
-    (out, start..start + new_block.len())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -985,8 +952,8 @@ impl Editor {
             doc.snippet = None;
         }
 
-        // Comment toggling (⌘/) works on the selection.
-        let toggle = has_focus && crate::keymap::pressed(ui.ctx(), crate::keymap::Command::ToggleComment);
+        // Comment toggling (⌘/) and formatting (⌘B, ⌘I, …) work on the selection.
+        let sel_edit = if has_focus { SelectionEdit::pressed(ui.ctx(), latex) } else { None };
 
         // Completion popup state (computed from last frame's cursor).
         let ctx_info = if latex { completion_context(&doc.text, doc.cursor) } else { None };
@@ -1415,11 +1382,11 @@ impl Editor {
                     v.cursor_moved_by_user(&doc.text, doc.cursor);
                 }
             }
-            if toggle {
+            if let Some(edit) = sel_edit {
                 let (pi, si): (usize, usize) = (range.primary.index.into(), range.secondary.index.into());
                 let (a, b) = (pi.min(si), pi.max(si));
                 let (ba, bb) = (char_to_byte(&doc.text, a), char_to_byte(&doc.text, b));
-                let (t, new_range) = toggle_comment(&doc.text, ba..bb);
+                let (t, new_range) = edit.apply(&doc.text, ba..bb);
                 doc.text = t;
                 doc.dirty = true;
                 doc.last_edit = Some(Instant::now());
@@ -1867,22 +1834,6 @@ mod tests {
         assert_eq!(replace_all("aaa", "aa", "b", true), ("ba".into(), 1));
         assert_eq!(replace_all("abc", "", "x", true), ("abc".into(), 0));
         assert_eq!(replace_all("x", "x", "xx", true), ("xx".into(), 1), "no infinite loop");
-    }
-
-    #[test]
-    fn comment_toggling() {
-        let s = "a\n  b\n\nc";
-        let (t, r) = toggle_comment(s, 0..4);
-        assert_eq!(t, "% a\n%   b\n\nc");
-        assert_eq!(&t[r.clone()], "% a\n%   b");
-        let (back, _) = toggle_comment(&t, r);
-        assert_eq!(back, s);
-        // cursor without selection toggles the current line only
-        let (t, _) = toggle_comment("x\ny\nz", 2..2);
-        assert_eq!(t, "x\n% y\nz");
-        // indented comment is uncommented keeping indentation
-        let (t, _) = toggle_comment("  % hi", 0..0);
-        assert_eq!(t, "  hi");
     }
 
     #[test]
