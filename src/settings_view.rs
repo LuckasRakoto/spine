@@ -898,6 +898,10 @@ impl PrefsUi {
                     }
                 });
                 let from_env = saved.trim().is_empty();
+                // A key that can't work, said before anything is sent.
+                if let Some(problem) = cfg.ai.key_for(provider).and_then(|k| ai::key_problem(provider, &k)) {
+                    ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {problem}")).small().color(p.warning)).wrap());
+                }
                 ui.horizontal(|ui| {
                     let site = provider.keys_url().trim_start_matches("https://").split('/').next().unwrap_or("");
                     ui.hyperlink_to(format!("Create a free key at {site}"), provider.keys_url());
@@ -974,9 +978,7 @@ impl PrefsUi {
                 ui.weak("Add a key to see how many requests it has left.");
             }
             None => {}
-            Some(Err(e)) => {
-                ui.colored_label(p.error, e);
-            }
+            Some(Err(e)) => error_text(ui, e),
             Some(Ok(info)) => {
                 let money = |v: Option<f64>| format!("${:.2}", v.unwrap_or(0.0));
                 egui::Grid::new("ai-usage").num_columns(2).spacing([16.0, 6.0]).striped(true).show(ui, |ui| {
@@ -1035,6 +1037,20 @@ impl PrefsUi {
     }
 }
 
+/// An AI error: what happened, what to check, and the provider's own words.
+fn error_text(ui: &mut egui::Ui, e: &str) {
+    let p = theme::current(ui);
+    let (main, details) = e.split_once("\n\nDetails: ").map_or((e, None), |(m, d)| (m, Some(d)));
+    let mut lines = main.lines();
+    ui.add(egui::Label::new(egui::RichText::new(lines.next().unwrap_or("")).color(p.error)).wrap());
+    for l in lines.filter(|l| !l.trim().is_empty()) {
+        ui.add(egui::Label::new(egui::RichText::new(l).small()).wrap());
+    }
+    if let Some(d) = details {
+        ui.add(egui::Label::new(egui::RichText::new(format!("Details: {d}")).small().color(p.muted)).wrap());
+    }
+}
+
 impl PrefsUi {
     /// Groq doesn't report a key's usage to apps: fetch the models the key
     /// can use, and point to Groq's own page for the limits.
@@ -1059,6 +1075,14 @@ impl PrefsUi {
                 ui.spinner();
             }
         });
+        if let Some(e) = &self.ai.groq_error
+            && key.is_some()
+        {
+            error_text(ui, e);
+            ui.add_space(4.0);
+        } else if !self.ai.groq_models.is_empty() {
+            ui.label(egui::RichText::new(format!("The key works: it can use {} models.", self.ai.groq_models.len())).color(p.success));
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Groq doesn't tell apps what a key has used. See your limits and usage at");
             ui.hyperlink_to("console.groq.com", ai::GROQ_LIMITS_URL);

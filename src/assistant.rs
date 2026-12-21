@@ -7,6 +7,8 @@ use crate::job::Job;
 use crate::logparse::{Diagnostic, Severity};
 use serde_json::{Value, json};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -31,9 +33,10 @@ pub struct Message {
     pub model: Option<String>,
 }
 
-/// Sends a request and returns (answer, model): [`crate::ai::chat`], or a
-/// stand-in in tests.
-pub type Ask = fn(&crate::ai::Access, &Value) -> Result<(String, String), String>;
+/// Sends a request, passes each piece of the answer to the callback as it
+/// arrives (which returns false to stop), and returns (answer, model):
+/// [`crate::ai::chat`], or a stand-in in tests.
+pub type Ask = fn(&crate::ai::Access, &Value, &mut dyn FnMut(&str) -> bool) -> Result<(String, String), String>;
 
 pub struct Assistant {
     pub messages: Vec<Message>,
@@ -43,6 +46,12 @@ pub struct Assistant {
     /// Send the errors of the last compile with the question.
     pub attach_errors: bool,
     pub job: Option<Job<(String, String)>>,
+    /// The answer so far, as it streams in (thinking included).
+    streamed: Arc<Mutex<String>>,
+    /// Tells the request on its way to stop.
+    stop: Arc<AtomicBool>,
+    /// The model asked, for an answer stopped halfway.
+    asked_model: String,
     pub error: Option<String>,
     /// Put the keyboard in the question box on the next frame.
     pub focus_input: bool,
@@ -62,6 +71,9 @@ impl Default for Assistant {
             attach_text: true,
             attach_errors: true,
             job: None,
+            streamed: Arc::default(),
+            stop: Arc::default(),
+            asked_model: String::new(),
             error: None,
             focus_input: false,
             panel_drawn: false,
@@ -88,7 +100,33 @@ impl Assistant {
         let body = request(model, &self.messages);
         let ask = self.ask;
         log::info!("AI assistant: asking {model} on {} ({} messages)", access.provider.name(), self.messages.len());
-        self.job = Some(Job::spawn(ctx, move || ask(&access, &body)));
+        // Fresh ones, so a stopped request still running can't write into this one.
+        let streamed = Arc::new(Mutex::new(String::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.streamed = streamed.clone();
+        self.stop = stop.clone();
+        self.asked_model = model.to_string();
+        let repaint = ctx.clone();
+        self.job = Some(Job::spawn(ctx, move || {
+            let mut on_text = |piece: &str| {
+                if stop.load(Ordering::Relaxed) {
+                    return false;
+                }
+                streamed.lock().unwrap_or_else(|e| e.into_inner()).push_str(piece);
+                repaint.request_repaint();
+                true
+            };
+            ask(&access, &body, &mut on_text)
+        }));
+    }
+
+    /// The answer so far while it streams in, without the model's thinking.
+    pub fn streamed(&self) -> String {
+        if self.job.is_none() {
+            return String::new();
+        }
+        let raw = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
+        crate::ai::visible_answer(&raw).to_string()
     }
 
     /// Take the answer if it has arrived. True when a request finished.
@@ -102,15 +140,25 @@ impl Assistant {
         true
     }
 
-    /// Stop waiting for the answer (it is thrown away when it comes).
+    /// Stop the answer: what has arrived stays in the chat.
     pub fn cancel(&mut self) {
+        let so_far = self.streamed().trim().to_string();
+        self.stop_request();
+        if !so_far.is_empty() {
+            let model = format!("{}, stopped", self.asked_model);
+            self.messages.push(Message { role: Role::Assistant, text: so_far, attachments: Vec::new(), model: Some(model) });
+        }
+    }
+
+    fn stop_request(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         self.job = None;
     }
 
     /// Start a new conversation.
     pub fn clear(&mut self) {
         self.messages.clear();
-        self.job = None;
+        self.stop_request();
         self.error = None;
     }
 
@@ -362,6 +410,117 @@ fn tidy_line(line: &str) -> String {
     }
 }
 
+// ---------------------------------------------------------------- proposed changes
+
+/// A part of a word-by-word comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Same,
+    Removed,
+    Added,
+}
+
+/// A code block that rewrites a passage the student sent: what it changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proposal {
+    /// The passage as it was sent (what "Replace" looks for in the editor).
+    pub original: String,
+    pub diff: Vec<(Change, String)>,
+}
+
+/// Words, runs of spaces, and single other characters (so `\emph{x}` compares
+/// as `\`, `emph`, `{`, `x`, `}`).
+fn tokens(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let class = |c: char| if c.is_alphanumeric() || c == '\'' || c == '’' { 1 } else if c.is_whitespace() { 2 } else { 3 };
+    let mut prev: Option<u8> = None;
+    for (i, c) in s.char_indices() {
+        let k = class(c);
+        if prev.is_some_and(|p| p != k || k == 3) {
+            out.push(&s[start..i]);
+            start = i;
+        }
+        prev = Some(k);
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+/// Comparisons bigger than this (tokens × tokens, after the common start and
+/// end) are shown as a whole replacement.
+const MAX_DIFF_CELLS: usize = 2_000_000;
+
+/// How `new` differs from `old`, word by word (the longest common subsequence
+/// of their tokens); neighbouring parts of the same kind are merged.
+pub fn word_diff(old: &str, new: &str) -> Vec<(Change, String)> {
+    let (a, b) = (tokens(old), tokens(new));
+    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..].iter().rev().zip(b[prefix..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (ma, mb) = (&a[prefix..a.len() - suffix], &b[prefix..b.len() - suffix]);
+    let mut parts: Vec<(Change, &str)> = a[..prefix].iter().map(|t| (Change::Same, *t)).collect();
+    if ma.len() * mb.len() > MAX_DIFF_CELLS {
+        parts.extend(ma.iter().map(|t| (Change::Removed, *t)));
+        parts.extend(mb.iter().map(|t| (Change::Added, *t)));
+    } else {
+        // lcs[i][j]: common tokens of ma[i..] and mb[j..].
+        let w = mb.len() + 1;
+        let mut lcs = vec![0u32; (ma.len() + 1) * w];
+        for i in (0..ma.len()).rev() {
+            for j in (0..mb.len()).rev() {
+                lcs[i * w + j] = if ma[i] == mb[j] { lcs[(i + 1) * w + j + 1] + 1 } else { lcs[(i + 1) * w + j].max(lcs[i * w + j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < ma.len() || j < mb.len() {
+            if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
+                parts.push((Change::Same, ma[i]));
+                i += 1;
+                j += 1;
+            } else if i < ma.len() && (j == mb.len() || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+                // What goes, before what comes in its place.
+                parts.push((Change::Removed, ma[i]));
+                i += 1;
+            } else {
+                parts.push((Change::Added, mb[j]));
+                j += 1;
+            }
+        }
+    }
+    parts.extend(a[a.len() - suffix..].iter().map(|t| (Change::Same, *t)));
+    // Neighbouring parts of the same kind are joined.
+    let mut merged: Vec<(Change, String)> = Vec::new();
+    for (k, t) in parts {
+        match merged.last_mut() {
+            Some((last, text)) if *last == k => text.push_str(t),
+            _ => merged.push((k, t.to_string())),
+        }
+    }
+    merged
+}
+
+/// The passage among `attachments` that `code` rewrites, compared word by
+/// word; `None` when the code is something else (new LaTeX, an example) or
+/// changes nothing. Cut passages (ending in "…") aren't compared.
+pub fn proposal(attachments: &[Attachment], code: &str) -> Option<Proposal> {
+    let words = |s: &str| tokens(s).iter().filter(|t| !t.trim().is_empty()).count();
+    attachments
+        .iter()
+        .filter(|a| !a.text.ends_with('…') && !a.text.trim().is_empty() && a.text.trim() != code.trim())
+        .filter_map(|a| {
+            let original = a.text.trim_end_matches('\n');
+            let diff = word_diff(original, code);
+            let same: usize = diff.iter().filter(|(k, _)| *k == Change::Same).map(|(_, t)| words(t)).sum();
+            // Mostly the same words: a rewrite of this passage.
+            let score = same as f32 / words(original).max(words(code)).max(1) as f32;
+            (score >= 0.5).then(|| (score, Proposal { original: original.to_string(), diff }))
+        })
+        .max_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, p)| p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +627,50 @@ mod tests {
         let a = errors_attachment(&[d(Severity::Error, Some("./ch/intro.tex"), Some(4), "Undefined control sequence."), d(Severity::Warning, None, None, "w")]).unwrap();
         assert_eq!(a.label, "the error of the last compile");
         assert_eq!(a.text, "./ch/intro.tex:4: Undefined control sequence.");
+    }
+
+    #[test]
+    fn rewrites_are_compared_word_by_word() {
+        use Change::*;
+        assert_eq!(
+            word_diff("Their are two result.", "There are two results."),
+            vec![(Removed, "Their".into()), (Added, "There".into()), (Same, " are two ".into()), (Removed, "result".into()), (Added, "results".into()), (Same, ".".into())]
+        );
+        assert_eq!(word_diff("same", "same"), vec![(Same, "same".into())]);
+        assert_eq!(word_diff("", "new"), vec![(Added, "new".into())]);
+        assert_eq!(word_diff("\\emph{a}", "\\textbf{a}"), vec![(Same, "\\".into()), (Removed, "emph".into()), (Added, "textbf".into()), (Same, "{a}".into())]);
+
+        let sent = [att("the error of the last compile", "Undefined control sequence."), att("a.tex, line 2 (selected)", "Their are two results.\n")];
+        let p = proposal(&sent, "There are two results.").unwrap();
+        assert_eq!(p.original, "Their are two results.", "compared with the passage it rewrites");
+        assert!(p.diff.contains(&(Added, "There".into())));
+        assert!(proposal(&sent, "\\begin{figure}\n\\centering\n\\end{figure}").is_none(), "new code isn't a rewrite");
+        assert!(proposal(&sent, "Their are two results.").is_none(), "nothing changed");
+        assert!(proposal(&[att("a.tex (first 24,000 of 30,000 characters)", "Their are two results…")], "There are two results.").is_none(), "cut passages aren't compared");
+    }
+
+    #[test]
+    fn stopping_keeps_what_has_arrived() {
+        fn slow(_: &crate::ai::Access, _: &Value, on_text: &mut dyn FnMut(&str) -> bool) -> Result<(String, String), String> {
+            on_text("<think>hmm</think>Half an ");
+            on_text("answer");
+            while on_text("") {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err("Stopped.".into())
+        }
+        let ctx = egui::Context::default();
+        let mut ai = Assistant { ask: slow, ..Default::default() };
+        let access = crate::ai::Access { provider: crate::ai::Provider::OpenRouter, key: "sk-or-v1-x".into(), from_env: false };
+        ai.send(&ctx, access, "m", "Hi", Vec::new());
+        let start = std::time::Instant::now();
+        while ai.streamed() != "Half an answer" && start.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(ai.streamed(), "Half an answer", "shown as it comes, without the thinking");
+        ai.cancel();
+        assert!(!ai.busy());
+        assert_eq!(ai.messages.last().map(|m| (m.text.as_str(), m.model.as_deref())), Some(("Half an answer", Some("m, stopped"))));
     }
 
     #[test]

@@ -78,6 +78,14 @@ impl Provider {
         }
     }
 
+    /// What every key of the provider starts with.
+    pub fn key_prefix(self) -> &'static str {
+        match self {
+            Provider::OpenRouter => "sk-or-",
+            Provider::Groq => "gsk_",
+        }
+    }
+
     pub fn default_model(self) -> &'static str {
         match self {
             Provider::OpenRouter => DEFAULT_MODEL,
@@ -116,6 +124,8 @@ impl Default for AiSettings {
 pub struct Access {
     pub provider: Provider,
     pub key: String,
+    /// The key came from the environment variable, not Settings > AI.
+    pub from_env: bool,
 }
 
 impl AiSettings {
@@ -137,7 +147,12 @@ impl AiSettings {
     }
 
     pub fn access(&self) -> Option<Access> {
-        self.key().map(|key| Access { provider: self.provider, key })
+        let saved = match self.provider {
+            Provider::OpenRouter => self.api_key.trim(),
+            Provider::Groq => self.groq_key.trim(),
+        };
+        let from_env = saved.is_empty();
+        self.key().map(|key| Access { provider: self.provider, key, from_env })
     }
 
     /// The chosen provider's model.
@@ -167,8 +182,105 @@ fn agent(timeout_secs: u64) -> ureq::Agent {
 fn network_error(provider: Provider) -> impl Fn(ureq::Error) -> String {
     move |e| {
         log::warn!("{} request failed: {e}", provider.name());
-        format!("Couldn't reach {}. Check the internet connection. ({e})", provider.name())
+        network_message(provider, &e)
     }
+}
+
+/// What went wrong before the provider could answer, in plain words.
+fn network_message(provider: Provider, e: &ureq::Error) -> String {
+    let name = provider.name();
+    let host = provider.api().trim_start_matches("https://").split('/').next().unwrap_or("");
+    let text = e.to_string();
+    let lower = text.to_lowercase();
+    let plain = match e {
+        ureq::Error::Timeout(_) => format!("{name} took too long to answer. Try again, or pick a faster model in Settings > AI."),
+        ureq::Error::HostNotFound => format!("Couldn't find {host}. Check the internet connection (or a VPN, proxy or firewall that may block it)."),
+        ureq::Error::Http(_) => "The API key has characters that can't be sent (a space, a line break or a symbol copied by mistake). Paste the key again in Settings > AI.".to_string(),
+        _ if lower.contains("tls") || lower.contains("certificate") => {
+            format!("The secure connection to {name} failed. A proxy, VPN or antivirus may be intercepting it, or the computer's clock may be wrong.")
+        }
+        _ => format!("Couldn't reach {name}. Check the internet connection."),
+    };
+    format!("{plain}\n\nDetails: {text}")
+}
+
+/// Why `key` may not work with `provider`, judged from how it looks.
+pub fn key_problem(provider: Provider, key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let name = provider.name();
+    let hint = provider.key_hint();
+    if key.starts_with(['"', '\'', '“', '”']) || key.ends_with(['"', '\'', '“', '”']) {
+        return Some("Leave out the quotes around the key: paste just the key.".into());
+    }
+    if key.to_lowercase().starts_with("bearer ") {
+        return Some("Leave out “Bearer”: paste just the key.".into());
+    }
+    if key.chars().any(|c| !c.is_ascii_graphic()) {
+        return Some(format!("The key has spaces, line breaks or characters that aren't part of a key. Copy it again from {name} and paste it as is."));
+    }
+    let other = match provider {
+        Provider::OpenRouter => Provider::Groq,
+        Provider::Groq => Provider::OpenRouter,
+    };
+    let looks_like = |p: Provider| key.starts_with(p.key_prefix());
+    if looks_like(other) {
+        return Some(format!(
+            "This looks like a key from {} ({}), but {name} is chosen. Choose {} as the provider, or paste a key from {name} ({hint}).",
+            other.name(),
+            other.key_hint(),
+            other.name()
+        ));
+    }
+    if !looks_like(provider) {
+        return Some(format!("{name} keys start with {}, and this one doesn't. Keys from other services (OpenAI, Anthropic, Google…) don't work here.", provider.key_prefix()));
+    }
+    None
+}
+
+/// What to check about the key when the provider refused it.
+fn key_hints(access: &Access) -> Vec<String> {
+    let provider = access.provider;
+    let mut hints = Vec::new();
+    if let Some(p) = key_problem(provider, &access.key) {
+        hints.push(p);
+    }
+    if access.from_env {
+        hints.push(format!(
+            "The key comes from the environment variable {}, because the key box in Settings > AI is empty. That variable may hold an old key: paste a key in Settings > AI to use it instead.",
+            provider.key_env()
+        ));
+    }
+    let site = provider.keys_url().trim_start_matches("https://");
+    hints.push(format!("Check at {site} that the key still exists: a deleted or regenerated key stops working at once."));
+    hints
+}
+
+/// `err`, with what to check about the key when the provider refused it.
+fn with_key_hints(access: &Access, status: u16, err: String) -> String {
+    if status != 401 {
+        return err;
+    }
+    let hints: String = key_hints(access).iter().map(|h| format!("\n• {h}")).collect();
+    match err.split_once("\n\n") {
+        Some((head, details)) => format!("{head}{hints}\n\n{details}"),
+        None => format!("{err}{hints}"),
+    }
+}
+
+/// Refuse a key that can't go in a request header, before sending it.
+fn check_sendable(access: &Access) -> Result<(), String> {
+    if access.key.chars().all(|c| c.is_ascii_graphic()) {
+        return Ok(());
+    }
+    let name = access.provider.name();
+    let place = if access.from_env { format!("the environment variable {}", access.provider.key_env()) } else { "Settings > AI".to_string() };
+    Err(format!(
+        "The {name} API key can't be sent: it has spaces, line breaks or characters that aren't part of a key (in {place}).\n• Copy the key again from {} and paste it as is.",
+        access.provider.keys_url().trim_start_matches("https://")
+    ))
 }
 
 /// The JSON of a reply, or the provider's error in plain words.
@@ -182,13 +294,11 @@ fn read_reply(provider: Provider, mut resp: ureq::http::Response<ureq::Body>) ->
 fn parse_reply(provider: Provider, status: u16, body: &str) -> Result<Value, String> {
     let name = provider.name();
     let Ok(v) = serde_json::from_str::<Value>(body) else {
-        return Err(if status >= 400 { format!("{name} answered with error {status}.") } else { format!("{name} sent a reply Spine couldn't read.") });
+        return Err(if status >= 400 { explain_error(provider, status, "") } else { format!("{name} sent a reply Spine couldn't read.") });
     };
     // Errors can also come with status 200, when the model's provider fails.
     if let Some(err) = v.get("error") {
-        let code = err.get("code").and_then(Value::as_u64).map(|c| c as u16).unwrap_or(status);
-        let message = err.get("message").and_then(Value::as_str).unwrap_or("").trim();
-        return Err(explain_error(provider, code, message));
+        return Err(error_of(provider, status, err));
     }
     if status >= 400 {
         return Err(explain_error(provider, status, ""));
@@ -196,13 +306,33 @@ fn parse_reply(provider: Provider, status: u16, body: &str) -> Result<Value, Str
     Ok(v)
 }
 
+/// The provider's `error` object, explained.
+fn error_of(provider: Provider, status: u16, err: &Value) -> String {
+    let code = err.get("code").and_then(Value::as_u64).map(|c| c as u16).unwrap_or(status);
+    let mut message = err.get("message").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    // OpenRouter passes on what the model's own provider said.
+    let upstream = err.pointer("/metadata/provider_name").and_then(Value::as_str);
+    if let Some(raw) = err.pointer("/metadata/raw").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty() && *r != message) {
+        let raw: String = raw.chars().take(300).collect();
+        message = match upstream {
+            Some(p) => format!("{message} ({p}: {raw})"),
+            None => format!("{message} ({raw})"),
+        };
+    }
+    explain_error(provider, code, &message)
+}
+
+/// What an error means and what to do, then what the provider said exactly
+/// (after a blank line, as "Details: …").
 fn explain_error(provider: Provider, code: u16, message: &str) -> String {
     let name = provider.name();
     let plain = match (provider, code) {
+        (_, 400) => format!("{name} couldn't use the request. The model name in Settings > AI may be wrong, or the model may not take this kind of question."),
         (_, 401) => format!("{name} didn't accept the API key. Check it in Settings > AI."),
         (Provider::OpenRouter, 402) => "The OpenRouter account is out of credits. Free models (ending in :free) still work while the balance isn't negative.".to_string(),
         (Provider::OpenRouter, 403) => "OpenRouter refused the request (a spending limit or the model's moderation).".to_string(),
         (Provider::Groq, 403) => "Groq refused the request (the key's permissions or the organization's settings).".to_string(),
+        (Provider::OpenRouter, 404) => "OpenRouter has no model by that name (any more), or none that can answer right now. Pick another one in Settings > AI.".to_string(),
         (Provider::Groq, 404) => "Groq doesn't have this model (any more). Pick another one in Settings > AI.".to_string(),
         (_, 408) => "The model took too long to answer. Try again later.".to_string(),
         (Provider::Groq, 413) => "That's too much text for this model on Groq's plan. Send less (select a shorter passage) or pick another model.".to_string(),
@@ -211,9 +341,11 @@ fn explain_error(provider: Provider, code: u16, message: &str) -> String {
         ),
         (Provider::Groq, 429) => "Rate limit reached. Groq limits requests and tokens a minute and a day for each model, lower on the free plan (see console.groq.com/settings/limits). Try again later, or pick another model.".to_string(),
         (_, 498 | 502 | 503) => "The model is unavailable right now. Try again later or pick another model in Settings > AI.".to_string(),
+        (_, 500..=599) => format!("{name} had a problem on its side (error {code}). Try again in a moment."),
         _ => format!("{name} answered with error {code}."),
     };
-    if message.is_empty() { plain } else { format!("{plain}\n{message}") }
+    let said = if message.is_empty() { String::new() } else { format!(": “{message}”") };
+    format!("{plain}\n\nDetails: {name} answered with error {code}{said}")
 }
 
 /// A request written for OpenRouter, adjusted to `provider`'s API.
@@ -240,14 +372,20 @@ fn adapt_request(provider: Provider, mut body: Value) -> Value {
 
 /// Post a chat request and return the reply's JSON.
 fn post_chat(access: &Access, body: Value, timeout_secs: u64) -> Result<Value, String> {
+    let resp = send_chat(access, body, timeout_secs)?;
+    let status = resp.status().as_u16();
+    read_reply(access.provider, resp).map_err(|e| with_key_hints(access, status, e))
+}
+
+fn send_chat(access: &Access, body: Value, timeout_secs: u64) -> Result<ureq::http::Response<ureq::Body>, String> {
+    check_sendable(access)?;
     let provider = access.provider;
     let body = adapt_request(provider, body);
-    let resp = agent(timeout_secs)
+    agent(timeout_secs)
         .post(format!("{}/chat/completions", provider.api()))
         .header("Authorization", format!("Bearer {}", access.key))
         .send_json(&body)
-        .map_err(network_error(provider))?;
-    read_reply(provider, resp)
+        .map_err(network_error(provider))
 }
 
 /// The answer without the reasoning some models put before it in `<think>` tags.
@@ -256,6 +394,15 @@ fn without_thinking(s: &str) -> &str {
         Some(i) => &s[i + "</think>".len()..],
         None => s,
     }
+}
+
+/// What to show of an answer still arriving: nothing while the model is
+/// still thinking aloud in `<think>` tags.
+pub fn visible_answer(raw: &str) -> &str {
+    if !raw.contains("</think>") && raw.trim_start().starts_with("<think>") {
+        return "";
+    }
+    without_thinking(raw).trim_start()
 }
 
 // ---------------------------------------------------------------- key & limits
@@ -299,8 +446,11 @@ impl KeyInfo {
 pub fn fetch_key_info(key: &str) -> Result<KeyInfo, String> {
     log::info!("checking the OpenRouter key");
     let or = Provider::OpenRouter;
+    let access = Access { provider: or, key: key.to_string(), from_env: false };
+    check_sendable(&access)?;
     let resp = agent(20).get(format!("{API}/key")).header("Authorization", format!("Bearer {key}")).call().map_err(network_error(or))?;
-    let v = read_reply(or, resp)?;
+    let status = resp.status().as_u16();
+    let v = read_reply(or, resp).map_err(|e| with_key_hints(&access, status, e))?;
     parse_key_info(&v)
 }
 
@@ -320,8 +470,11 @@ pub fn fetch_free_models() -> Result<Vec<String>, String> {
 pub fn fetch_groq_models(key: &str) -> Result<Vec<String>, String> {
     log::info!("fetching the list of Groq models");
     let groq = Provider::Groq;
+    let access = Access { provider: groq, key: key.to_string(), from_env: false };
+    check_sendable(&access)?;
     let resp = agent(20).get(format!("{GROQ_API}/models")).header("Authorization", format!("Bearer {key}")).call().map_err(network_error(groq))?;
-    Ok(groq_models(&read_reply(groq, resp)?))
+    let status = resp.status().as_u16();
+    Ok(groq_models(&read_reply(groq, resp).map_err(|e| with_key_hints(&access, status, e))?))
 }
 
 fn groq_models(v: &Value) -> Vec<String> {
@@ -439,15 +592,20 @@ fn parse_chat(v: &Value, asked: &str, clean: fn(&str) -> String) -> Result<(Stri
     let content = choice.pointer("/message/content").and_then(Value::as_str).unwrap_or("");
     let text = clean(without_thinking(content));
     if text.is_empty() {
-        let why = match choice.get("finish_reason").and_then(Value::as_str) {
-            Some("length") => "The model used up its room before answering. Try again, or pick another model in Settings > AI.",
-            Some("content_filter") => "The model's provider refused to answer.",
-            _ => "The model sent an empty answer. Try again, or pick another model in Settings > AI.",
-        };
-        return Err(why.into());
+        return Err(empty_answer(choice.get("finish_reason").and_then(Value::as_str)));
     }
     let model = v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(asked);
     Ok((text, model.to_string()))
+}
+
+/// Why an answer came back empty, from the reason the model stopped.
+fn empty_answer(finish_reason: Option<&str>) -> String {
+    match finish_reason {
+        Some("length") => "The model used up its room before answering. Try again, or pick another model in Settings > AI.",
+        Some("content_filter") => "The model's provider refused to answer.",
+        _ => "The model sent an empty answer. Try again, or pick another model in Settings > AI.",
+    }
+    .into()
 }
 
 /// Remove Markdown a model may add anyway, and blank lines.
@@ -473,13 +631,71 @@ pub fn write_overview(access: &Access, model: &str, meta: &PaperMeta, pdf: &Path
 
 /// Send a chat request (`body`, as the assistant builds it) and return the
 /// answer, with its line breaks and code blocks, and the model that wrote it.
-pub fn chat(access: &Access, body: &Value) -> Result<(String, String), String> {
+/// The answer is streamed: `on_text` gets each new piece as it arrives
+/// (thinking included) and returns false to stop.
+pub fn chat(access: &Access, body: &Value, on_text: &mut dyn FnMut(&str) -> bool) -> Result<(String, String), String> {
     let asked = body.get("model").and_then(Value::as_str).unwrap_or(access.provider.default_model()).to_string();
     let start = std::time::Instant::now();
-    let reply = post_chat(access, body.clone(), 120)?;
-    let (text, used) = parse_chat(&reply, &asked, |s| s.trim().to_string())?;
+    let mut body = body.clone();
+    body["stream"] = json!(true);
+    let resp = send_chat(access, body, 180)?;
+    let status = resp.status().as_u16();
+    let streamed = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.contains("event-stream"));
+    let (text, used) = if status >= 400 || !streamed {
+        // An error, or a provider that answered all at once.
+        let reply = read_reply(access.provider, resp).map_err(|e| with_key_hints(access, status, e))?;
+        let (text, used) = parse_chat(&reply, &asked, |s| s.trim().to_string())?;
+        on_text(&text);
+        (text, used)
+    } else {
+        let reader = std::io::BufReader::new(resp.into_body().into_reader());
+        read_stream(access.provider, reader, &asked, on_text)?
+    };
     log::info!("AI assistant: answer from {used} on {} in {:.1}s", access.provider.name(), start.elapsed().as_secs_f32());
     Ok((text, used))
+}
+
+/// Read a streamed answer (server-sent events, as OpenAI's API sends them).
+fn read_stream(provider: Provider, reader: impl std::io::BufRead, asked: &str, on_text: &mut dyn FnMut(&str) -> bool) -> Result<(String, String), String> {
+    let mut raw = String::new();
+    let mut model: Option<String> = None;
+    let mut finish: Option<String> = None;
+    for line in reader.lines() {
+        let line = line.map_err(|e| {
+            log::warn!("{} stream broke off: {e}", provider.name());
+            format!("The answer stopped coming before it was finished. Check the internet connection and try again.\n\nDetails: {e}")
+        })?;
+        // Comments (": OPENROUTER PROCESSING") keep the connection open.
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+        if data == "[DONE]" {
+            break;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+        // An error after the answer started (the model's provider failed).
+        if let Some(err) = v.get("error") {
+            return Err(error_of(provider, 200, err));
+        }
+        if model.is_none() {
+            model = v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string);
+        }
+        let choice = v.pointer("/choices/0");
+        if let Some(delta) = choice.and_then(|c| c.pointer("/delta/content")).and_then(Value::as_str)
+            && !delta.is_empty()
+        {
+            raw.push_str(delta);
+            if !on_text(delta) {
+                return Err("Stopped.".into());
+            }
+        }
+        if let Some(f) = choice.and_then(|c| c.get("finish_reason")).and_then(Value::as_str) {
+            finish = Some(f.to_string());
+        }
+    }
+    let text = without_thinking(&raw).trim().to_string();
+    if text.is_empty() {
+        return Err(empty_answer(finish.as_deref()));
+    }
+    Ok((text, model.unwrap_or_else(|| asked.to_string())))
 }
 
 /// Tidy extracted text and keep it to `max` characters: the reference list
@@ -642,6 +858,8 @@ pub struct AiUi {
     pub groq_models: Vec<String>,
     pub groq_models_job: Option<Job<Vec<String>>>,
     pub groq_checked_key: Option<String>,
+    /// Why the Groq key couldn't list the models (a refused key, often).
+    pub groq_error: Option<String>,
 }
 
 impl AiUi {
@@ -674,6 +892,7 @@ impl AiUi {
             self.models_job = None;
         }
         if let Some(r) = self.groq_models_job.as_ref().and_then(Job::poll) {
+            self.groq_error = r.as_ref().err().cloned();
             self.groq_models = r.unwrap_or_default();
             self.groq_models_job = None;
         }
@@ -704,7 +923,7 @@ mod tests {
         assert_eq!((old.key().as_deref(), old.model()), (Some("sk-or-v1-abc"), "z-ai/glm-5.3:free"));
         let mut s = AiSettings { groq_key: "gsk_123".into(), ..old };
         s.provider = Provider::Groq;
-        assert_eq!(s.access(), Some(Access { provider: Provider::Groq, key: "gsk_123".into() }));
+        assert_eq!(s.access(), Some(Access { provider: Provider::Groq, key: "gsk_123".into(), from_env: false }));
         assert_eq!(s.model(), GROQ_DEFAULT_MODEL);
         assert_eq!(s.key_for(Provider::OpenRouter).as_deref(), Some("sk-or-v1-abc"), "switching loses nothing");
         assert_eq!(serde_json::to_value(&s).unwrap()["provider"], "groq");
@@ -732,7 +951,7 @@ mod tests {
         assert!(e.starts_with("Groq didn't accept the API key") && e.contains("Invalid API Key"), "status code without an error code: {e}");
         assert!(parse_reply(g, 429, r#"{"error":{"message":"Rate limit reached"}}"#).unwrap_err().contains("console.groq.com/settings/limits"));
         assert!(parse_reply(g, 413, "{}").unwrap_err().contains("too much text"));
-        assert!(parse_reply(g, 500, "<html>").unwrap_err().starts_with("Groq answered with error 500"));
+        assert!(parse_reply(g, 500, "<html>").unwrap_err().starts_with("Groq had a problem on its side (error 500)"));
         let v = json!({"object": "list", "data": [
             {"id": "openai/gpt-oss-120b", "active": true}, {"id": "whisper-large-v3"}, {"id": "llama-3.3-70b-versatile"},
             {"id": "meta-llama/llama-prompt-guard-2-86m"}, {"id": "old-model", "active": false}, {"id": "canopylabs/orpheus-v1-english"}]});
@@ -766,6 +985,57 @@ mod tests {
         assert!(limited.contains("20 requests a minute") && limited.contains("Rate limit exceeded"));
         assert!(parse_reply(or, 200, r#"{"error":{"code":502,"message":"Provider down"}}"#).is_err(), "errors inside a 200 reply");
         assert!(parse_reply(or, 500, "<html>").unwrap_err().contains("500"));
+    }
+
+    #[test]
+    fn keys_that_cannot_work_are_explained() {
+        let (or, g) = (Provider::OpenRouter, Provider::Groq);
+        assert_eq!(key_problem(or, "sk-or-v1-abc"), None);
+        assert_eq!(key_problem(g, " gsk_abc\n"), None, "spaces around are trimmed");
+        assert!(key_problem(or, "gsk_abc").unwrap().starts_with("This looks like a key from Groq"));
+        assert!(key_problem(g, "sk-or-v1-abc").unwrap().contains("key from OpenRouter"));
+        assert!(key_problem(or, "sk-proj-abc").unwrap().contains("start with sk-or-"));
+        assert!(key_problem(or, "\"sk-or-v1-abc\"").unwrap().contains("quotes"));
+        assert!(key_problem(or, "Bearer sk-or-v1-abc").unwrap().contains("Bearer"));
+        assert!(key_problem(or, "sk-or-v1-a bc").unwrap().contains("spaces"));
+        assert!(key_problem(or, "sk-or-v1-…").unwrap().contains("characters"), "the hint pasted as a key");
+
+        // Refused: what to check, then what the provider said.
+        let access = Access { provider: or, key: "gsk_abc".into(), from_env: true };
+        let e = with_key_hints(&access, 401, parse_reply(or, 401, r#"{"error":{"code":401,"message":"User not found."}}"#).unwrap_err());
+        let (main, details) = e.split_once("\n\nDetails: ").unwrap();
+        assert!(main.starts_with("OpenRouter didn't accept the API key"));
+        assert!(main.contains("key from Groq") && main.contains("OPENROUTER_API_KEY") && main.contains("openrouter.ai/settings/keys"), "{main}");
+        assert_eq!(details, "OpenRouter answered with error 401: “User not found.”");
+        assert_eq!(with_key_hints(&access, 429, "x".into()), "x", "only for a refused key");
+        // A key that can't go in a header isn't sent (it used to look like a network error).
+        let bad = Access { provider: g, key: "gsk_ab\u{2026}".into(), from_env: false };
+        assert!(check_sendable(&bad).unwrap_err().contains("can't be sent"));
+        // What the model's own provider said comes along.
+        let up = parse_reply(or, 200, r#"{"error":{"code":502,"message":"Provider returned error","metadata":{"provider_name":"Chutes","raw":"overloaded"}}}"#).unwrap_err();
+        assert!(up.ends_with("“Provider returned error (Chutes: overloaded)”"), "{up}");
+        assert!(network_message(or, &ureq::Error::HostNotFound).starts_with("Couldn't find openrouter.ai"));
+    }
+
+    #[test]
+    fn streamed_answers_arrive_piece_by_piece() {
+        let sse = ": OPENROUTER PROCESSING\n\ndata: {\"model\":\"m:free\",\"choices\":[{\"delta\":{\"content\":\"<think>hm</think>Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n";
+        let mut seen = Vec::new();
+        let r = read_stream(Provider::OpenRouter, sse.as_bytes(), "asked", &mut |p| {
+            seen.push(p.to_string());
+            true
+        });
+        assert_eq!(r.unwrap(), ("Hello.".to_string(), "m:free".to_string()));
+        assert_eq!(seen, vec!["<think>hm</think>Hel", "lo."]);
+        assert_eq!(visible_answer("<think>still thinking"), "");
+        assert_eq!(visible_answer("<think>hm</think>\nHel"), "Hel");
+        // An error after the answer started.
+        let broken = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\ndata: {\"error\":{\"code\":502,\"message\":\"Upstream down\"}}\n";
+        assert!(read_stream(Provider::OpenRouter, broken.as_bytes(), "a", &mut |_| true).unwrap_err().contains("Upstream down"));
+        let cut = "data: {\"choices\":[{\"delta\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}\n";
+        assert!(read_stream(Provider::Groq, cut.as_bytes(), "a", &mut |_| true).unwrap_err().contains("used up its room"));
+        let stopped = read_stream(Provider::Groq, sse.as_bytes(), "a", &mut |_| false);
+        assert_eq!(stopped.unwrap_err(), "Stopped.");
     }
 
     #[test]

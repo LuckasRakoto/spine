@@ -2,7 +2,8 @@
 //! grammar (see [`crate::assistant`]).
 
 use crate::app::{View, WsState};
-use crate::assistant::{Piece, Role};
+use crate::assistant::{Change, Piece, Proposal, Role};
+use std::sync::Arc;
 use egui::{Key, Modifiers};
 
 /// Questions to start from, shown in an empty chat.
@@ -17,6 +18,8 @@ const EXAMPLES: &[&str] = &[
 enum Action {
     Send,
     Insert(String),
+    /// Put the code in place of the passage it rewrites: (passage, code).
+    Apply(String, String),
     Copy(String),
     Example(&'static str),
     Retry,
@@ -239,10 +242,13 @@ impl WsState {
                             }
                         }
                     }
-                    for m in &self.assistant.messages {
+                    // The passages sent with the question an answer replies to.
+                    let mut asked: &[crate::assistant::Attachment] = &[];
+                    for (mi, m) in self.assistant.messages.iter().enumerate() {
                         ui.add_space(6.0);
                         match m.role {
                             Role::User => {
+                                asked = &m.attachments;
                                 egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.label(&m.text);
@@ -253,12 +259,15 @@ impl WsState {
                             }
                             Role::Assistant => {
                                 ui.weak(egui::RichText::new(format!("Chatbot · {}", m.model.as_deref().unwrap_or(""))).small());
-                                for piece in crate::assistant::pieces(&m.text) {
+                                for (pi, piece) in crate::assistant::pieces(&m.text).into_iter().enumerate() {
                                     match piece {
                                         Piece::Text(t) => {
                                             ui.label(t);
                                         }
-                                        Piece::Code(code) => code_block(ui, code, &mut action),
+                                        Piece::Code(code) => match cached_proposal(ui, asked, &code) {
+                                            Some(p) => proposal_block(ui, (mi, pi), &p, code, &mut action),
+                                            None => code_block(ui, code, &mut action),
+                                        },
                                     }
                                 }
                                 if ui.small_button("Copy answer").clicked() {
@@ -269,20 +278,30 @@ impl WsState {
                     }
                     if self.assistant.busy() {
                         ui.add_space(6.0);
+                        // The answer as it arrives, word by word.
+                        let so_far = self.assistant.streamed();
+                        if !so_far.is_empty() {
+                            ui.weak(egui::RichText::new(format!("Chatbot · {model}")).small());
+                            for piece in crate::assistant::pieces(&so_far) {
+                                match piece {
+                                    Piece::Text(t) => {
+                                        ui.label(t);
+                                    }
+                                    Piece::Code(code) => code_text(ui, &code),
+                                }
+                            }
+                        }
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.weak("Thinking…");
-                            if ui.small_button("Cancel").clicked() {
+                            ui.weak(if so_far.is_empty() { "Thinking…" } else { "Writing…" });
+                            if ui.small_button("Stop").on_hover_text("Stop the answer here: what has arrived stays").clicked() {
                                 action = Some(Action::Cancel);
                             }
                         });
                     }
                     if let Some(e) = &self.assistant.error {
                         ui.add_space(6.0);
-                        ui.colored_label(ui.visuals().error_fg_color, e);
-                        if ui.button("Try again").clicked() {
-                            action = Some(Action::Retry);
-                        }
+                        error_box(ui, e, &mut action);
                     }
                 });
             });
@@ -310,6 +329,16 @@ impl WsState {
                     self.toasts.info("Open a file to insert into.");
                 }
             }
+            Some(Action::Apply(original, code)) => {
+                if self.editor.replace_passage(&original, &code) {
+                    self.request_scan();
+                } else if self.editor.replace_selection(&code) {
+                    self.toasts.info("The passage changed since you asked, so the text went in place of the selection.");
+                    self.request_scan();
+                } else {
+                    self.toasts.info("Open the file to change it.");
+                }
+            }
             Some(Action::Copy(text)) => {
                 ui.ctx().copy_text(text);
                 self.toasts.info("Copied.");
@@ -334,6 +363,115 @@ impl WsState {
             }
         }
     }
+}
+
+/// A code block still arriving: just the text.
+fn code_text(ui: &mut egui::Ui, code: &str) {
+    egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(egui::RichText::new(code).monospace()).wrap());
+    });
+}
+
+/// How `code` rewrites one of the passages `asked` about, worked out once.
+fn cached_proposal(ui: &egui::Ui, asked: &[crate::assistant::Attachment], code: &str) -> Option<Arc<Proposal>> {
+    let id = egui::Id::unique(("assistant-proposal", asked.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), code));
+    if let Some(cached) = ui.data(|d| d.get_temp::<Option<Arc<Proposal>>>(id)) {
+        return cached;
+    }
+    let p = crate::assistant::proposal(asked, code).map(Arc::new);
+    ui.data_mut(|d| d.insert_temp(id, p.clone()));
+    p
+}
+
+/// A code block that rewrites a passage the student sent: the changes
+/// (removed words struck out, added ones highlighted) or the result, and
+/// Apply, which puts it in place of that passage in the editor.
+fn proposal_block(ui: &mut egui::Ui, at: (usize, usize), p: &Proposal, code: String, action: &mut Option<Action>) {
+    let pal = crate::theme::current(ui);
+    let show_id = ui.scope_id().with(("assistant-show-changes", at));
+    let mut show_changes = ui.data(|d| d.get_temp::<bool>(show_id)).unwrap_or(true);
+    egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.weak(egui::RichText::new("Proposed change").small());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.selectable_value(&mut show_changes, false, egui::RichText::new("Result").small()).on_hover_text("The text as it will be");
+                ui.selectable_value(&mut show_changes, true, egui::RichText::new("Changes").small()).on_hover_text("What changes in the passage you sent");
+            });
+        });
+        if show_changes {
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            let mut job = egui::text::LayoutJob::default();
+            for (kind, text) in &p.diff {
+                let format = match kind {
+                    Change::Same => egui::TextFormat::simple(font.clone(), ui.visuals().text_color()),
+                    Change::Removed => egui::TextFormat {
+                        font_id: font.clone(),
+                        color: pal.error,
+                        background: pal.error.gamma_multiply(0.18),
+                        strikethrough: egui::Stroke::new(1.0, pal.error),
+                        ..Default::default()
+                    },
+                    Change::Added => egui::TextFormat { font_id: font.clone(), color: pal.success, background: pal.success.gamma_multiply(0.18), ..Default::default() },
+                };
+                job.append(text, 0.0, format);
+            }
+            job.wrap.max_width = ui.available_width();
+            ui.add(egui::Label::new(job).wrap());
+        } else {
+            ui.add(egui::Label::new(egui::RichText::new(&code).monospace()).wrap());
+        }
+        ui.horizontal(|ui| {
+            if ui.small_button("Apply change").on_hover_text("Put this in place of the passage you sent, in the open file").clicked() {
+                *action = Some(Action::Apply(p.original.clone(), code.clone()));
+            }
+            if ui.small_button("Copy").clicked() {
+                *action = Some(Action::Copy(code.clone()));
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(show_id, show_changes));
+}
+
+/// An error, said plainly: what happened (first line), what to check (the
+/// lines after it), and what the provider said exactly ("Details: …").
+fn error_box(ui: &mut egui::Ui, error: &str, action: &mut Option<Action>) {
+    let pal = crate::theme::current(ui);
+    let (main, details) = match error.split_once("\n\nDetails: ") {
+        Some((m, d)) => (m, Some(d)),
+        None => (error, None),
+    };
+    let mut lines = main.lines();
+    let headline = lines.next().unwrap_or("");
+    egui::Frame::new()
+        .fill(pal.error.gamma_multiply(0.10))
+        .stroke(egui::Stroke::new(1.0, pal.error.gamma_multiply(0.5)))
+        .corner_radius(6.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(egui::RichText::new(headline).strong().color(pal.error)).wrap());
+            for l in lines.filter(|l| !l.trim().is_empty()) {
+                ui.add(egui::Label::new(l).wrap());
+            }
+            if let Some(d) = details {
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(egui::RichText::new(format!("Details: {d}")).small().weak()).wrap());
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Try again").clicked() {
+                    *action = Some(Action::Retry);
+                }
+                if error.contains("Settings > AI") && ui.button("Open Settings > AI").clicked() {
+                    *action = Some(Action::OpenSettings);
+                }
+                if ui.small_button("Copy error").on_hover_text("To paste in a message when asking for help").clicked() {
+                    *action = Some(Action::Copy(error.to_string()));
+                }
+            });
+        });
 }
 
 /// A code block of an answer, with Copy and Insert.

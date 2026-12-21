@@ -569,6 +569,20 @@ impl Editor {
         true
     }
 
+    /// Put `new` in place of the passage `old` in the active document (the
+    /// occurrence nearest the selection) and select it. False when the
+    /// passage isn't there (any more).
+    pub fn replace_passage(&mut self, old: &str, new: &str) -> bool {
+        let Some(doc) = self.active_doc_mut() else { return false };
+        if old.is_empty() {
+            return false;
+        }
+        let near = doc.selection.start;
+        let Some(start) = doc.text.match_indices(old).map(|(i, _)| i).min_by_key(|i| i.abs_diff(near)) else { return false };
+        doc.selection = start..start + old.len();
+        self.replace_selection(new)
+    }
+
     /// Insert text at the active document's cursor.
     pub fn insert_at_cursor(&mut self, s: &str) {
         if let Some(doc) = self.active_doc_mut() {
