@@ -12,10 +12,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-mod vim;
+mod formatting;
 mod glyphs;
 mod panels;
+mod vim;
 
 /// A thesis created from the template plus a small library. Compiles a short
 /// paper PDF to attach when pdflatex is available.
@@ -330,7 +330,7 @@ fn ui_screenshots() {
     save(&mut h, "15-help");
 
     // Settings > Shortcuts with one changed command and one waiting for keys.
-    h.state_mut().config.keybindings.insert("compile".into(), vec!["Cmd+B".into(), "F5".into()]);
+    h.state_mut().config.keybindings.insert("compile".into(), vec!["Cmd+K".into(), "F5".into()]);
     {
         let w = h.state_mut().ws.as_mut().unwrap();
         w.view = crate::app::View::Settings;
@@ -942,7 +942,7 @@ fn rebinding_shortcuts() {
     h.run_steps(2);
     let km = crate::keymap::Keymap::from_overrides(&h.state().config.keybindings);
     assert!(km.get(Command::Save).is_empty(), "Save lost ⌘S");
-    assert_eq!(km.get(Command::Compile).len(), 3);
+    assert_eq!(km.get(Command::Compile).len(), 2);
     h.get_by_label("Reset Save all (and compile, if enabled)").click();
     h.run_steps(2);
     h.get_by_label("Reset Compile").click();

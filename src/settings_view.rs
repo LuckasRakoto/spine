@@ -584,7 +584,7 @@ fn vim_replacement(c: crate::keymap::Command) -> Option<&'static str> {
     })
 }
 
-const GROUPS: [&str; 5] = ["Editing", "Navigation", "Project", "Source control", "Whiteboard"];
+const GROUPS: [&str; 6] = ["Editing", "Navigation", "Project", "Source control", "Whiteboard", "Formatting"];
 
 impl PrefsUi {
     /// The rebinding table.

@@ -213,7 +213,9 @@ command you never touched picks up any new default in later versions.
 | --- | --- |
 | `⌘S` | Save all, then compile (turn off in Settings > Editor > "Compile when saving"). A save during a compile queues another compile. Autosave never compiles. |
 | `⌘Z` / `Shift+⌘Z` or `⌘Y` | Undo / redo, per file (also undoes citation inserts, comment toggles and replace-all) |
-| `⌘B` / `⌘Enter` | Compile |
+| `⌘Enter` | Compile |
+| `⌘B`, `⌘I`, `⌘U` | Bold, italic, underline (`\textbf`, `\textit`, `\underline`) in a LaTeX file: wraps the selection, or with nothing selected puts the cursor inside the braces. Pressing it again on wrapped text takes the command off. |
+| `⌘E`, `Shift+⌘M` | Emphasis (`\emph`), monospace (`\texttt`), the same way |
 | `⌘J` | Show the cursor position in the PDF |
 | `⌘`-click in PDF | Jump to the source line |
 | `⌘F`, `⌘G`, `Shift+⌘G` | Find, next, previous |
@@ -242,7 +244,7 @@ editor's own shortcuts:
 | `⌘F`, `⌘G`, `Shift+⌘G` | `/`, `?`, `n`, `N`, `*`, `#` |
 | `⌘W` | `:q` |
 
-App-wide shortcuts such as `⌘B`, `⌘J`, `⌘1` to `⌘4`, `Shift+⌘C`, copy and
+App-wide shortcuts such as `⌘Enter`, `⌘J`, `⌘1` to `⌘4`, `Shift+⌘C`, copy and
 paste keep working.
 
 What's supported:

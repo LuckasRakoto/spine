@@ -37,8 +37,7 @@ impl Scope {
             (Global, _) | (_, Global) => true,
             (Thesis, _) | (_, Thesis) => true,
             (EditorAndWhiteboard, Editor | Whiteboard | EditorAndWhiteboard) | (Editor | Whiteboard, EditorAndWhiteboard) => true,
-            // The commit box handles ⌘Enter before the app does, so it may
-            // share keys with editor commands; likewise the whiteboard.
+            // The commit box handles ⌘Enter before the app does, so it may share keys with editor commands; likewise the whiteboard.
             (a, b) => a == b,
         }
     }
@@ -64,10 +63,15 @@ macro_rules! commands {
 
 commands! {
     Save => "save", "Save all (and compile, if enabled)", "Editing", Thesis, ["Cmd+S"];
-    Compile => "compile", "Compile", "Editing", Thesis, ["Cmd+B", "Cmd+Enter"];
+    Compile => "compile", "Compile", "Editing", Thesis, ["Cmd+Enter"];
     Undo => "undo", "Undo", "Editing", EditorAndWhiteboard, ["Cmd+Z"];
     Redo => "redo", "Redo", "Editing", EditorAndWhiteboard, ["Cmd+Shift+Z", "Cmd+Y"];
     ToggleComment => "toggle-comment", "Toggle comment", "Editing", Editor, ["Cmd+Slash"];
+    Bold => "bold", "Bold (\\textbf)", "Formatting", Editor, ["Cmd+B"];
+    Italic => "italic", "Italic (\\textit)", "Formatting", Editor, ["Cmd+I"];
+    Underline => "underline", "Underline (\\underline)", "Formatting", Editor, ["Cmd+U"];
+    Emphasis => "emphasis", "Emphasis (\\emph)", "Formatting", Editor, ["Cmd+E"];
+    Monospace => "monospace", "Monospace (\\texttt)", "Formatting", Editor, ["Cmd+Shift+M"];
     Find => "find", "Find and replace", "Editing", Thesis, ["Cmd+F"];
     FindNext => "find-next", "Find next", "Editing", Thesis, ["Cmd+G"];
     FindPrevious => "find-previous", "Find previous", "Editing", Thesis, ["Cmd+Shift+G"];
@@ -349,12 +353,12 @@ pub fn pressed(ctx: &Context, c: Command) -> bool {
     ctx.input_mut(|i| consume(i, &km, c, mac))
 }
 
-/// The first binding of `c` for display ("⌘B"), or "" when unbound.
+/// The first binding of `c` for display ("⌘S"), or "" when unbound.
 pub fn label(ctx: &Context, c: Command) -> String {
     active(ctx).get(c).first().map(|b| b.text(ctx)).unwrap_or_default()
 }
 
-/// "Compile (⌘B)", or just "Compile" when the command has no key.
+/// "Compile (⌘Enter)", or just "Compile" when the command has no key.
 pub fn hint(ctx: &Context, text: &str, c: Command) -> String {
     let l = label(ctx, c);
     if l.is_empty() { text.to_string() } else { format!("{text} ({l})") }
@@ -449,7 +453,7 @@ mod tests {
         let f6 = Binding::parse("F6").unwrap();
         assert!(edit::add(&mut o, Command::Compile, f6).is_empty());
         let km = Keymap::from_overrides(&o);
-        assert_eq!(km.get(Command::Compile).len(), 3);
+        assert_eq!(km.get(Command::Compile).len(), 2);
         assert!(!km.is_default(Command::Compile));
         // Taking ⌘S for Compile removes it from Save.
         let cmd_s = Binding::parse("Cmd+S").unwrap();
