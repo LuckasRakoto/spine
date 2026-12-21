@@ -34,6 +34,15 @@ and no services: everything lives in your project folder.
 - **Paper overview**: summary/notes, ideas for the project, tags, rating,
   reading status, date added / last opened / times opened, reading progress,
   the list of annotations, and every place the paper is cited in the project.
+- **Function grapher**: see what a function looks like, next to the Library
+  in the sidebar (`⌘5`). Type `y = …`, `x = …` (a function of y) or just an
+  expression (`x sin(x)`, `1/x`, `sqrt(x)`); drag to move, scroll to zoom.
+  Pick each curve's colour, width and dash, and the background, axes and grid
+  colours, then **Copy TikZ**, **Insert in editor** or **Save as .tex…**: the
+  `tikzpicture` (it needs only `\usepackage{tikz}`) draws exactly what the
+  grapher shows. Saved with the project in `.spine/grapher.json`.
+- **Sidebar**: choose which tools (Library, Function grapher, Source control,
+  Whiteboard) show in the bar on the left, in Settings > Personalization.
 - **Chatbot**: a chat beside the editor for questions about LaTeX, wording
   and grammar (`Shift+⌘A`, or the speech-bubble icon in the editor's toolbar). It can include
   your selection (or the lines around the cursor) and the last compile errors.

@@ -59,6 +59,8 @@ pub enum Icon {
     Preview,
     /// Speech bubble: the chatbot.
     Chat,
+    /// Axes with a curve: the function grapher.
+    Grapher,
 }
 
 struct Pen<'a> {
@@ -347,6 +349,21 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             for x in [0.32, 0.50, 0.68] {
                 painter.circle_filled(pen.p(x, 0.43), pen.s(0.05), color);
             }
+        }
+        Icon::Grapher => {
+            // axes with arrow heads
+            pen.line(&[(0.14, 0.86), (0.14, 0.10)]);
+            pen.line(&[(0.06, 0.20), (0.14, 0.10), (0.22, 0.20)]);
+            pen.line(&[(0.14, 0.86), (0.90, 0.86)]);
+            pen.line(&[(0.80, 0.78), (0.90, 0.86), (0.80, 0.94)]);
+            // a wave
+            let wave: Vec<(f32, f32)> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    (0.24 + 0.64 * t, 0.50 - 0.24 * (t * TAU).sin())
+                })
+                .collect();
+            pen.line(&wave);
         }
         Icon::External => {
             pen.line(&[(0.44, 0.20), (0.20, 0.20), (0.20, 0.80), (0.80, 0.80), (0.80, 0.56)]);

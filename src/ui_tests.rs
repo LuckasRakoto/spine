@@ -2460,3 +2460,53 @@ fn library_swipe_screenshots() {
         h.render().unwrap().save(out.join(format!("library-swipe-{name}.png"))).unwrap();
     }
 }
+
+#[test]
+fn grapher_ui_flow_and_hidden_sidebar_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    h.get_by_label("Function grapher").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().view, View::Grapher);
+    h.get_by_label("Add function").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ws.as_ref().unwrap().graph.curves.len(), 2);
+
+    // Dragging the plot moves the window.
+    let before = h.state().ws.as_ref().unwrap().graph.window;
+    let plot = h.get_by_label("Function plot").rect();
+    h.drag_at(plot.center());
+    h.run_steps(1);
+    h.hover_at(plot.center() + egui::vec2(60.0, 0.0));
+    h.run_steps(1);
+    h.drop_at(plot.center() + egui::vec2(100.0, 0.0));
+    h.run_steps(2);
+    let after = h.state().ws.as_ref().unwrap().graph.window;
+    assert!(after.x_min < before.x_min, "dragging right shows what is to the left: {before:?} → {after:?}");
+    assert!((after.width() - before.width()).abs() < 1e-9);
+
+    // Saved to .spine/grapher.json after a short delay.
+    let file = root.join(".spine/grapher.json");
+    assert!(step_until(&mut h, Duration::from_secs(3), |_| file.is_file()));
+    assert_eq!(crate::grapher::Graph::load(&file).unwrap().curves.len(), 2);
+
+    // Hiding tools in Settings takes them out of the sidebar.
+    h.get_by_label("Settings").click();
+    h.run_steps(2);
+    let checkbox = |h: &Harness<'static, ThesisApp>, name: &str| {
+        h.get_all_by_label(name).find(|n| n.accesskit_node().role() == egui::accesskit::Role::CheckBox).expect("the checkbox").click();
+    };
+    checkbox(&h, "Function grapher");
+    h.run_steps(1);
+    checkbox(&h, "Whiteboard");
+    h.run_steps(2);
+    assert!(h.query_by_label("Function grapher").is_some(), "the checkbox stays");
+    assert_eq!(h.state().config.hidden_tools, vec!["grapher".to_string(), "whiteboard".to_string()]);
+    h.get_by_label("Write").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Function grapher").is_none());
+    assert!(h.query_by_label("Whiteboard").is_none());
+    assert!(h.query_by_label("Library").is_some());
+}

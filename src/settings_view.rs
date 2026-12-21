@@ -299,6 +299,16 @@ fn personalization(ui: &mut egui::Ui, cfg: &mut AppConfig) {
         );
         ui.end_row();
     });
+    ui.add_space(18.0);
+    ui.label(egui::RichText::new("Sidebar").strong());
+    ui.label(egui::RichText::new("The tools shown in the bar on the left. Write and Settings are always there; a hidden tool's shortcut still opens it.").small().color(theme::current(ui).muted));
+    ui.add_space(4.0);
+    for (id, name) in crate::config::SIDEBAR_TOOLS {
+        let mut shown = cfg.shows_tool(id);
+        if ui.checkbox(&mut shown, name).changed() {
+            cfg.set_tool_shown(id, shown);
+        }
+    }
 }
 
 fn editor_settings(ui: &mut egui::Ui, cfg: &mut AppConfig) {
