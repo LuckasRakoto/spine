@@ -455,7 +455,31 @@ impl WsState {
             .iter()
             .map(|(l, f, n)| (l.clone(), format!("{}:{n}", self.ws.rel(f))))
             .collect();
-        self.completions = Completions { cite, labels };
+        // Commands and environments: LaTeX's, the imported packages' and the
+        // project's own definitions.
+        let imported = self.scan.packages.iter().map(String::as_str);
+        let mut commands = crate::packages::commands_for(imported.clone());
+        for (name, args) in &self.scan.macros {
+            let body: String = std::iter::once(name.clone()).chain((1..=*args).map(|i| format!("{{${i}}}"))).collect();
+            let signature = crate::packages::signature(&body);
+            if !commands.iter().any(|c| c.signature == signature) {
+                commands.push(crate::packages::Command { name: name.clone(), body, signature, detail: "defined in the project".into() });
+            }
+        }
+        commands.sort_by_key(|c| c.name.to_lowercase());
+        let mut environments: Vec<(String, String)> = crate::editor::COMMON_ENVIRONMENTS.iter().map(|e| (e.to_string(), String::new())).collect();
+        let extra = crate::packages::environments_for(imported)
+            .into_iter()
+            .chain(self.scan.environments.iter().map(|e| (e.clone(), "defined in the project".to_string())));
+        for (env, from) in extra {
+            match environments.iter_mut().find(|(e, _)| *e == env) {
+                Some(known) if known.1.is_empty() => known.1 = from,
+                Some(_) => {}
+                None => environments.push((env, from)),
+            }
+        }
+        let packages = crate::packages::all_packages();
+        self.completions = Completions { cite, labels, commands, environments, packages };
         self.completions_stale = false;
     }
 

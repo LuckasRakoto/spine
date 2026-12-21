@@ -41,6 +41,13 @@ pub struct ScanResult {
     pub todos: Vec<Todo>,
     /// `\label{…}` definitions: (label, file, line).
     pub labels: Vec<(String, PathBuf, usize)>,
+    /// Packages loaded with `\usepackage` / `\RequirePackage`, in order, each once.
+    pub packages: Vec<String>,
+    /// Commands the project defines (`\newcommand{\R}{…}`): (name with its
+    /// backslash, number of arguments).
+    pub macros: Vec<(String, usize)>,
+    /// Environments the project defines (`\newenvironment{…}`).
+    pub environments: Vec<String>,
     pub words: usize,
 }
 
@@ -197,6 +204,90 @@ pub fn includes_in_line(line: &str) -> Vec<String> {
                 }
             }
             _ => {}
+        }
+    }
+    out
+}
+
+/// Packages loaded on a line: `\usepackage[opts]{a, b}` → `a`, `b`.
+pub fn packages_in_line(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, end) in commands(line) {
+        if name != "usepackage" && name != "RequirePackage" {
+            continue;
+        }
+        let mut i = skip_spaces(line, end);
+        if line.as_bytes().get(i) == Some(&b'[') {
+            let Some(close) = line[i..].find(']') else { continue };
+            i = skip_spaces(line, i + close + 1);
+        }
+        if let Some((g, _)) = read_group(line, i) {
+            out.extend(g.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from));
+        }
+    }
+    out
+}
+
+/// A command defined on a line, and how many arguments it takes:
+/// `\newcommand{\vect}[1]{…}` → (`\vect`, 1). Also `\renewcommand`,
+/// `\providecommand`, `\DeclareMathOperator`, `\NewDocumentCommand` and `\def`.
+pub fn macros_in_line(line: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let b = line.as_bytes();
+    for (name, end) in commands(line) {
+        let kind = name.trim_end_matches('*');
+        let xparse = matches!(kind, "NewDocumentCommand" | "RenewDocumentCommand" | "ProvideDocumentCommand" | "DeclareDocumentCommand");
+        if !(xparse || matches!(kind, "newcommand" | "renewcommand" | "providecommand" | "DeclareMathOperator" | "def" | "gdef")) {
+            continue;
+        }
+        let mut i = skip_spaces(line, end);
+        if b.get(i) == Some(&b'*') {
+            i = skip_spaces(line, i + 1);
+        }
+        // The name, in braces or not.
+        let (macro_name, next) = if let Some((g, n)) = read_group(line, i) {
+            (g.trim(), n)
+        } else {
+            let start = i;
+            if b.get(i) != Some(&b'\\') {
+                continue;
+            }
+            let mut j = i + 1;
+            while j < b.len() && (b[j].is_ascii_alphabetic() || b[j] == b'@') {
+                j += 1;
+            }
+            (&line[start..j], j)
+        };
+        if macro_name.len() < 2 || !macro_name.starts_with('\\') || !macro_name[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let i = skip_spaces(line, next);
+        let args = if xparse {
+            read_group(line, i).map(|(spec, _)| spec.split_whitespace().filter(|a| a.starts_with('m')).count()).unwrap_or(0)
+        } else if kind == "def" || kind == "gdef" {
+            line[i..].bytes().take_while(|&c| c != b'{').filter(|&c| c == b'#').count()
+        } else if b.get(i) == Some(&b'[') {
+            line[i + 1..].split(']').next().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+        } else {
+            0
+        };
+        out.push((macro_name.to_string(), args.min(9)));
+    }
+    out
+}
+
+/// Environments defined on a line with `\newenvironment{name}`.
+pub fn environments_in_line(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, end) in commands(line) {
+        if matches!(name, "newenvironment" | "renewenvironment" | "NewDocumentEnvironment" | "newtheorem") {
+            let i = skip_spaces(line, end);
+            let i = if line.as_bytes().get(i) == Some(&b'*') { skip_spaces(line, i + 1) } else { i };
+            if let Some((g, _)) = read_group(line, i)
+                && !g.trim().is_empty()
+            {
+                out.push(g.trim().to_string());
+            }
         }
     }
     out
@@ -378,8 +469,28 @@ pub fn scan_text(text: &str, file: &Path, res: &mut ScanResult) {
         for label in labels_in_line(code) {
             res.labels.push((label, file.to_path_buf(), line_no));
         }
+        scan_definitions(code, res);
     }
     res.words += count_words(body_only(text));
+}
+
+/// Packages, commands and environments a line loads or defines.
+fn scan_definitions(code: &str, res: &mut ScanResult) {
+    for p in packages_in_line(code) {
+        if !res.packages.contains(&p) {
+            res.packages.push(p);
+        }
+    }
+    for m in macros_in_line(code) {
+        if !res.macros.iter().any(|(n, _)| *n == m.0) {
+            res.macros.push(m);
+        }
+    }
+    for e in environments_in_line(code) {
+        if !res.environments.contains(&e) {
+            res.environments.push(e);
+        }
+    }
 }
 
 /// For a main file, only the part after `\begin{document}` is prose.
@@ -397,6 +508,20 @@ pub fn scan_document(root: &Path, main: &Path, read: &dyn Fn(&Path) -> Option<St
     let mut res = ScanResult::default();
     let mut seen = HashSet::new();
     visit(root, main, read, &mut res, &mut seen, 0, true);
+    // The project's own packages (`\usepackage{mystyle}` with a
+    // mystyle.sty next to it): what they load and define counts too.
+    let mut i = 0;
+    while i < res.packages.len() {
+        let sty = root.join(format!("{}.sty", res.packages[i]));
+        if seen.insert(crate::fsutil::normalize(&sty))
+            && let Some(text) = read(&sty)
+        {
+            for raw in text.lines() {
+                scan_definitions(strip_comment(raw), &mut res);
+            }
+        }
+        i += 1;
+    }
     res
 }
 
@@ -462,6 +587,21 @@ fn scan_chunk(lines: &[&str], offset: usize, body_start: usize, file: &Path, res
         t
     }));
     res.labels.extend(partial.labels.into_iter().map(|(l, f, n)| (l, f, n + offset)));
+    for p in partial.packages {
+        if !res.packages.contains(&p) {
+            res.packages.push(p);
+        }
+    }
+    for m in partial.macros {
+        if !res.macros.iter().any(|(n, _)| *n == m.0) {
+            res.macros.push(m);
+        }
+    }
+    for e in partial.environments {
+        if !res.environments.contains(&e) {
+            res.environments.push(e);
+        }
+    }
     if count {
         // Only count the lines of this chunk that are in the body.
         let skip = body_start.saturating_sub(offset).min(lines.len());
@@ -475,6 +615,33 @@ fn scan_chunk(lines: &[&str], offset: usize, body_start: usize, file: &Path, res
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn packages_and_definitions() {
+        assert_eq!(packages_in_line("\\usepackage[utf8]{inputenc} \\usepackage{amsmath, amssymb}"), vec!["inputenc", "amsmath", "amssymb"]);
+        assert_eq!(packages_in_line("\\RequirePackage{xcolor}"), vec!["xcolor"]);
+        assert!(packages_in_line("\\usepackage").is_empty());
+        assert_eq!(macros_in_line("\\newcommand{\\R}{\\mathbb{R}}"), vec![("\\R".to_string(), 0)]);
+        assert_eq!(macros_in_line("\\newcommand*\\vect[1]{\\mathbf{#1}}"), vec![("\\vect".to_string(), 1)]);
+        assert_eq!(macros_in_line("\\renewcommand{\\pair}[2][x]{(#1,#2)}"), vec![("\\pair".to_string(), 2)]);
+        assert_eq!(macros_in_line("\\DeclareMathOperator*{\\argmax}{arg\\,max}"), vec![("\\argmax".to_string(), 0)]);
+        assert_eq!(macros_in_line("\\def\\half#1{#1/2}"), vec![("\\half".to_string(), 1)]);
+        assert_eq!(macros_in_line("\\NewDocumentCommand{\\norm}{o m}{…}"), vec![("\\norm".to_string(), 1)]);
+        assert_eq!(environments_in_line("\\newenvironment{note}{}{} \\newtheorem{thm}{Theorem}"), vec!["note", "thm"]);
+    }
+
+    #[test]
+    fn local_style_files_count() {
+        let files: HashMap<PathBuf, String> = [
+            (PathBuf::from("/p/main.tex"), "\\usepackage{mystyle}\n\\begin{document}\n\\end{document}\n".to_string()),
+            (PathBuf::from("/p/mystyle.sty"), "\\RequirePackage{booktabs}\n\\newcommand{\\R}{\\mathbb{R}}\n".to_string()),
+        ]
+        .into();
+        let res = scan_document(Path::new("/p"), Path::new("/p/main.tex"), &|p: &Path| files.get(p).cloned());
+        assert_eq!(res.packages, vec!["mystyle", "booktabs"]);
+        assert_eq!(res.macros, vec![("\\R".to_string(), 0)]);
+        assert_eq!(res.files, vec![PathBuf::from("/p/main.tex")]);
+    }
 
     #[test]
     fn comments_are_stripped() {

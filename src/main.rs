@@ -30,6 +30,7 @@ mod library_view;
 mod logging;
 mod logparse;
 mod new_thesis;
+mod packages;
 mod pdfview;
 mod settings_view;
 mod synctex;

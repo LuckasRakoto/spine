@@ -2556,3 +2556,60 @@ fn panels_keep_their_share_when_the_window_is_resized() {
     let after = pdf_share(&h, 1000.0);
     assert!((after - dragged).abs() < 0.03, "the dragged share holds: {after} vs {dragged}");
 }
+
+/// Commands of the imported packages complete as they're typed, with their
+/// arguments as tab stops, and `\usepackage{…}` completes package names.
+#[test]
+fn package_commands_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    h.get_by_label("Write").click();
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").click();
+    h.run_steps(2);
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    assert!(!h.state().ws.as_ref().unwrap().scan.packages.iter().any(|p| p == "siunitx"));
+    assert!(!h.state().ws.as_ref().unwrap().completions.commands.iter().any(|c| c.name == "\\qtyrange"));
+
+    // \usepackage{siu → siunitx
+    h.get_by_label("Editor: main.tex").type_text("\n\\usepackage{siu");
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(editor_text(&h).ends_with("\n\\usepackage{siunitx}"), "{}", editor_text(&h));
+    let found = step_until(&mut h, Duration::from_secs(10), |a| a.ws.as_ref().unwrap().completions.commands.iter().any(|c| c.name == "\\qtyrange"));
+    assert!(found, "siunitx's commands after the scan");
+
+    // \qtyr → \qtyrange{}{}{}, Tab between the arguments
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("\n\\qtyr");
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    for (i, part) in ["1", "5", "\\metre"].iter().enumerate() {
+        if i > 0 {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+        }
+        h.get_by_label("Editor: main.tex").type_text(part);
+        h.run_steps(2);
+    }
+    assert!(editor_text(&h).ends_with("\n\\qtyrange{1}{5}{\\metre}"), "{}", editor_text(&h));
+
+    // A whole command name, then Enter: a new line, nothing inserted.
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().snippet = None;
+    let end = editor_text(&h).len();
+    h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap().select(end..end);
+    h.run_steps(2);
+    h.get_by_label("Editor: main.tex").type_text("\n\\alpha");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(editor_text(&h).ends_with("\n\\alpha\n"), "{}", editor_text(&h));
+}
