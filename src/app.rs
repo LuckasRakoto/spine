@@ -305,6 +305,7 @@ impl WsState {
         s.editor.hard_wrap = cfg.hard_wrap;
         s.editor.set_indent(cfg);
         s.sync_bib_on_open();
+        s.git.keep_tracked(s.ws.papers_dir());
         let main = s.ws.main_path();
         if main.is_file() {
             let rel = s.ws.rel(&main);
@@ -416,6 +417,8 @@ impl WsState {
         if let Err(e) = self.library.save(&self.ws.library_path()) {
             self.toasts.error(format!("Saving library failed: {e}"));
         }
+        // The papers folder may have just been made, or moved in Settings.
+        self.git.keep_tracked(self.ws.papers_dir());
         match self.library.export_bib(&self.ws.bib_path()) {
             Ok(_) => {}
             Err(e) => self.toasts.error(format!("Writing {} failed: {e}", self.ws.settings.bib_file)),

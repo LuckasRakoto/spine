@@ -295,6 +295,18 @@ pub fn backup_branch_name(now: u64) -> String {
     format!("backup/before-rollback-{date}-{:02}{:02}{:02}", secs / 3600, (secs / 60) % 60, secs % 60)
 }
 
+/// The .gitignore lines that un-ignore the papers folder at `parts`
+/// (relative to the repository) and the PDFs in it, folders above it
+/// included, since git never looks inside an ignored folder.
+fn papers_unignore(parts: &[String]) -> String {
+    let mut out = String::from("\n# Spine: keep the library's PDFs in git\n");
+    for i in 1..=parts.len() {
+        out.push_str(&format!("!/{}/\n", parts[..i].join("/")));
+    }
+    out.push_str(&format!("!/{}/**/*.pdf\n", parts.join("/")));
+    out
+}
+
 /// Lines of gitignore the app adds when it initialises a repository.
 pub const GITIGNORE: &str = "# LaTeX build output\nbuild/\n*.aux\n*.log\n*.out\n*.toc\n*.lof\n*.lot\n*.bbl\n*.blg\n*.bcf\n*.run.xml\n*.fls\n*.fdb_latexmk\n*.synctex.gz\n*.bak\n.DS_Store\n";
 
@@ -498,6 +510,39 @@ impl Git {
             return Ok(());
         }
         std::fs::write(&path, GITATTRIBUTES).map_err(|e| e.to_string())
+    }
+
+    /// Make git track the library's PDFs in `dir` (the papers folder), even
+    /// when the .gitignore ignores PDFs, as many LaTeX ones do (`*.pdf`, for
+    /// the compiled thesis): if a PDF there would be ignored, lines that
+    /// un-ignore the folder go at the end of the repository's .gitignore.
+    /// True when the .gitignore was changed.
+    pub fn ensure_tracked(&self, dir: &Path) -> Result<bool, String> {
+        let dir = crate::fsutil::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let Ok(rel) = dir.strip_prefix(&self.dir) else { return Ok(false) };
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        if parts.is_empty() {
+            return Ok(false);
+        }
+        let rel = parts.join("/");
+        // Exit 0: ignored. 1: not ignored (or an error), so nothing to do.
+        let ignored = |g: &Git| g.run(&["check-ignore", "-q", "--", &format!("{rel}/spine-probe.pdf")]).is_ok();
+        if !ignored(self) {
+            return Ok(false);
+        }
+        let path = self.dir.join(".gitignore");
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&papers_unignore(&parts));
+        std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        if ignored(self) {
+            log::warn!("{rel}: PDFs are still ignored after updating .gitignore");
+        } else {
+            log::info!("{rel}: .gitignore now keeps the library's PDFs in git");
+        }
+        Ok(true)
     }
 
     pub fn log(&self, limit: usize) -> Result<Vec<Commit>, String> {
@@ -893,6 +938,16 @@ impl GitState {
             let text = f(&repo);
             let _ = tx.send(Event::Diff { key, text });
             ctx.request_repaint();
+        });
+    }
+
+    /// Make the library's PDFs in `papers` tracked, in the background.
+    pub fn keep_tracked(&self, papers: PathBuf) {
+        let Some(g) = self.repo.clone() else { return };
+        std::thread::spawn(move || {
+            if let Err(e) = g.ensure_tracked(&papers) {
+                log::warn!("could not keep the library's PDFs in git: {e}");
+            }
         });
     }
 
@@ -1425,6 +1480,35 @@ mod tests {
         let st = g.status().unwrap();
         let paths: Vec<_> = st.changes.iter().map(|c| c.path.as_str()).collect();
         assert!(paths.contains(&"b.tex") && paths.contains(&"c.tex"));
+    }
+
+    #[test]
+    fn library_pdfs_are_tracked_even_when_pdfs_are_ignored() {
+        let Some((_d, g)) = repo() else { return };
+        let untracked = |g: &Git| -> Vec<String> { g.status().unwrap().changes.iter().map(|c| c.path.clone()).collect() };
+        // Nothing ignores the papers: the .gitignore is left alone.
+        write(&g, ".gitignore", "build/\n");
+        write(&g, "papers/smith2020.pdf", "%PDF");
+        assert!(!g.ensure_tracked(&g.dir.join("papers")).unwrap());
+        assert_eq!(read(&g, ".gitignore"), "build/\n");
+        // A LaTeX .gitignore that drops every PDF, without a final newline.
+        write(&g, ".gitignore", "build/\n*.pdf");
+        write(&g, "main.pdf", "%PDF");
+        assert!(!untracked(&g).contains(&"papers/smith2020.pdf".to_string()));
+        assert!(g.ensure_tracked(&g.dir.join("papers")).unwrap());
+        let paths = untracked(&g);
+        assert!(paths.contains(&"papers/smith2020.pdf".to_string()), "{paths:?}");
+        assert!(!paths.contains(&"main.pdf".to_string()), "the compiled thesis stays ignored: {paths:?}");
+        assert!(read(&g, ".gitignore").starts_with("build/\n*.pdf\n\n# Spine"));
+        assert!(!g.ensure_tracked(&g.dir.join("papers")).unwrap(), "only once");
+        // An ignored folder, deeper down.
+        write(&g, ".gitignore", "refs/\n");
+        write(&g, "refs/papers/a.pdf", "%PDF");
+        write(&g, "refs/other.txt", "x");
+        assert!(g.ensure_tracked(&g.dir.join("refs/papers")).unwrap());
+        let paths = untracked(&g);
+        assert!(paths.contains(&"refs/papers/a.pdf".to_string()), "{paths:?}");
+        assert!(!g.ensure_tracked(&std::env::temp_dir()).unwrap(), "outside the repository");
     }
 
     #[test]
