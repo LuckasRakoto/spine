@@ -93,7 +93,10 @@ and no services: everything lives in your project folder.
   the centre); arrows are reshaped by dragging their ends. Arrow keys nudge,
   right-click to duplicate, delete or bring to front. Pan with the scroll
   wheel, Space-drag, middle-drag or the hand tool (H). A board can be started
-  from the project outline. Saved in `.spine/whiteboards.json`.
+  from the project outline. Saved with the project in
+  `.spine/whiteboards.json`, which goes into source control even when the
+  project's `.gitignore` leaves out `.spine/`. The scroll position and zoom
+  stay on your computer, so looking around a board isn't a change.
 - **Snippets** for each project: reusable LaTeX with places to fill in
   (`$1`, `${1:default}`, `$0`). Type a trigger and press Tab or Enter
   (Shift+Enter for a plain new line), or pick one from the Snippets toolbar

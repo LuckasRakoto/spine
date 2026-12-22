@@ -84,6 +84,12 @@ impl WsState {
         }
     }
 
+    /// Keep the project's papers and whiteboards in git, whatever its
+    /// .gitignore says.
+    pub fn keep_tracked(&self) {
+        self.git.keep_tracked(self.ws.papers_dir(), self.whiteboards_path());
+    }
+
     pub fn mark_library_dirty(&mut self) {
         self.library_dirty = Some(Instant::now());
         self.completions_stale = true;
@@ -101,7 +107,7 @@ impl WsState {
             self.toasts.error(format!("Saving library failed: {e}"));
         }
         // The papers folder may have just been made, or moved in Settings.
-        self.git.keep_tracked(self.ws.papers_dir());
+        self.keep_tracked();
         match self.library.export_bib(&self.ws.bib_path()) {
             Ok(_) => {}
             Err(e) => self.toasts.error(format!("Writing {} failed: {e}", self.ws.settings.bib_file)),

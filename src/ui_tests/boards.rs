@@ -216,3 +216,44 @@ fn grapher_ui_flow_and_hidden_sidebar_tools() {
     assert!(h.query_by_label("Whiteboard").is_none());
     assert!(h.query_by_label("Library").is_some());
 }
+
+/// Scrolling around a board and opening another one don't touch the file git
+/// tracks, and are remembered when the project is opened again.
+#[test]
+fn looking_around_a_board_is_not_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let mut h = harness(dir.path(), root.clone());
+    h.run_steps(3);
+    h.get_by_label("Whiteboard").click();
+    h.run_steps(2);
+    {
+        let w = h.state_mut().ws.as_mut().unwrap();
+        w.boards.create("First");
+        w.boards.create("Second");
+        w.boards_changed();
+        w.save_boards_now();
+    }
+    h.run_steps(2);
+    let path = root.join(".spine/whiteboards.json");
+    let saved = std::fs::read_to_string(&path).unwrap();
+
+    h.get_by_label("First").click();
+    h.run_steps(2);
+    let canvas = h.get_by_label("Whiteboard canvas").rect();
+    h.hover_at(canvas.center());
+    h.run_steps(1);
+    h.event(egui::Event::MouseWheel { source: egui::MouseWheelSource::Unknown, unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE });
+    h.run_steps(30);
+    let board = crate::whiteboard_view::board_of(h.state().ws.as_ref().unwrap()).clone();
+    assert_eq!(board.name, "First");
+    assert!(board.pan[1] < 0.0, "scrolled: {:?}", board.pan);
+    h.state_mut().shutdown_for_test();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved, "the tracked file didn't change");
+    drop(h);
+
+    let mut h = harness(dir.path(), root);
+    h.run_steps(3);
+    let again = crate::whiteboard_view::board_of(h.state().ws.as_ref().unwrap());
+    assert_eq!((again.id, again.pan, again.zoom), (board.id, board.pan, board.zoom));
+}

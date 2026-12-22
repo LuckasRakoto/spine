@@ -157,30 +157,63 @@ impl Git {
     /// un-ignore the folder go at the end of the repository's .gitignore.
     /// True when the .gitignore was changed.
     pub fn ensure_tracked(&self, dir: &Path) -> Result<bool, String> {
-        let dir = crate::fsutil::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        let Ok(rel) = dir.strip_prefix(&self.dir) else { return Ok(false) };
-        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-        if parts.is_empty() {
+        let Some(parts) = self.parts_of(dir) else { return Ok(false) };
+        let probe = format!("{}/spine-probe.pdf", parts.join("/"));
+        if !self.is_ignored(&probe) {
             return Ok(false);
         }
+        self.unignore(&probe, &papers_unignore(&parts))
+    }
+
+    /// The same for one of Spine's own files in `.spine/`, once it exists.
+    /// Only that file: what else the .gitignore keeps out of git (the
+    /// chatbot's conversations, say) stays out. A project that is ignored as
+    /// a whole is left alone.
+    pub fn ensure_file_tracked(&self, file: &Path) -> Result<bool, String> {
+        let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return Ok(false) };
+        let Some(parts) = self.parts_of(dir) else { return Ok(false) };
         let rel = parts.join("/");
-        // Exit 0: ignored. 1: not ignored (or an error), so nothing to do.
-        let ignored = |g: &Git| g.run(&["check-ignore", "-q", "--", &format!("{rel}/spine-probe.pdf")]).is_ok();
-        if !ignored(self) {
+        let path = format!("{rel}/{}", name.to_string_lossy());
+        let project = parts[..parts.len() - 1].join("/");
+        if !file.is_file() || !self.is_ignored(&path) || (!project.is_empty() && self.is_ignored(&project)) {
             return Ok(false);
         }
+        self.unignore(&path, &file_unignore(&rel, &path, self.is_ignored(&rel)))
+    }
+
+    /// The folders from the repository's root down to `dir`; None outside
+    /// the repository and for the root itself.
+    fn parts_of(&self, dir: &Path) -> Option<Vec<String>> {
+        let dir = crate::fsutil::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let rel = dir.strip_prefix(&self.dir).ok()?;
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        (!parts.is_empty()).then_some(parts)
+    }
+
+    /// Would git ignore `rel`? Never true of a file it already tracks.
+    fn is_ignored(&self, rel: &str) -> bool {
+        // Exit 0: ignored. 1: not ignored (or an error), so nothing to do.
+        self.run(&["check-ignore", "-q", "--", rel]).is_ok()
+    }
+
+    /// Add `lines` to the end of the repository's .gitignore so that `rel`
+    /// isn't ignored any more. Undone when it doesn't help (a .gitignore
+    /// further down wins), so the lines don't pile up.
+    fn unignore(&self, rel: &str, lines: &str) -> Result<bool, String> {
         let path = self.dir.join(".gitignore");
-        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        let before = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let sep = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
+        std::fs::write(&path, format!("{before}{sep}{lines}")).map_err(|e| e.to_string())?;
+        if self.is_ignored(rel) {
+            log::warn!("{rel}: still ignored after updating .gitignore, so it was put back");
+            std::fs::write(&path, before).map_err(|e| e.to_string())?;
+            return Ok(false);
         }
-        text.push_str(&papers_unignore(&parts));
-        std::fs::write(&path, text).map_err(|e| e.to_string())?;
-        if ignored(self) {
-            log::warn!("{rel}: PDFs are still ignored after updating .gitignore");
-        } else {
-            log::info!("{rel}: .gitignore now keeps the library's PDFs in git");
-        }
+        log::info!("{rel}: .gitignore now keeps it in git");
         Ok(true)
     }
 

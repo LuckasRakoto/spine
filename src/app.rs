@@ -129,6 +129,8 @@ pub struct WsState {
     pub git: crate::git::GitState,
     pub git_ui: crate::git_view::GitUi,
     pub boards: crate::whiteboard::Whiteboards,
+    /// Where the view of each board is remembered.
+    pub board_places: std::path::PathBuf,
     pub board_ui: crate::whiteboard_view::BoardUi,
     pub graph: crate::grapher::Graph,
     pub graph_ui: crate::grapher_view::GraphUi,
@@ -170,7 +172,8 @@ impl WsState {
             Err(_) => log::warn!("TeX: no toolchain found (searched {} folders)", toolchain.dirs.len()),
         }
         log::debug!("TeX search folders: {:?}", toolchain.dirs);
-        let (boards, boards_error) = WsState::load_boards(&ws);
+        let board_places = crate::whiteboard_view::places::path(ctx);
+        let (boards, boards_error) = WsState::load_boards(&ws, &board_places);
         let (graph, graph_error) = WsState::load_graph(&ws);
         if let Some(e) = &graph_error {
             toasts.error(format!("Could not read the grapher — it will not be modified until fixed: {e}"));
@@ -222,6 +225,7 @@ impl WsState {
             git: crate::git::GitState::new(&ws.root),
             git_ui: Default::default(),
             boards,
+            board_places,
             board_ui: crate::whiteboard_view::BoardUi::with_lock(boards_error),
             graph,
             graph_ui: crate::grapher_view::GraphUi::with_lock(graph_error),
@@ -243,7 +247,7 @@ impl WsState {
         s.editor.hard_wrap = cfg.hard_wrap;
         s.editor.set_indent(cfg);
         s.sync_bib_on_open();
-        s.git.keep_tracked(s.ws.papers_dir());
+        s.keep_tracked();
         let main = s.ws.main_path();
         if main.is_file() {
             let rel = s.ws.rel(&main);

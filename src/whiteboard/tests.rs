@@ -190,8 +190,21 @@ fn boards_create_delete_and_round_trip() {
     board.add(RED, ItemKind::Stroke { points: vec![[1.0, 2.0], [3.0, 4.0]], width: 3.0 });
     wb.save(&path).unwrap();
     let loaded = Whiteboards::load(&path).unwrap();
-    assert_eq!(loaded, wb);
+    assert_eq!(loaded.boards[1].items, wb.boards[1].items);
+    assert_eq!(loaded.next_board_id, wb.next_board_id);
     let json = std::fs::read_to_string(&path).unwrap();
+    // Looking around isn't a change to the file git tracks.
+    wb.boards[1].pan = [-500.0, 80.0];
+    wb.boards[1].zoom = 3.0;
+    wb.active = Some(a);
+    wb.save(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), json);
+    wb.active = Some(b);
+    // Files of older versions still open where they were left.
+    let old = r#"{"boards": [{"id": 1, "name": "A", "items": [], "next_id": 1, "pan": [5.0, 6.0], "zoom": 2.0}], "next_board_id": 2, "active": 1}"#;
+    std::fs::write(&path, old).unwrap();
+    let old = Whiteboards::load(&path).unwrap();
+    assert_eq!((old.active, old.boards[0].pan, old.boards[0].zoom), (Some(1), [5.0, 6.0], 2.0));
     assert!(json.contains("\"type\": \"paper\""), "readable tagged JSON");
     wb.delete(b);
     assert_eq!(wb.active, Some(a));

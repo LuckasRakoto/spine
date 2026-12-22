@@ -126,7 +126,8 @@ fn git_rollback_restores_whiteboards() {
     assert!(step_until(&mut h, Duration::from_secs(20), |a| a.ws.as_ref().is_some_and(|w| w.git.busy.is_empty() && w.boards.boards.is_empty())));
     // and saving again keeps the restored (empty) state on disk
     h.state_mut().ws.as_mut().unwrap().save_library_now();
-    let (boards, _) = crate::app::WsState::load_boards(&h.state().ws.as_ref().unwrap().ws);
+    let w = h.state().ws.as_ref().unwrap();
+    let (boards, _) = crate::app::WsState::load_boards(&w.ws, &w.board_places);
     assert!(boards.boards.is_empty());
 }
 

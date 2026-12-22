@@ -62,7 +62,7 @@ impl WsState {
             self.boards.active = Some(id);
             self.board_ui.selected.clear();
             self.board_ui.editing = None;
-            self.boards_changed();
+            self.board_moved();
         }
         if commit_rename && let Some((id, text)) = self.board_ui.rename.take() {
             let name = text.trim();
