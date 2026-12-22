@@ -320,8 +320,9 @@ pub struct ThesisApp {
     close_dialog: bool,
     allow_close: bool,
     applied_style: Option<(crate::theme::ThemeChoice, u32, bool)>,
-    /// The keymap built from `config.keybindings` (rebuilt when they change).
-    keymap: (std::collections::BTreeMap<String, Vec<String>>, crate::keymap::Keymap),
+    /// The keymap, and the `config.keybindings` and sidebar tools it was built
+    /// from (rebuilt when they change).
+    keymap: ((crate::keymap::Overrides, Vec<crate::keymap::Command>), crate::keymap::Keymap),
 }
 
 impl ThesisApp {
@@ -439,8 +440,9 @@ impl eframe::App for ThesisApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.apply_style(&ctx);
-        if self.keymap.0 != self.config.keybindings {
-            self.keymap = (self.config.keybindings.clone(), crate::keymap::Keymap::from_overrides(&self.config.keybindings));
+        let tools = self.config.numbered_commands();
+        if self.keymap.0.0 != self.config.keybindings || self.keymap.0.1 != tools {
+            self.keymap = ((self.config.keybindings.clone(), tools), self.config.keymap());
         }
         crate::keymap::install(&ctx, &self.keymap.1);
         let capturing = match &mut self.ws {

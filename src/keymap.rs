@@ -7,10 +7,12 @@
 //! view can ask `keymap::pressed(ctx, Command::Save)` or show the
 //! binding with `keymap::label(ctx, Command::Save)`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use egui::{Context, Event, Id, InputState, Key, Modifiers};
+
+pub mod edit;
 
 /// Where a command applies. Two commands may share a key only if their
 /// scopes never overlap.
@@ -44,7 +46,7 @@ impl Scope {
 }
 
 macro_rules! commands {
-    ($( $v:ident => $id:literal, $label:literal, $group:literal, $scope:ident, [$($def:literal),*] ;)*) => {
+    ($( $v:ident => $id:literal, $label:literal, $group:literal, $scope:ident, [$($def:expr),*] ;)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Command { $($v),* }
 
@@ -80,11 +82,11 @@ commands! {
     ToggleAssistant => "toggle-assistant", "Show or hide the chatbot", "Editing", Thesis, ["Cmd+Shift+A"];
     AddToAssistant => "add-to-assistant", "Add the selection to the chatbot", "Editing", Thesis, ["Cmd+L"];
     CloseTab => "close-tab", "Close tab", "Editing", Thesis, ["Cmd+W"];
-    ViewWrite => "view-write", "Go to Write", "Navigation", Thesis, ["Cmd+1"];
-    ViewLibrary => "view-library", "Go to Library", "Navigation", Thesis, ["Cmd+2"];
-    ViewGit => "view-git", "Go to Source control", "Navigation", Thesis, ["Cmd+3"];
-    ViewWhiteboard => "view-whiteboard", "Go to Whiteboard", "Navigation", Thesis, ["Cmd+4"];
-    ViewGrapher => "view-grapher", "Go to Function grapher", "Navigation", Thesis, ["Cmd+5"];
+    ViewWrite => "view-write", "Go to Write", "Navigation", Thesis, [PLACE];
+    ViewLibrary => "view-library", "Go to Library", "Navigation", Thesis, [PLACE];
+    ViewGit => "view-git", "Go to Source control", "Navigation", Thesis, [PLACE];
+    ViewWhiteboard => "view-whiteboard", "Go to Whiteboard", "Navigation", Thesis, [PLACE];
+    ViewGrapher => "view-grapher", "Go to Function grapher", "Navigation", Thesis, [PLACE];
     NewThesis => "new-thesis", "New project", "Project", Global, ["Cmd+N"];
     OpenThesis => "open-thesis", "Open project", "Project", Global, ["Cmd+O"];
     AddPaper => "add-paper", "Add paper", "Project", Thesis, ["Cmd+Shift+N"];
@@ -95,7 +97,7 @@ commands! {
 
 /// One key chord. `cmd` is ⌘ on macOS and Ctrl elsewhere; `ctrl` is the
 /// separate Control key, only meaningful on macOS.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Binding {
     pub cmd: bool,
     pub ctrl: bool,
@@ -199,37 +201,65 @@ impl Binding {
     }
 }
 
+/// The keys the user changed: command id → bindings.
+pub type Overrides = BTreeMap<String, Vec<String>>;
+
+/// The key of a sidebar tool's place, in the defaults and in the config:
+/// ⌘1 for the first icon, ⌘2 for the second… It moves with the icon.
+pub const PLACE: &str = "Cmd+Place";
+
+/// The ⌘+number of `c`: its place among `tools`, the commands of the icons
+/// shown in the sidebar, from the top.
+fn place(tools: &[Command], c: Command) -> Option<Binding> {
+    let n = tools.iter().position(|&t| t == c)? + 1;
+    if n <= 9 { Binding::parse(&format!("Cmd+{n}")) } else { None }
+}
+
+/// The keys of `c` as the config writes them: the user's, or the defaults.
+fn entries(overrides: &Overrides, c: Command) -> Vec<String> {
+    overrides.get(c.id()).cloned().unwrap_or_else(|| c.defaults().iter().map(|d| d.to_string()).collect())
+}
+
 /// The active bindings: defaults with the user's overrides applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keymap {
     bindings: BTreeMap<Command, Vec<Binding>>,
+    /// Commands whose keys the user changed.
+    changed: BTreeSet<Command>,
 }
 
 impl Default for Keymap {
     fn default() -> Self {
-        Keymap::from_overrides(&BTreeMap::new())
+        crate::config::AppConfig::default().keymap()
     }
 }
 
 impl Keymap {
-    /// Build from the config's overrides. Unknown commands and keys that
-    /// don't parse are ignored, so an old or hand-edited config still loads.
-    pub fn from_overrides(overrides: &BTreeMap<String, Vec<String>>) -> Keymap {
+    /// Build from the config's overrides and the tools shown in the sidebar,
+    /// from the top. Unknown commands and keys that don't parse are ignored,
+    /// so an old or hand-edited config still loads. A key the user chose wins
+    /// over a sidebar number: the tool in that place then has no number.
+    pub fn new(overrides: &Overrides, tools: &[Command]) -> Keymap {
+        let chosen: BTreeSet<(Command, Binding)> =
+            Command::ALL.iter().flat_map(|&c| entries(overrides, c).into_iter().filter_map(move |s| Some((c, Binding::parse(&s)?)))).collect();
+        let free = |c: Command, b: &Binding| !chosen.iter().any(|(o, k)| k == b && (*o == c || o.scope().overlaps(c.scope())));
         let mut bindings = BTreeMap::new();
+        let mut changed = BTreeSet::new();
         for &c in Command::ALL {
-            let list: Vec<Binding> = match overrides.get(c.id()) {
-                Some(v) => v.iter().filter_map(|s| Binding::parse(s)).collect(),
-                None => c.defaults().iter().filter_map(|s| Binding::parse(s)).collect(),
-            };
-            bindings.insert(c, list);
+            let entries = entries(overrides, c);
+            if entries != c.defaults() {
+                changed.insert(c);
+            }
+            let key = |s: &String| if s == PLACE { place(tools, c).filter(|b| free(c, b)) } else { Binding::parse(s) };
+            bindings.insert(c, entries.iter().filter_map(key).collect());
         }
-        Keymap { bindings }
+        Keymap { bindings, changed }
     }
 
     /// A keymap where every command is bound to just `b` (for consuming one
     /// particular binding).
     pub fn single(b: Binding) -> Keymap {
-        Keymap { bindings: Command::ALL.iter().map(|&c| (c, vec![b])).collect() }
+        Keymap { bindings: Command::ALL.iter().map(|&c| (c, vec![b])).collect(), changed: BTreeSet::new() }
     }
 
     pub fn get(&self, c: Command) -> &[Binding] {
@@ -248,49 +278,7 @@ impl Keymap {
     }
 
     pub fn is_default(&self, c: Command) -> bool {
-        let defaults: Vec<Binding> = c.defaults().iter().filter_map(|s| Binding::parse(s)).collect();
-        self.get(c) == defaults.as_slice()
-    }
-}
-
-/// Editing helpers over the config's override map.
-pub mod edit {
-    use super::*;
-
-    fn set(overrides: &mut BTreeMap<String, Vec<String>>, c: Command, list: &[Binding]) {
-        let defaults: Vec<Binding> = c.defaults().iter().filter_map(|s| Binding::parse(s)).collect();
-        if list == defaults.as_slice() {
-            overrides.remove(c.id());
-        } else {
-            overrides.insert(c.id().to_string(), list.iter().map(|b| b.to_config()).collect());
-        }
-    }
-
-    /// Add `b` to `c`, taking it away from any command it conflicts with.
-    /// Returns the commands that lost it.
-    pub fn add(overrides: &mut BTreeMap<String, Vec<String>>, c: Command, b: Binding) -> Vec<Command> {
-        let km = Keymap::from_overrides(overrides);
-        let stolen = km.conflicts(c, b);
-        for &o in &stolen {
-            let list: Vec<Binding> = km.get(o).iter().copied().filter(|x| *x != b).collect();
-            set(overrides, o, &list);
-        }
-        let mut list = km.get(c).to_vec();
-        if !list.contains(&b) {
-            list.push(b);
-        }
-        set(overrides, c, &list);
-        stolen
-    }
-
-    pub fn remove(overrides: &mut BTreeMap<String, Vec<String>>, c: Command, b: Binding) {
-        let km = Keymap::from_overrides(overrides);
-        let list: Vec<Binding> = km.get(c).iter().copied().filter(|x| *x != b).collect();
-        set(overrides, c, &list);
-    }
-
-    pub fn reset(overrides: &mut BTreeMap<String, Vec<String>>, c: Command) {
-        overrides.remove(c.id());
+        !self.changed.contains(&c)
     }
 }
 
@@ -384,117 +372,4 @@ pub fn fill(ctx: &Context, text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_default_parses_and_round_trips() {
-        for &c in Command::ALL {
-            assert!(!c.defaults().is_empty(), "{c:?} has a default");
-            for d in c.defaults() {
-                let b = Binding::parse(d).unwrap_or_else(|| panic!("{d} parses"));
-                assert_eq!(Binding::parse(&b.to_config()), Some(b));
-                assert!(b.usable(), "{d}");
-            }
-            assert_eq!(Command::from_id(c.id()), Some(c));
-        }
-    }
-
-    #[test]
-    fn defaults_have_no_conflicts() {
-        let km = Keymap::default();
-        for &c in Command::ALL {
-            for &b in km.get(c) {
-                assert!(km.conflicts(c, b).is_empty(), "{c:?} {b:?} conflicts with {:?}", km.conflicts(c, b));
-            }
-        }
-    }
-
-    #[test]
-    fn parsing() {
-        let b = Binding::parse("ctrl+alt+f5").unwrap();
-        assert!(b.ctrl && b.alt && !b.cmd && b.key == Key::F5);
-        assert!(b.usable());
-        assert_eq!(Binding::parse("Cmd+Shift+g").unwrap().key, Key::G);
-        assert_eq!(Binding::parse("Cmd+Enter").unwrap().key, Key::Enter);
-        assert!(Binding::parse("Hyper+X").is_none());
-        assert!(Binding::parse("Cmd+NotAKey").is_none());
-        assert!(!Binding::parse("Shift+A").unwrap().usable(), "Shift+A is typing");
-        assert!(Binding::parse("F2").unwrap().usable());
-    }
-
-    #[test]
-    fn display_text() {
-        let p = |s| Binding::parse(s).unwrap();
-        assert_eq!(p("Cmd+Shift+G").text_for(true), "Shift+⌘G");
-        assert_eq!(p("Cmd+Shift+G").text_for(false), "Ctrl+Shift+G");
-        assert_eq!(p("Cmd+Slash").text_for(true), "⌘/");
-        assert_eq!(p("Ctrl+Alt+F5").text_for(true), "Ctrl+Option+F5");
-        assert_eq!(p("Alt+Up").text_for(false), "Alt+Up");
-    }
-
-    #[test]
-    fn matching_is_exact() {
-        let g = Binding::parse("Cmd+G").unwrap();
-        let mac_cmd = Modifiers { mac_cmd: true, command: true, ..Default::default() };
-        assert!(g.matches(Key::G, mac_cmd, true));
-        assert!(!g.matches(Key::G, Modifiers { shift: true, ..mac_cmd }, true), "Shift+⌘G is not ⌘G");
-        assert!(!g.matches(Key::G, Modifiers::CTRL, true), "Control is not ⌘ on a Mac");
-        // Windows/Linux: Ctrl is the command key
-        let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
-        assert!(g.matches(Key::G, ctrl, false));
-        assert_eq!(Binding::from_press(Key::G, ctrl, false), g);
-        assert_eq!(Binding::from_press(Key::G, mac_cmd, true), g);
-    }
-
-    #[test]
-    fn overrides_add_remove_reset() {
-        let mut o = BTreeMap::new();
-        let f6 = Binding::parse("F6").unwrap();
-        assert!(edit::add(&mut o, Command::Compile, f6).is_empty());
-        let km = Keymap::from_overrides(&o);
-        assert_eq!(km.get(Command::Compile).len(), 2);
-        assert!(!km.is_default(Command::Compile));
-        // Taking ⌘S for Compile removes it from Save.
-        let cmd_s = Binding::parse("Cmd+S").unwrap();
-        assert_eq!(edit::add(&mut o, Command::Compile, cmd_s), vec![Command::Save]);
-        let km = Keymap::from_overrides(&o);
-        assert!(km.get(Command::Save).is_empty());
-        assert!(km.get(Command::Compile).contains(&cmd_s));
-        edit::remove(&mut o, Command::Compile, f6);
-        edit::remove(&mut o, Command::Compile, cmd_s);
-        assert!(Keymap::from_overrides(&o).is_default(Command::Compile));
-        assert!(!o.contains_key("compile"), "back to default leaves no override");
-        edit::reset(&mut o, Command::Save);
-        assert!(o.is_empty());
-        // An explicitly empty list means "no shortcut", not "default".
-        o.insert("quit".into(), vec![]);
-        assert!(Keymap::from_overrides(&o).get(Command::Quit).is_empty());
-        // Junk is ignored.
-        o.insert("no-such-command".into(), vec!["Cmd+K".into()]);
-        o.insert("find".into(), vec!["Bogus+K".into(), "Cmd+K".into()]);
-        let km = Keymap::from_overrides(&o);
-        assert_eq!(km.get(Command::Find), &[Binding::parse("Cmd+K").unwrap()]);
-    }
-
-    #[test]
-    fn scopes() {
-        // Commit and whiteboard duplicate don't clash with the editor.
-        let o = BTreeMap::new();
-        let km = Keymap::from_overrides(&o);
-        let cmd_d = Binding::parse("Cmd+D").unwrap();
-        assert!(km.conflicts(Command::ToggleComment, cmd_d).is_empty());
-        assert_eq!(km.conflicts(Command::Quit, cmd_d), vec![Command::Duplicate], "global keys clash with everything");
-        // Undo/redo are shared by editor and whiteboard, so Duplicate can't take ⌘Z.
-        assert_eq!(km.conflicts(Command::Duplicate, Binding::parse("Cmd+Z").unwrap()), vec![Command::Undo]);
-    }
-
-    #[test]
-    fn fill_placeholders() {
-        let ctx = Context::default();
-        install(&ctx, &Keymap::default());
-        let s = fill(&ctx, "Press {key:save} or {key:nope}.");
-        assert!(s.starts_with("Press ") && s.contains("S") && s.ends_with("no shortcut."), "{s}");
-        assert_eq!(fill(&ctx, "plain {key:unterminated"), "plain {key:unterminated");
-    }
-}
+mod tests;

@@ -70,12 +70,25 @@ pub enum Icon {
 /// An icon-only sidebar button with a tooltip (title + description).
 /// `selected` draws the accent pill and side indicator.
 pub fn sidebar_button(ui: &mut egui::Ui, icon: Icon, selected: bool, title: &str, description: &str) -> Response {
+    sidebar_icon(ui, icon, selected, title, description, Sense::click())
+}
+
+/// A sidebar button that can also be dragged (faint while it is).
+pub fn sidebar_tool(ui: &mut egui::Ui, icon: Icon, selected: bool, title: &str, description: &str) -> Response {
+    sidebar_icon(ui, icon, selected, title, description, Sense::click_and_drag())
+}
+
+fn sidebar_icon(ui: &mut egui::Ui, icon: Icon, selected: bool, title: &str, description: &str, sense: Sense) -> Response {
     let size = Vec2::splat(40.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, sense);
     let p = theme::current(ui);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let hovered = response.hovered();
+        if response.dragged() {
+            paint(painter, Rect::from_center_size(rect.center(), Vec2::splat(22.0)), icon, p.muted.gamma_multiply(0.4));
+            return response.accessible_name(title);
+        }
         if selected {
             painter.rect_filled(rect, 8.0, p.accent_soft);
             let bar = Rect::from_min_size(pos2(ui.max_rect().left(), rect.top() + 9.0), vec2(3.0, rect.height() - 18.0));
@@ -109,6 +122,13 @@ pub fn badge(ui: &egui::Ui, rect: Rect, count: usize) {
     let r = Rect::from_center_size(pos2(rect.right() - 7.0, rect.top() + 8.0), vec2(w, 16.0));
     ui.painter().rect_filled(r, 8.0, p.accent);
     ui.painter().galley(r.center() - galley.size() / 2.0, galley, p.on_accent);
+}
+
+/// The icon held by the pointer while its sidebar button is dragged.
+pub fn dragged_icon(painter: &egui::Painter, p: &theme::Palette, icon: Icon, center: egui::Pos2) {
+    let rect = Rect::from_center_size(center, Vec2::splat(40.0));
+    painter.rect(rect, 8.0, p.surface, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+    paint(painter, Rect::from_center_size(center, Vec2::splat(22.0)), icon, p.accent);
 }
 
 /// A small frameless icon button with a tooltip.

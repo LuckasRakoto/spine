@@ -24,7 +24,7 @@ fn rebinding_shortcuts() {
     h.key_press(egui::Key::F7);
     h.run_steps(2);
     assert!(!crate::keymap::capturing(&h.ctx));
-    assert_eq!(h.state().config.keybindings.get("view-library"), Some(&vec!["Cmd+2".to_string(), "F7".to_string()]));
+    assert_eq!(h.state().config.keybindings.get("view-library"), Some(&vec![crate::keymap::PLACE.to_string(), "F7".to_string()]));
     // and it works
     h.get_by_label("Write").click();
     h.run_steps(2);
@@ -45,7 +45,7 @@ fn rebinding_shortcuts() {
     // while capturing, ⌘S doesn't save — it becomes the binding
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     h.run_steps(2);
-    let km = crate::keymap::Keymap::from_overrides(&h.state().config.keybindings);
+    let km = h.state().config.keymap();
     assert!(km.get(Command::Save).is_empty(), "Save lost ⌘S");
     assert_eq!(km.get(Command::Compile).len(), 2);
     h.get_by_label("Reset Save all (and compile, if enabled)").click();
