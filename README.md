@@ -36,7 +36,9 @@ and no services: everything lives in your project folder.
 - **Paper library**: add papers through a form that follows the BibTeX entry
   type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
   generated automatically. Swipe left on a paper with two fingers on the
-  trackpad (or right-click it) to delete it, after a confirmation.
+  trackpad (or right-click it) to delete it, after a confirmation. `⌘Z` brings
+  it back with its PDF, notes and annotations, until you close the project or
+  git replaces the library (a pull or a rollback).
 - **Papers just for reading**: **Add PDFs…** (or drop PDFs onto the window)
   puts papers in the library without making them references: they're marked
   *not in .bib* and left out of `references.bib`. **Add to .bib** fills in
@@ -45,7 +47,7 @@ and no services: everything lives in your project folder.
 - **Paper reader**: read attached PDFs in the app with a highlighter, pen,
   post-it notes and an eraser. The highlighter selects text when you drag over
   text, and draws a box anywhere else (figures, scanned pages). Annotations are saved in the library and never
-  change the PDF file.
+  change the PDF file. `⌘Z` and `Shift+⌘Z` undo and redo them.
 - **Paper overview**: summary/notes, ideas for the project, tags, rating,
   reading status, date added / last opened / times opened, reading progress,
   the list of annotations, and every place the paper is cited in the project.
@@ -220,7 +222,7 @@ command you never touched picks up any new default in later versions.
 | Shortcut | Action |
 | --- | --- |
 | `⌘S` | Save all, then compile (turn off in Settings > Editor > "Compile when saving"). A save during a compile queues another compile. Autosave never compiles. |
-| `⌘Z` / `Shift+⌘Z` or `⌘Y` | Undo / redo, per file (also undoes citation inserts, comment toggles and replace-all) |
+| `⌘Z` / `Shift+⌘Z` or `⌘Y` | Undo / redo, per file (also undoes citation inserts, comment toggles and replace-all). In the library, per paper: annotations, notes, ideas, tags, status and rating; also deleting a paper (not BibTeX edits or attaching PDFs). |
 | `⌘Enter` | Compile |
 | `⌘B`, `⌘I`, `⌘U` | Bold, italic, underline (`\textbf`, `\textit`, `\underline`) in a LaTeX file: wraps the selection, or with nothing selected puts the cursor inside the braces. Pressing it again on wrapped text takes the command off. |
 | `⌘E`, `Shift+⌘M` | Emphasis (`\emph`), monospace (`\texttt`), the same way |
