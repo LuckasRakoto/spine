@@ -22,6 +22,7 @@ mod library;
 mod panels;
 mod pdf_drag;
 mod project;
+mod reader;
 mod sample_pdf;
 mod screenshots;
 mod settings;
@@ -74,7 +75,7 @@ fn demo_workspace(dir: &Path) -> PathBuf {
     p.notes = "Introduces the Transformer: attention only, no recurrence.".into();
     p.ideas = "Baseline architecture for chapter 3.".into();
     p.tags = vec!["nlp".into(), "transformers".into()];
-    p.add_annotation(0, [255, 221, 0], AnnotationKind::Highlight { rect: [60.0, 175.0, 300.0, 215.0] }, "Key claim".into());
+    p.add_annotation(0, [255, 221, 0], AnnotationKind::Highlight { rect: [60.0, 175.0, 300.0, 215.0], lines: vec![] }, "Key claim".into());
     p.add_annotation(0, [255, 105, 180], AnnotationKind::Sticky { pos: [520.0, 140.0] }, "Compare with RNN baselines".into());
     p.add_annotation(
         0,

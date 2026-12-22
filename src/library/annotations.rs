@@ -21,8 +21,14 @@ pub const ANNOTATION_COLORS: [(&str, [u8; 3]); 5] = [
 /// from the top-left corner of the page, so they are independent of zoom.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AnnotationKind {
-    /// Translucent marker rectangle: `[x0, y0, x1, y1]`.
-    Highlight { rect: [f32; 4] },
+    /// Translucent marker rectangle: `[x0, y0, x1, y1]`. For highlighted
+    /// text, `lines` has a box for each line and `rect` goes around them all
+    /// (which is what versions of Spine without `lines` show).
+    Highlight {
+        rect: [f32; 4],
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<[f32; 4]>,
+    },
     /// Freehand pen stroke.
     Ink { points: Vec<[f32; 2]>, width: f32 },
     /// Post-it note anchored at a point.
@@ -55,7 +61,7 @@ impl Annotation {
     /// Bounding box in page points `[x0, y0, x1, y1]`.
     pub fn bounds(&self) -> [f32; 4] {
         match &self.kind {
-            AnnotationKind::Highlight { rect } => normalize_rect(*rect),
+            AnnotationKind::Highlight { rect, .. } => normalize_rect(*rect),
             AnnotationKind::Ink { points, width } => {
                 let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
                 for p in points {
@@ -82,16 +88,18 @@ impl Annotation {
                 points.windows(2).any(|w| dist_to_segment([x, y], w[0], w[1]) <= t)
                     || points.first().is_some_and(|p| ((p[0] - x).powi(2) + (p[1] - y).powi(2)).sqrt() <= t)
             }
-            _ => {
-                let b = self.bounds();
-                x >= b[0] - tolerance && x <= b[2] + tolerance && y >= b[1] - tolerance && y <= b[3] + tolerance
-            }
+            AnnotationKind::Highlight { lines, .. } if !lines.is_empty() => lines.iter().any(|b| in_box(b, x, y, tolerance)),
+            _ => in_box(&self.bounds(), x, y, tolerance),
         }
     }
 }
 
 /// Side length of a post-it icon, in page points.
 pub const STICKY_SIZE: f32 = 18.0;
+
+fn in_box(b: &[f32; 4], x: f32, y: f32, tolerance: f32) -> bool {
+    x >= b[0] - tolerance && x <= b[2] + tolerance && y >= b[1] - tolerance && y <= b[3] + tolerance
+}
 
 pub fn normalize_rect(r: [f32; 4]) -> [f32; 4] {
     [r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3])]

@@ -39,7 +39,8 @@ and no services: everything lives in your project folder.
   their details when you need them; citing one in the project adds it by
   itself. An uncited reference can go back with **Out of .bib**.
 - **Paper reader**: read attached PDFs in the app with a highlighter, pen,
-  post-it notes and an eraser. Annotations are saved in the library and never
+  post-it notes and an eraser. The highlighter selects text when you drag over
+  text, and draws a box anywhere else (figures, scanned pages). Annotations are saved in the library and never
   change the PDF file.
 - **Paper overview**: summary/notes, ideas for the project, tags, rating,
   reading status, date added / last opened / times opened, reading progress,

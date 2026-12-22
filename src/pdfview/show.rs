@@ -16,6 +16,10 @@ impl PdfViewer {
             self.tool = Tool::Browse;
         }
         self.toolbar(ui, annotating, ui.available_width());
+        if self.tool == Tool::Highlight {
+            // The highlighter selects text, so it needs to know where it is.
+            self.find.poll(ui.ctx(), self.path.as_deref(), self.generation);
+        }
         if self.find.open
             && let Some(target) = self.find.bar(ui, self.path.as_deref(), self.generation, self.current_page)
         {
@@ -200,9 +204,16 @@ impl PdfViewer {
                 resp.sync_click = Some(hit);
             }
 
+            // The highlighter starts where the button went down: by the time it
+            // counts as a drag, the pointer is a few characters further.
+            let started_at = if self.tool == Tool::Highlight { ui.input(|i| i.pointer.press_origin()).or(pointer) } else { pointer };
             if response.drag_started()
-                && let Some((page, x, y)) = pointer.and_then(page_under) {
+                && let Some((page, x, y)) = started_at.and_then(page_under) {
+                    let text = self.find.page_text(page).filter(|t| select::over_text(t, Pos2::new(x, y), TEXT_TOLERANCE));
                     self.drag = match self.tool {
+                        Tool::Highlight if annotating && let Some(at) = text.and_then(|t| select::caret_at(t, Pos2::new(x, y))) => {
+                            Some(Drag::Text { page, anchor: at, current: at })
+                        }
                         Tool::Highlight if annotating => Some(Drag::Highlight { page, start: Pos2::new(x, y), current: Pos2::new(x, y) }),
                         Tool::Pen if annotating => Some(Drag::Ink { page, points: vec![[x, y]] }),
                         _ => None,
@@ -214,6 +225,12 @@ impl PdfViewer {
                         Some(Drag::Highlight { page, current, .. }) => {
                             let r = page_rect(*page);
                             *current = Pos2::new(((pos.x - r.min.x) / zoom).clamp(0.0, r.width() / zoom), ((pos.y - r.min.y) / zoom).clamp(0.0, r.height() / zoom));
+                        }
+                        Some(Drag::Text { page, current, .. }) => {
+                            let at = ((pos - page_rect(*page).min) / zoom).to_pos2();
+                            if let Some(caret) = self.find.page_text(*page).and_then(|t| select::caret_at(t, at)) {
+                                *current = caret;
+                            }
                         }
                         Some(Drag::Ink { page, points }) => {
                             let r = page_rect(*page);
@@ -237,6 +254,13 @@ impl PdfViewer {
                     let b = r.min + current.to_vec2() * zoom;
                     painter.rect_filled(Rect::from_two_pos(a, b), 0.0, highlight_fill(self.color));
                 }
+                Some(Drag::Text { page, anchor, current }) => {
+                    if let Some(t) = self.find.page_text(*page) {
+                        for b in select::selection(t, *anchor, *current) {
+                            painter.rect_filled(on_screen(&b, page_rect(*page), zoom), 1.0, highlight_fill(self.color));
+                        }
+                    }
+                }
                 Some(Drag::Ink { page, points }) => {
                     let r = page_rect(*page);
                     let pts: Vec<Pos2> = points.iter().map(|p| r.min + vec2(p[0], p[1]) * zoom).collect();
@@ -250,7 +274,14 @@ impl PdfViewer {
                         Drag::Highlight { page, start, current } => {
                             let rect = library::normalize_rect([start.x, start.y, current.x, current.y]);
                             if rect[2] - rect[0] > 2.0 && rect[3] - rect[1] > 2.0 {
-                                p.add_annotation(page, self.color, AnnotationKind::Highlight { rect }, String::new());
+                                p.add_annotation(page, self.color, AnnotationKind::Highlight { rect, lines: Vec::new() }, String::new());
+                                resp.annotations_changed = true;
+                            }
+                        }
+                        Drag::Text { page, anchor, current } => {
+                            let lines = self.find.page_text(page).map(|t| select::selection(t, anchor, current)).unwrap_or_default();
+                            if !lines.is_empty() {
+                                p.add_annotation(page, self.color, AnnotationKind::Highlight { rect: select::around(&lines), lines }, String::new());
                                 resp.annotations_changed = true;
                             }
                         }
@@ -275,9 +306,19 @@ impl PdfViewer {
                             && !a.text.is_empty() {
                                 tooltip = Some(a.text.clone());
                             }
+            let selects_text = match &self.drag {
+                Some(d) => matches!(d, Drag::Text { .. }),
+                None => {
+                    self.tool == Tool::Highlight
+                        && response.hover_pos().and_then(page_under).is_some_and(|(page, x, y)| {
+                            self.find.page_text(page).is_some_and(|t| select::over_text(t, Pos2::new(x, y), TEXT_TOLERANCE))
+                        })
+                }
+            };
             let cursor = match self.tool {
                 // Nothing to drag when the whole document fits.
                 Tool::Browse if rect.width() > viewport.width() + 0.5 || rect.height() > viewport.height() + 0.5 => egui::CursorIcon::Grab,
+                Tool::Highlight if selects_text => egui::CursorIcon::Text,
                 Tool::Highlight | Tool::Pen => egui::CursorIcon::Crosshair,
                 Tool::Sticky => egui::CursorIcon::Cell,
                 Tool::Eraser => egui::CursorIcon::NotAllowed,
@@ -316,19 +357,30 @@ impl PdfViewer {
     }
 }
 
+/// How far from the text, in page points, the highlighter still selects it.
+const TEXT_TOLERANCE: f32 = 1.0;
+
+/// A box in page points, on the page drawn at `r`.
+fn on_screen(b: &[f32; 4], r: Rect, zoom: f32) -> Rect {
+    Rect::from_min_max(r.min + vec2(b[0], b[1]) * zoom, r.min + vec2(b[2], b[3]) * zoom)
+}
+
 pub(super) fn draw_annotations(painter: &egui::Painter, paper: &Paper, page: usize, r: Rect, zoom: f32, editing: Option<u64>) {
     for a in paper.annotations.iter().filter(|a| a.page == page) {
         let selected = editing == Some(a.id);
         match &a.kind {
-            AnnotationKind::Highlight { rect } => {
-                let rr = Rect::from_min_max(r.min + vec2(rect[0], rect[1]) * zoom, r.min + vec2(rect[2], rect[3]) * zoom);
-                painter.rect_filled(rr, 1.0, highlight_fill(a.color));
-                if selected {
-                    painter.rect_stroke(rr, 1.0, Stroke::new(1.5, rgb(a.color)), egui::StrokeKind::Outside);
+            AnnotationKind::Highlight { rect, lines } => {
+                let boxes = if lines.is_empty() { std::slice::from_ref(rect) } else { lines };
+                for b in boxes {
+                    let rr = on_screen(b, r, zoom);
+                    painter.rect_filled(rr, 1.0, highlight_fill(a.color));
+                    if selected {
+                        painter.rect_stroke(rr, 1.0, Stroke::new(1.5, rgb(a.color)), egui::StrokeKind::Outside);
+                    }
                 }
                 if !a.text.is_empty() {
                     // little speech-bubble marker for commented highlights
-                    painter.circle_filled(rr.right_top(), 4.0, rgb(a.color));
+                    painter.circle_filled(on_screen(&boxes[0], r, zoom).right_top(), 4.0, rgb(a.color));
                 }
             }
             AnnotationKind::Ink { points, width } => {

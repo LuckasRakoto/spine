@@ -167,7 +167,16 @@ mod extract {
                 // Glyph space is in font units (1000 per em), y up.
                 let advance = advance.filter(|a| *a > 0.0 && *a < 3000.0).unwrap_or(500.0) as f64;
                 let t = props.transform * g.transform();
-                let corners = [(0.0, -220.0), (advance, -220.0), (0.0, 780.0), (advance, 780.0)].map(|(x, y)| t * Point::new(x, y));
+                // TeX's big symbols (sums, roots, tall brackets) hang below
+                // the baseline: they sit where their outline is.
+                let (mut bottom, mut top) = (-220.0, 780.0);
+                if let Glyph::Outline(o) = &**g {
+                    let b = o.outline().control_box();
+                    if b.y0 < -500.0 && b.y1 > b.y0 {
+                        (bottom, top) = (b.y0, b.y1);
+                    }
+                }
+                let corners = [(0.0, bottom), (advance, bottom), (0.0, top), (advance, top)].map(|(x, y)| t * Point::new(x, y));
                 let (mut lo, mut hi) = (egui::pos2(f32::MAX, f32::MAX), egui::pos2(f32::MIN, f32::MIN));
                 for p in corners {
                     lo = lo.min(egui::pos2(p.x as f32, p.y as f32));
@@ -204,7 +213,7 @@ impl PdfFind {
 
     /// Reads the PDF's text when it isn't read yet (or the PDF changed) and
     /// takes in the pages read since the last frame.
-    fn poll(&mut self, ctx: &egui::Context, path: Option<&Path>, generation: u64) {
+    pub(super) fn poll(&mut self, ctx: &egui::Context, path: Option<&Path>, generation: u64) {
         if self.text_generation != Some(generation)
             && let Some(path) = path
         {
@@ -237,6 +246,16 @@ impl PdfFind {
         }
     }
 
+    /// The text of a page, once it has been read.
+    pub(super) fn page_text(&self, page: usize) -> Option<&PageText> {
+        self.pages.get(page)?.as_ref()
+    }
+
+    /// Another PDF was opened: the text read so far isn't its text.
+    pub(super) fn forget_text(&mut self) {
+        self.pages.clear();
+    }
+
     fn search(&mut self, from_page: usize) {
         let q = normalize(&self.query, self.case_sensitive);
         self.matches = self.pages.iter().enumerate().filter_map(|(i, p)| p.as_ref().map(|p| (i, p))).flat_map(|(i, p)| find_in_page(i, p, &q, self.case_sensitive)).collect();
@@ -260,6 +279,17 @@ impl PdfFind {
         self.target()
     }
 
+    /// Goes to the first match from `from_page` on when none is current yet:
+    /// the query was typed before the pages with its matches were read.
+    fn pick_match(&mut self, from_page: usize) -> Option<(usize, f32)> {
+        if self.current.is_some() {
+            return None;
+        }
+        let all_read = self.pages.iter().all(Option::is_some);
+        self.current = self.matches.iter().position(|m| m.page >= from_page).or((all_read && !self.matches.is_empty()).then_some(0));
+        self.target()
+    }
+
     fn target(&self) -> Option<(usize, f32)> {
         let m = self.matches.get(self.current?)?;
         Some((m.page, m.rects.first().map_or(0.0, |r| r.center().y)))
@@ -269,7 +299,7 @@ impl PdfFind {
     /// match changed.
     pub fn bar(&mut self, ui: &mut egui::Ui, path: Option<&Path>, generation: u64, current_page: usize) -> Option<(usize, f32)> {
         self.poll(ui.ctx(), path, generation);
-        let mut scroll = None;
+        let mut scroll = self.pick_match(current_page);
         ui.horizontal(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Find in PDF").desired_width(160.0));
             if self.focus {
@@ -419,6 +449,21 @@ mod tests {
         assert!(r.min.y > 60.0 && r.max.y < 80.0 && r.min.y < 72.0 && r.max.y > 72.0, "{r:?}");
         let second = find_in_page(0, &text, &normalize("second", false), false);
         assert!(second[0].rects[0].center().y > r.center().y + 15.0, "the second line is lower");
+    }
+
+    #[test]
+    fn goes_to_a_match_read_after_typing() {
+        let mut t = PageText::default();
+        line(&mut t, &["a"], 0.0);
+        let mut f = PdfFind { query: "a".into(), pages: vec![None, None], ..Default::default() };
+        f.search(1);
+        assert_eq!(f.pick_match(1), None, "nothing read yet");
+        f.pages[0] = Some(t);
+        f.matches = find_in_page(0, f.pages[0].as_ref().unwrap(), &['a'], false);
+        assert_eq!(f.pick_match(1), None, "page 2 may still have one");
+        f.pages[1] = Some(PageText::default());
+        assert_eq!(f.pick_match(1).map(|t| t.0), Some(0));
+        assert_eq!(f.pick_match(1), None, "only once");
     }
 
     #[test]
