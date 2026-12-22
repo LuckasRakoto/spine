@@ -21,6 +21,7 @@ mod glyphs;
 mod library;
 mod panels;
 mod pdf_drag;
+mod pdf_links;
 mod project;
 mod reader;
 mod sample_pdf;

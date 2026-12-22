@@ -109,22 +109,27 @@ fn line_boxes(rects: &[Rect]) -> Vec<Rect> {
     out
 }
 
+/// Reads the text of one page.
+pub(super) fn read_page<'a>(page: &hayro::hayro_syntax::page::Page<'a>, cache: &hayro::hayro_interpret::InterpreterCache<'a>) -> PageText {
+    use hayro::hayro_interpret::{Context, InterpreterSettings, TransformExt, interpret_page};
+    let (w, h) = page.render_dimensions();
+    let transform = page.initial_transform(true).to_kurbo();
+    let bbox = hayro::kurbo::Rect::new(0.0, 0.0, w as f64, h as f64);
+    let mut ictx = Context::new(transform, bbox, cache, page.xref(), InterpreterSettings::default());
+    let mut dev = extract::TextDevice::default();
+    interpret_page(page, &mut ictx, &mut dev);
+    dev.text
+}
+
 /// Reads the text of every page of the PDF at `path`, sending each page as
 /// it is done. Stops early when the viewer no longer wants it.
 fn read_text(path: PathBuf, generation: u64, tx: mpsc::Sender<(u64, usize, usize, PageText)>, ctx: egui::Context) {
-    use hayro::hayro_interpret::{Context, InterpreterCache, InterpreterSettings, TransformExt, interpret_page};
     let Ok(data) = std::fs::read(&path) else { return };
     let Ok(pdf) = hayro::hayro_syntax::Pdf::new(data) else { return };
     let pages = pdf.pages();
-    let cache = InterpreterCache::new();
+    let cache = hayro::hayro_interpret::InterpreterCache::new();
     for (i, page) in pages.iter().enumerate() {
-        let (w, h) = page.render_dimensions();
-        let transform = page.initial_transform(true).to_kurbo();
-        let bbox = hayro::kurbo::Rect::new(0.0, 0.0, w as f64, h as f64);
-        let mut ictx = Context::new(transform, bbox, &cache, page.xref(), InterpreterSettings::default());
-        let mut dev = extract::TextDevice::default();
-        interpret_page(page, &mut ictx, &mut dev);
-        if tx.send((generation, i, pages.len(), dev.text)).is_err() {
+        if tx.send((generation, i, pages.len(), read_page(page, &cache))).is_err() {
             return;
         }
         ctx.request_repaint();

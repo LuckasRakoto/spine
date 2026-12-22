@@ -5,12 +5,16 @@ use super::*;
 pub(super) enum Cmd {
     Load { generation: u64, path: PathBuf },
     Render { generation: u64, page: usize, scale: f32 },
+    /// Find what to highlight at the target of a link.
+    Locate { generation: u64, place: links::Place },
     /// Drop queued renders outside this page range.
     Retain { generation: u64, first: usize, last: usize },
 }
 
 pub(super) enum Msg {
     Loaded { generation: u64, sizes: Vec<Vec2> },
+    Links { generation: u64, pages: Vec<Vec<links::Link>> },
+    Located { generation: u64, page: usize, rect: Rect },
     Failed { generation: u64, error: String },
     Rendered { generation: u64, page: usize, scale: f32, image: ColorImage },
 }
@@ -68,10 +72,14 @@ pub(super) fn worker_loop(rx: Receiver<Cmd>, tx: Sender<Msg>, ctx: egui::Context
         }).collect();
         log::debug!("PDF loaded: {} ({} pages, {bytes} bytes)", path.display(), sizes.len());
         send(Msg::Loaded { generation, sizes });
+        let links::Links { pages, sources } = links::read_links(&pdf);
+        log::debug!("read {} links", pages.iter().map(Vec::len).sum::<usize>());
+        send(Msg::Links { generation, pages });
 
         let cache = RenderCache::new();
         let interp = InterpreterSettings::default();
         let render_settings = RenderSettings::default();
+        let text_cache = hayro::hayro_interpret::InterpreterCache::new();
         let mut queue: Vec<(usize, f32)> = Vec::new();
         'doc: loop {
             let mut handle = |cmd: Cmd, queue: &mut Vec<(usize, f32)>| -> bool {
@@ -83,6 +91,13 @@ pub(super) fn worker_loop(rx: Receiver<Cmd>, tx: Sender<Msg>, ctx: egui::Context
                     Cmd::Render { generation: g, page, scale } if g == generation => {
                         queue.retain(|(p, _)| *p != page);
                         queue.push((page, scale));
+                    }
+                    Cmd::Locate { generation: g, place } if g == generation => {
+                        if let Some(page) = pdf.pages().get(place.page)
+                            && let Some(rect) = entry::entry_at(&find::read_page(page, &text_cache), &place, &sources)
+                        {
+                            send(Msg::Located { generation, page: place.page, rect });
+                        }
                     }
                     Cmd::Retain { generation: g, first, last } if g == generation => {
                         queue.retain(|(p, _)| *p + 1 >= first && *p <= last + 1);

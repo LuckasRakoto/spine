@@ -68,6 +68,10 @@ impl PdfViewer {
         if let Some((page, y)) = self.pending_scroll.take() {
             if let Some(top) = tops.get(page) {
                 area = area.vertical_scroll_offset((top + y * zoom - avail.y / 2.5).max(0.0));
+                let left = (content_w.max(avail.x) - self.sizes[page].x * zoom) / 2.0;
+                if let Some(x) = self.scroll_x_to_link(left, avail.x) {
+                    area = area.horizontal_scroll_offset(x);
+                }
             }
         } else if (zoom - old_zoom).abs() > 1e-4 && old_zoom > 0.0 {
             // Keep the same part of the document in view while zooming.
@@ -76,6 +80,7 @@ impl PdfViewer {
 
         let ppp = ui.ctx().pixels_per_point();
         let pdf_id = self.id;
+        let mut link_click = None;
         let out = area.show_viewport(ui, |ui, viewport| {
             // When browsing, drags are left to the scroll area behind the pages.
             let sense = if browsing { Sense::click() } else { Sense::click_and_drag() };
@@ -129,6 +134,7 @@ impl PdfViewer {
                     draw_annotations(&painter, p, i, r, zoom, self.editing);
                 }
                 self.find.paint(&painter, i, r, zoom);
+                self.paint_mark(&painter, i, r, zoom);
             }
 
             // Forward-search flash marker.
@@ -160,7 +166,12 @@ impl PdfViewer {
             let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
             let tol = 4.0 / zoom;
 
+            // The hand tool follows links (⌘-click goes to the source instead).
+            let link = pointer.filter(|_| browsing && !modifiers.command && !modifiers.ctrl).and_then(page_under).and_then(|at| self.link_at(at, paper.as_deref()));
+            let again = response.double_clicked() || response.triple_clicked();
+            let on_link = link.is_some() || (again && self.followed_link);
             if response.clicked()
+                && !on_link
                 && let Some(pos) = pointer {
                     if let Some((page, x, y)) = page_under(pos) {
                         if modifiers.command || modifiers.ctrl {
@@ -199,6 +210,7 @@ impl PdfViewer {
             // jumps to the source, like Overleaf.
             if !annotating
                 && response.double_clicked()
+                && !self.followed_link
                 && let Some(hit) = pointer.and_then(page_under)
             {
                 resp.sync_click = Some(hit);
@@ -297,6 +309,10 @@ impl PdfViewer {
                 self.drag = None;
             }
 
+            if response.clicked() {
+                link_click = Some((link.clone(), again));
+            }
+
             // Hover tooltips for notes / commented highlights.
             let mut tooltip: Option<String> = None;
             if let (Some(p), Some(pos)) = (paper.as_deref(), response.hover_pos())
@@ -306,6 +322,9 @@ impl PdfViewer {
                             && !a.text.is_empty() {
                                 tooltip = Some(a.text.clone());
                             }
+            if let Some(links::Target::Web(url)) = &link {
+                tooltip.get_or_insert_with(|| url.clone());
+            }
             let selects_text = match &self.drag {
                 Some(d) => matches!(d, Drag::Text { .. }),
                 None => {
@@ -316,6 +335,7 @@ impl PdfViewer {
                 }
             };
             let cursor = match self.tool {
+                _ if link.is_some() => egui::CursorIcon::PointingHand,
                 // Nothing to drag when the whole document fits.
                 Tool::Browse if rect.width() > viewport.width() + 0.5 || rect.height() > viewport.height() + 0.5 => egui::CursorIcon::Grab,
                 Tool::Highlight if selects_text => egui::CursorIcon::Text,
@@ -353,6 +373,9 @@ impl PdfViewer {
             }
         });
         self.last_offset = out.state.clamped_offset();
+        if let Some((link, again)) = link_click {
+            self.click_link(ui.ctx(), link, again);
+        }
         resp
     }
 }

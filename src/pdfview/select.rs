@@ -6,13 +6,13 @@ use egui::{Pos2, Rect, pos2};
 use std::ops::Range;
 
 /// A line of text, or the part of one in a column or table cell.
-struct Line {
+pub(super) struct Line {
     chars: Range<usize>,
-    rect: Rect,
+    pub rect: Rect,
 }
 
 /// The lines of a page, in reading order.
-fn lines(text: &PageText) -> Vec<Line> {
+pub(super) fn lines(text: &PageText) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for (i, r) in text.rects.iter().enumerate().filter(|(_, r)| r.is_positive()) {
         if let Some(l) = out.last_mut() {
