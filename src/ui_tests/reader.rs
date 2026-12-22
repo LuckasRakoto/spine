@@ -215,3 +215,49 @@ fn a_selection_goes_on_over_the_next_page() {
     assert!(text.contains("English constituency trees well.\nModel\nEncoder and decoder"), "{text}");
     assert!(text.ends_with("wrap every sub-layer."), "{text}");
 }
+
+#[test]
+fn delete_removes_the_annotation_clicked_with_the_mouse_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = open_reader(dir.path(), sample_pdf::sample_pdf());
+    let zoom = h.state().ws.as_ref().unwrap().reader.zoom;
+    let below_fit = h.get_by_label("↔ Fit").rect().left_bottom() + vec2(80.0 * zoom, 20.0);
+    let title = find_text(&mut h, below_fit);
+    let line = title + vec2(0.0, 52.0 * zoom);
+    for y in [0.0, 36.0] {
+        mouse_drag(&mut h, line + vec2(0.0, y * zoom), line + vec2(100.0, y) * zoom);
+    }
+    let made = highlights(&h);
+    assert_eq!(made.len(), 2);
+
+    h.state_mut().ws.as_mut().unwrap().reader.tool = Tool::Select;
+    h.run_steps(2);
+    h.key_press(egui::Key::Delete);
+    h.run_steps(2);
+    assert_eq!(highlights(&h).len(), 2, "none was clicked");
+
+    // In its comment, the key is for the text.
+    let on_highlight = line + vec2(50.0 * zoom, 0.0);
+    mouse_click(&mut h, on_highlight);
+    let editor = h.get_by_label("Highlight").rect();
+    mouse_click(&mut h, editor.left_bottom() + vec2(20.0, 25.0));
+    h.event(egui::Event::Text("ab".into()));
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(2);
+    let comment = |h: &Harness<'static, ThesisApp>| h.state().ws.as_ref().unwrap().library.papers[0].annotations[0].text.clone();
+    assert_eq!((highlights(&h).len(), comment(&h).as_str()), (2, "a"));
+
+    // Clicked again, the key deletes that highlight and closes its editor.
+    h.run_steps(5);
+    mouse_click(&mut h, on_highlight);
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(2);
+    assert_eq!(highlights(&h), made[1..]);
+    assert!(h.state().ws.as_ref().unwrap().reader.open_editor().is_none());
+
+    h.run_steps(5);
+    mouse_click(&mut h, on_highlight + vec2(0.0, 36.0 * zoom));
+    h.key_press(egui::Key::Delete);
+    h.run_steps(2);
+    assert!(highlights(&h).is_empty());
+}

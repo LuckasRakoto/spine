@@ -111,7 +111,7 @@ impl Tool {
     fn hint(self) -> &'static str {
         match self {
             Tool::Browse => "Browse: scroll, drag to pan, click an annotation to edit it",
-            Tool::Select => "Mouse: drag over text to select it, then copy it (double-click for a word, triple-click for a line)",
+            Tool::Select => "Mouse: drag over text to select it, then copy it (double-click for a word, triple-click for a line). Click a highlight or note, then press Delete to remove it",
             Tool::Highlight => "Highlighter: drag over text to select it, or anywhere else to draw a box",
             Tool::Pen => "Pen: draw freehand",
             Tool::Sticky => "Post-it: click to place a note",

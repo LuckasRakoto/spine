@@ -1,9 +1,11 @@
-//! The mouse tool: selecting the text of the pages and copying it.
+//! The mouse tool: selecting the text of the pages and copying it, and
+//! deleting the clicked annotation with the Delete key.
 
 use super::find::{PageText, PdfFind};
 use super::select::{self, caret_at};
-use super::{TEXT_TOLERANCE, on_screen};
-use egui::{Color32, PointerButton, Pos2, Rect, Response, Ui, vec2};
+use super::{PdfViewer, TEXT_TOLERANCE, Tool, on_screen};
+use crate::library::Paper;
+use egui::{Color32, Key, PointerButton, Pos2, Rect, Response, Ui, vec2};
 
 /// The colour over selected text. Pages are white in every theme.
 const SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(50, 120, 255, 80);
@@ -134,5 +136,25 @@ impl TextSelection {
                 painter.rect_filled(on_screen(&b, r, zoom), 1.0, SELECTED);
             }
         }
+    }
+}
+
+impl PdfViewer {
+    /// Delete (or Backspace, the Mac's delete key) removes the annotation
+    /// clicked with the mouse tool, unless a text box has the keyboard, like
+    /// its comment. Returns whether it did. Other tools drop the selection.
+    pub(super) fn mouse_tool_keys(&mut self, ctx: &egui::Context, paper: Option<&mut Paper>) -> bool {
+        if self.tool != Tool::Select {
+            self.selected.clear();
+            return false;
+        }
+        let (Some(paper), Some(id)) = (paper, self.editing) else { return false };
+        let pressed = ctx.input(|i| i.modifiers.is_none() && (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace)));
+        if !pressed || !self.active || ctx.egui_wants_keyboard_input() {
+            return false;
+        }
+        paper.remove_annotation(id);
+        self.editing = None;
+        true
     }
 }

@@ -16,9 +16,7 @@ impl PdfViewer {
             self.tool = Tool::Browse;
         }
         self.toolbar(ui, annotating, ui.available_width());
-        if self.tool != Tool::Select {
-            self.selected.clear();
-        }
+        resp.annotations_changed |= self.mouse_tool_keys(ui.ctx(), paper.as_deref_mut());
         if matches!(self.tool, Tool::Highlight | Tool::Select) {
             // These select text, so they need to know where it is.
             self.find.poll(ui.ctx(), self.path.as_deref(), self.generation);
@@ -195,7 +193,8 @@ impl PdfViewer {
                                 _ => {
                                     let hit = p.annotation_at(page, x, y, tol);
                                     self.editing = hit;
-                                    self.focus_editor = hit.is_some();
+                                    // With the mouse tool, Delete is for the annotation.
+                                    self.focus_editor = hit.is_some() && self.tool != Tool::Select;
                                 }
                             }
                         }
