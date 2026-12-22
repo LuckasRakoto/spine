@@ -167,7 +167,16 @@ mod extract {
                 // Glyph space is in font units (1000 per em), y up.
                 let advance = advance.filter(|a| *a > 0.0 && *a < 3000.0).unwrap_or(500.0) as f64;
                 let t = props.transform * g.transform();
-                let corners = [(0.0, -220.0), (advance, -220.0), (0.0, 780.0), (advance, 780.0)].map(|(x, y)| t * Point::new(x, y));
+                // TeX's big symbols (sums, roots, tall brackets) hang below
+                // the baseline: they sit where their outline is.
+                let (mut bottom, mut top) = (-220.0, 780.0);
+                if let Glyph::Outline(o) = &**g {
+                    let b = o.outline().control_box();
+                    if b.y0 < -500.0 && b.y1 > b.y0 {
+                        (bottom, top) = (b.y0, b.y1);
+                    }
+                }
+                let corners = [(0.0, bottom), (advance, bottom), (0.0, top), (advance, top)].map(|(x, y)| t * Point::new(x, y));
                 let (mut lo, mut hi) = (egui::pos2(f32::MAX, f32::MAX), egui::pos2(f32::MIN, f32::MIN));
                 for p in corners {
                     lo = lo.min(egui::pos2(p.x as f32, p.y as f32));
@@ -204,7 +213,7 @@ impl PdfFind {
 
     /// Reads the PDF's text when it isn't read yet (or the PDF changed) and
     /// takes in the pages read since the last frame.
-    fn poll(&mut self, ctx: &egui::Context, path: Option<&Path>, generation: u64) {
+    pub(super) fn poll(&mut self, ctx: &egui::Context, path: Option<&Path>, generation: u64) {
         if self.text_generation != Some(generation)
             && let Some(path) = path
         {
@@ -235,6 +244,16 @@ impl PdfFind {
         if changed && let Some(c) = self.current {
             self.current = (!self.matches.is_empty()).then(|| c.min(self.matches.len() - 1));
         }
+    }
+
+    /// The text of a page, once it has been read.
+    pub(super) fn page_text(&self, page: usize) -> Option<&PageText> {
+        self.pages.get(page)?.as_ref()
+    }
+
+    /// Another PDF was opened: the text read so far isn't its text.
+    pub(super) fn forget_text(&mut self) {
+        self.pages.clear();
     }
 
     fn search(&mut self, from_page: usize) {
