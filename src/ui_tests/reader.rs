@@ -260,4 +260,9 @@ fn delete_removes_the_annotation_clicked_with_the_mouse_tool() {
     h.key_press(egui::Key::Delete);
     h.run_steps(2);
     assert!(highlights(&h).is_empty());
+
+    // ⌘Z brings it back.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(highlights(&h), made[1..]);
 }
