@@ -1,13 +1,16 @@
 //! Undo and redo in the library: annotations, notes, ideas, tags, status and
-//! rating. Each paper has its own steps, so ⌘Z never changes a paper that
-//! isn't on screen. The paper is compared with how it was the frame before,
-//! so whatever changes it is recorded without having to say so. Its BibTeX
-//! details, its PDF and deleting it are not covered.
+//! rating, and deleting a paper. Each paper has its own steps, so ⌘Z never
+//! edits a paper that isn't on screen; a deleted paper comes back whatever is
+//! on screen. The paper is compared with how it was the frame before, so
+//! whatever changes it is recorded without having to say so. Its BibTeX
+//! details and attaching a PDF are not covered.
 
 use super::PaperTab;
+use super::delete::Deleted;
 use crate::app::WsState;
 use crate::library::{Annotation, Paper, ReadStatus};
 use egui::text::{CCursor, CCursorRange};
+use std::sync::Arc;
 
 /// Typing in the same field with shorter pauses than this (in seconds) is one step.
 const GROUP_WINDOW: f64 = 1.2;
@@ -64,9 +67,11 @@ impl<T: Clone + PartialEq> Change<T> {
 /// An annotation and its place in the paper's list (`None`: not there).
 type Placed = Option<(usize, Annotation)>;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct Step {
     paper: u64,
+    /// The paper was deleted, and nothing else.
+    deleted: Option<Arc<Deleted>>,
     notes: Option<Change<String>>,
     ideas: Option<Change<String>>,
     tags: Option<Change<Vec<String>>>,
@@ -215,14 +220,31 @@ impl LibraryHistory {
                 last.apply(&mut start, true);
                 *last = Step { time, press, ..Step::between(p.id, &Content::of(&start), &after) };
             }
-            _ => {
-                self.undo.push(step);
-                if self.undo.len() > MAX_STEPS {
-                    self.undo.remove(0);
-                }
-            }
+            _ => self.push(step),
         }
         self.seen = Some((p.id, after));
+    }
+
+    fn push(&mut self, step: Step) {
+        self.undo.push(step);
+        if self.undo.len() > MAX_STEPS {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Record that a paper was deleted.
+    pub(super) fn record_deleted(&mut self, d: Deleted) {
+        let paper = d.paper.id;
+        self.redo.retain(|s| s.paper != paper);
+        self.push(Step { paper, deleted: Some(Arc::new(d)), ..Default::default() });
+    }
+
+    /// The deletion that undo (or redo) comes to next, if it is one. Undo
+    /// brings back any paper; redo deletes only the one on screen.
+    fn take_deleted(&mut self, on_screen: Option<u64>, undo: bool) -> Option<Arc<Deleted>> {
+        let steps = if undo { &mut self.undo } else { &mut self.redo };
+        let i = steps.iter().rposition(|s| Some(s.paper) == on_screen || (undo && s.deleted.is_some()))?;
+        steps[i].deleted.is_some().then(|| steps.remove(i).deleted).flatten()
     }
 
     /// Undo (or redo) the paper's last step. Returns the step.
@@ -259,8 +281,10 @@ pub(crate) fn text_field(r: &egui::Response, field: Field) {
 impl WsState {
     /// ⌘Z and ⇧⌘Z in the library, before the paper is drawn.
     pub(super) fn library_undo_keys(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.lib_ui.selected.and_then(|id| self.library.get_mut(id)) else { return };
-        self.lib_ui.history.look(p);
+        let on_screen = self.lib_ui.selected.filter(|id| self.library.get(*id).is_some());
+        if let Some(p) = on_screen.and_then(|id| self.library.get(id)) {
+            self.lib_ui.history.look(p);
+        }
         let typing: Option<(egui::Id, Field)> = ctx.data(|d| d.get_temp(typing_id())).filter(|(id, _)| ctx.memory(|m| m.has_focus(*id)));
         let elsewhere = typing.is_none() && ctx.text_edit_focused();
         // Not in the middle of a stroke, nor behind a dialog.
@@ -272,6 +296,16 @@ impl WsState {
         if !(undo || redo) {
             return;
         }
+        if let Some(d) = self.lib_ui.history.take_deleted(on_screen, undo) {
+            if undo {
+                self.restore_paper(&d);
+                self.lib_ui.history.redo.push(Step { paper: d.paper.id, deleted: Some(d), ..Default::default() });
+            } else if let Some(again) = self.remove_paper(d.paper.id) {
+                self.lib_ui.history.record_deleted(again);
+            }
+            return;
+        }
+        let Some(p) = on_screen.and_then(|id| self.library.get_mut(id)) else { return };
         let Some(step) = self.lib_ui.history.travel(p, undo) else { return };
         if let Some((id, field)) = typing
             && let Some((before, after)) = step.texts(field)

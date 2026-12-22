@@ -118,3 +118,67 @@ fn undo_in_the_overview_leaves_the_search_box_and_the_editor_alone() {
     assert_eq!(paper(&h).status, crate::library::ReadStatus::Read);
     assert_eq!(source(&h), texts, "the editor's text didn't change");
 }
+
+/// A deleted paper comes back with its place, PDF and annotations, and redo
+/// deletes it again; undo then goes on with the paper's earlier changes.
+#[test]
+fn undo_brings_back_a_deleted_paper_with_its_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let config = crate::config::AppConfig { tour_seen: true, confirm_paper_delete: false, ..Default::default() };
+    let mut h = harness_with(dir.path(), root, config);
+    h.run_steps(3);
+    h.get_by_label("Library").click();
+    h.run_steps(2);
+    let (id, other) = (paper(&h).id, h.state().ws.as_ref().unwrap().library.papers[1].id);
+    let pdf = h.state().ws.as_ref().unwrap().ws.root.join(paper(&h).pdf.as_deref().unwrap());
+    let bytes = std::fs::read(&pdf).unwrap();
+    h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(id);
+    h.run_steps(2);
+    h.get_by_label("#nlp ✖").click();
+    h.run_steps(2);
+    let before = paper(&h).clone();
+
+    let delete = |h: &mut H| {
+        h.state_mut().ws.as_mut().unwrap().lib_ui.confirm_delete = Some(id);
+        h.run_steps(3);
+        assert_eq!(paper(h).id, other);
+        assert!(!pdf.exists());
+    };
+    // With another paper on screen, the deletion is still what undo undoes.
+    h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(other);
+    delete(&mut h);
+    undo(&mut h);
+    assert_eq!(paper(&h), &before);
+    assert_eq!(std::fs::read(&pdf).unwrap(), bytes);
+    assert_eq!(h.state().ws.as_ref().unwrap().lib_ui.selected, Some(id));
+
+    redo(&mut h);
+    assert_eq!(paper(&h).id, other);
+    assert!(!pdf.exists());
+    undo(&mut h);
+    undo(&mut h);
+    assert_eq!(paper(&h).tags, ["nlp", "transformers"]);
+
+    // Redo never deletes a paper that isn't on screen.
+    delete(&mut h);
+    undo(&mut h);
+    h.state_mut().ws.as_mut().unwrap().lib_ui.selected = Some(other);
+    h.run_steps(2);
+    redo(&mut h);
+    assert_eq!(paper(&h).id, id);
+
+    // Its file name and key taken meanwhile: nothing is overwritten.
+    delete(&mut h);
+    std::fs::write(&pdf, b"another").unwrap();
+    let mut e = BibEntry { entry_type: "misc".into(), key: before.entry.key.clone(), ..Default::default() };
+    e.set("title", "Another");
+    h.state_mut().ws.as_mut().unwrap().library.add(e);
+    undo(&mut h);
+    let back = paper(&h);
+    assert_ne!(back.entry.key, before.entry.key);
+    assert_ne!(back.pdf, before.pdf);
+    assert_eq!(std::fs::read(&pdf).unwrap(), b"another");
+    let root = &h.state().ws.as_ref().unwrap().ws.root;
+    assert_eq!(std::fs::read(root.join(back.pdf.as_deref().unwrap())).unwrap(), bytes);
+}
