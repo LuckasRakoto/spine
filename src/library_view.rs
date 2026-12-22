@@ -10,6 +10,9 @@ use egui::{Color32, RichText};
 mod delete;
 mod list;
 mod paper;
+mod undo;
+
+pub(crate) use undo::{Field, text_field};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CiteFilter {
@@ -81,6 +84,8 @@ pub struct LibraryUi {
     /// The delete dialog's "Never show this again" box.
     pub never_confirm_delete: bool,
     pub swipe: RowSwipe,
+    /// Undo and redo for the papers' notes, annotations and so on.
+    pub history: undo::LibraryHistory,
 }
 
 /// How far a paper slides left to show its Delete button.
@@ -306,6 +311,7 @@ impl WsState {
     }
 
     pub fn library_view(&mut self, ui: &mut egui::Ui, cfg: &mut crate::config::AppConfig) {
+        self.library_undo_keys(ui.ctx());
         let share = crate::theme::Share::left("paper-list", 0.25);
         share.show(share.panel().min_size(240.0), ui, |ui| {
             self.paper_list(ui);
@@ -325,6 +331,7 @@ impl WsState {
             }
         });
         self.anchor(crate::tour::Anchor::PaperDetails, central.response.rect);
+        self.record_library_changes(ui.ctx());
         self.delete_dialog(ui.ctx(), cfg);
     }
 }

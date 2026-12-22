@@ -5,7 +5,7 @@ use crate::pdfview::Tool;
 use egui::{CursorIcon, Pos2, vec2};
 
 /// Drags the mouse from `a` to `b` in a few steps.
-fn mouse_drag(h: &mut Harness<'static, ThesisApp>, a: Pos2, b: Pos2) {
+pub(super) fn mouse_drag(h: &mut Harness<'static, ThesisApp>, a: Pos2, b: Pos2) {
     let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
     h.hover_at(a);
     h.step();
@@ -20,7 +20,7 @@ fn mouse_drag(h: &mut Harness<'static, ThesisApp>, a: Pos2, b: Pos2) {
 }
 
 /// Opens the demo paper, with `pdf` as its PDF, and picks the highlighter.
-fn open_reader(dir: &Path, pdf: Vec<u8>) -> Harness<'static, ThesisApp> {
+pub(super) fn open_reader(dir: &Path, pdf: Vec<u8>) -> Harness<'static, ThesisApp> {
     let root = demo_workspace(dir);
     let ws = Workspace::open(&root).unwrap();
     let mut lib = Library::load(&ws.library_path()).unwrap();
