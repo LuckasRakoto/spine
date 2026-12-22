@@ -20,6 +20,7 @@ mod formatting;
 mod glyphs;
 mod library;
 mod panels;
+mod pdf_drag;
 mod project;
 mod sample_pdf;
 mod screenshots;

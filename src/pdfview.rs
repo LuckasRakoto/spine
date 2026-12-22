@@ -120,7 +120,6 @@ struct PageTexture {
 enum Drag {
     Highlight { page: usize, start: Pos2, current: Pos2 },
     Ink { page: usize, points: Vec<[f32; 2]> },
-    Pan,
 }
 
 #[derive(Default)]
@@ -241,6 +240,18 @@ impl PdfViewer {
     #[cfg(test)]
     pub fn flash(&self) -> Option<(usize, f32)> {
         self.flash.map(|(page, y, _)| (page, y))
+    }
+
+    /// How far the document is scrolled, in points.
+    #[cfg(test)]
+    pub fn scroll_offset(&self) -> Vec2 {
+        self.last_offset
+    }
+
+    /// The annotation whose popup editor is open.
+    #[cfg(test)]
+    pub fn open_editor(&self) -> Option<u64> {
+        self.editing
     }
 
     /// ⌘F: open the find bar (or focus it again).
