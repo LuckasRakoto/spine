@@ -16,8 +16,9 @@ impl PdfViewer {
             self.tool = Tool::Browse;
         }
         self.toolbar(ui, annotating, ui.available_width());
-        if self.tool == Tool::Highlight {
-            // The highlighter selects text, so it needs to know where it is.
+        resp.annotations_changed |= self.mouse_tool_keys(ui.ctx(), paper.as_deref_mut());
+        if matches!(self.tool, Tool::Highlight | Tool::Select) {
+            // These select text, so they need to know where it is.
             self.find.poll(ui.ctx(), self.path.as_deref(), self.generation);
         }
         if self.find.open
@@ -133,6 +134,7 @@ impl PdfViewer {
                 if let Some(p) = paper.as_deref() {
                     draw_annotations(&painter, p, i, r, zoom, self.editing);
                 }
+                self.selected.paint(&painter, self.find.page_text(i), i, r, zoom);
                 self.find.paint(&painter, i, r, zoom);
                 self.paint_mark(&painter, i, r, zoom);
             }
@@ -143,14 +145,7 @@ impl PdfViewer {
                 if age > 1.5 || page >= self.sizes.len() {
                     self.flash = None;
                 } else {
-                    let r = page_rect(page);
-                    let yy = r.min.y + y * zoom;
-                    let alpha = ((1.5 - age) / 1.5 * 160.0) as u8;
-                    painter.rect_filled(
-                        Rect::from_min_max(Pos2::new(r.min.x, yy - 8.0), Pos2::new(r.max.x, yy + 8.0)),
-                        0.0,
-                        Color32::from_rgba_unmultiplied(255, 80, 80, alpha),
-                    );
+                    paint_flash(&painter, page_rect(page), y * zoom, age);
                     ui.ctx().request_repaint();
                 }
             }
@@ -166,8 +161,8 @@ impl PdfViewer {
             let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
             let tol = 4.0 / zoom;
 
-            // The hand tool follows links (⌘-click goes to the source instead).
-            let link = pointer.filter(|_| browsing && !modifiers.command && !modifiers.ctrl).and_then(page_under).and_then(|at| self.link_at(at, paper.as_deref()));
+            // The hand and the mouse follow links (⌘-click goes to the source instead).
+            let link = pointer.filter(|_| matches!(self.tool, Tool::Browse | Tool::Select) && !self.selected.dragging() && !modifiers.command && !modifiers.ctrl).and_then(page_under).and_then(|at| self.link_at(at, paper.as_deref()));
             let again = response.double_clicked() || response.triple_clicked();
             let on_link = link.is_some() || (again && self.followed_link);
             if response.clicked()
@@ -198,7 +193,8 @@ impl PdfViewer {
                                 _ => {
                                     let hit = p.annotation_at(page, x, y, tol);
                                     self.editing = hit;
-                                    self.focus_editor = hit.is_some();
+                                    // With the mouse tool, Delete is for the annotation.
+                                    self.focus_editor = hit.is_some() && self.tool != Tool::Select;
                                 }
                             }
                         }
@@ -214,6 +210,17 @@ impl PdfViewer {
                 && let Some(hit) = pointer.and_then(page_under)
             {
                 resp.sync_click = Some(hit);
+            }
+
+            if self.tool == Tool::Select {
+                let pages: Vec<_> = (first..=last).map(|i| (i, page_rect(i))).collect();
+                self.selected.interact(ui, &response, &self.find, &pages, zoom, on_link);
+                if self.active {
+                    self.selected.copy_key(ui.ctx(), &self.find);
+                }
+                if again {
+                    self.editing = None; // the word was meant, not the highlight on it
+                }
             }
 
             // The highlighter starts where the button went down: by the time it
@@ -328,7 +335,7 @@ impl PdfViewer {
             let selects_text = match &self.drag {
                 Some(d) => matches!(d, Drag::Text { .. }),
                 None => {
-                    self.tool == Tool::Highlight
+                    self.selected.dragging() || matches!(self.tool, Tool::Highlight | Tool::Select)
                         && response.hover_pos().and_then(page_under).is_some_and(|(page, x, y)| {
                             self.find.page_text(page).is_some_and(|t| select::over_text(t, Pos2::new(x, y), TEXT_TOLERANCE))
                         })
@@ -338,7 +345,7 @@ impl PdfViewer {
                 _ if link.is_some() => egui::CursorIcon::PointingHand,
                 // Nothing to drag when the whole document fits.
                 Tool::Browse if rect.width() > viewport.width() + 0.5 || rect.height() > viewport.height() + 0.5 => egui::CursorIcon::Grab,
-                Tool::Highlight if selects_text => egui::CursorIcon::Text,
+                Tool::Highlight | Tool::Select if selects_text => egui::CursorIcon::Text,
                 Tool::Highlight | Tool::Pen => egui::CursorIcon::Crosshair,
                 Tool::Sticky => egui::CursorIcon::Cell,
                 Tool::Eraser => egui::CursorIcon::NotAllowed,
@@ -378,14 +385,6 @@ impl PdfViewer {
         }
         resp
     }
-}
-
-/// How far from the text, in page points, the highlighter still selects it.
-const TEXT_TOLERANCE: f32 = 1.0;
-
-/// A box in page points, on the page drawn at `r`.
-fn on_screen(b: &[f32; 4], r: Rect, zoom: f32) -> Rect {
-    Rect::from_min_max(r.min + vec2(b[0], b[1]) * zoom, r.min + vec2(b[2], b[3]) * zoom)
 }
 
 pub(super) fn draw_annotations(painter: &egui::Painter, paper: &Paper, page: usize, r: Rect, zoom: f32, editing: Option<u64>) {

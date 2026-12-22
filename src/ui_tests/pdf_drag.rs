@@ -104,7 +104,7 @@ fn the_hand_tool_drags_the_paper_reader() {
 
     // A click still selects: look down the page for the highlight.
     let hit = (0..30).any(|i| {
-        mouse_click(&mut h, Pos2::new(at.x, hand.bottom() + 20.0 + 20.0 * i as f32));
+        mouse_click(&mut h, Pos2::new(at.x - 200.0, hand.bottom() + 20.0 + 20.0 * i as f32));
         reader(&h).open_editor().is_some()
     });
     assert!(hit, "clicking the highlight opens its editor");

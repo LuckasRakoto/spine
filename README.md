@@ -45,7 +45,10 @@ and no services: everything lives in your project folder.
   their details when you need them; citing one in the project adds it by
   itself. An uncited reference can go back with **Out of .bib**.
 - **Paper reader**: read attached PDFs in the app with a highlighter, pen,
-  post-it notes and an eraser. The highlighter selects text when you drag over
+  post-it notes and an eraser. The mouse tool selects text to copy (`⌘C`, or
+  right-click → **Copy**): drag over it, double-click a word or triple-click a
+  line. Scanned pages have no text to select. Click a highlight, drawing or
+  note with it and press Delete to remove it. The highlighter selects text when you drag over
   text, and draws a box anywhere else (figures, scanned pages). Annotations are saved in the library and never
   change the PDF file. `⌘Z` and `Shift+⌘Z` undo and redo them.
 - **Paper overview**: summary/notes, ideas for the project, tags, rating,
