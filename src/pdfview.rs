@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 mod find;
+mod select;
 mod show;
 mod worker;
 
@@ -103,7 +104,7 @@ impl Tool {
     fn hint(self) -> &'static str {
         match self {
             Tool::Browse => "Browse: scroll, drag to pan, click an annotation to edit it",
-            Tool::Highlight => "Highlighter: drag a box over text",
+            Tool::Highlight => "Highlighter: drag over text to select it, or anywhere else to draw a box",
             Tool::Pen => "Pen: draw freehand",
             Tool::Sticky => "Post-it: click to place a note",
             Tool::Eraser => "Eraser: click or drag over annotations to delete them",
@@ -119,6 +120,8 @@ struct PageTexture {
 
 enum Drag {
     Highlight { page: usize, start: Pos2, current: Pos2 },
+    /// Highlighting text, between two carets of the page's text.
+    Text { page: usize, anchor: usize, current: usize },
     Ink { page: usize, points: Vec<[f32; 2]> },
     Pan,
 }
@@ -210,6 +213,8 @@ impl PdfViewer {
             self.textures.clear();
             self.sizes.clear();
             self.editing = None;
+            self.drag = None;
+            self.find.forget_text();
             self.fit_width = true;
         }
         self.generation += 1;

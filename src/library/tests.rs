@@ -170,7 +170,7 @@ fn annotations_add_hit_remove() {
     let mut lib = Library::default();
     let id = lib.add(entry("a", "A"));
     let p = lib.get_mut(id).unwrap();
-    let h = p.add_annotation(0, [255, 0, 0], AnnotationKind::Highlight { rect: [100.0, 50.0, 10.0, 40.0] }, String::new());
+    let h = p.add_annotation(0, [255, 0, 0], AnnotationKind::Highlight { rect: [100.0, 50.0, 10.0, 40.0], lines: vec![] }, String::new());
     let ink = p.add_annotation(
         0,
         [0, 0, 255],
@@ -192,6 +192,24 @@ fn annotations_add_hit_remove() {
     // ids are never reused
     let next = p.add_annotation(0, [0, 0, 0], AnnotationKind::Sticky { pos: [0.0, 0.0] }, String::new());
     assert!(next > s);
+}
+
+/// Highlighted text is hit on its lines only, and boxes saved by earlier
+/// versions (without `lines`) still load.
+#[test]
+fn text_highlights_have_lines() {
+    let old: AnnotationKind = serde_json::from_str(r#"{"Highlight":{"rect":[1.0,2.0,3.0,4.0]}}"#).unwrap();
+    assert_eq!(old, AnnotationKind::Highlight { rect: [1.0, 2.0, 3.0, 4.0], lines: vec![] });
+    assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"Highlight":{"rect":[1.0,2.0,3.0,4.0]}}"#);
+
+    let mut lib = Library::default();
+    let id = lib.add(entry("a", "A"));
+    let p = lib.get_mut(id).unwrap();
+    let lines = vec![[50.0, 0.0, 100.0, 10.0], [0.0, 12.0, 30.0, 22.0]];
+    let h = p.add_annotation(0, [255, 0, 0], AnnotationKind::Highlight { rect: [0.0, 0.0, 100.0, 22.0], lines }, String::new());
+    assert_eq!(p.annotation_at(0, 60.0, 5.0, 0.0), Some(h));
+    assert_eq!(p.annotation_at(0, 10.0, 15.0, 0.0), Some(h));
+    assert_eq!(p.annotation_at(0, 10.0, 5.0, 0.0), None, "before the first line's start");
 }
 
 #[test]
