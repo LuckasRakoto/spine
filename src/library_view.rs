@@ -8,6 +8,7 @@ use crate::library::{self, Library, Paper, ReadStatus};
 use egui::{Color32, RichText};
 
 mod delete;
+mod inline;
 mod list;
 mod paper;
 mod undo;
@@ -86,6 +87,8 @@ pub struct LibraryUi {
     pub swipe: RowSwipe,
     /// Undo and redo for the papers' notes, annotations and so on.
     pub history: undo::LibraryHistory,
+    /// The detail being edited in place.
+    pub inline: Option<inline::InlineEdit>,
 }
 
 /// How far a paper slides left to show its Delete button.
@@ -305,7 +308,7 @@ impl WsState {
         self.mark_library_dirty();
         self.toasts.info(match (from_bib, empty) {
             (n, 0) => format!("Added {n} paper(s) from the project's .bib files"),
-            (0, m) => format!("Added {m} paper(s) with only their key: fill them in with Edit BibTeX"),
+            (0, m) => format!("Added {m} paper(s) with only their key: click their details to fill them in"),
             (n, m) => format!("Added {} paper(s): {n} from the project's .bib files, {m} with only their key to fill in", n + m),
         });
     }
