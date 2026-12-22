@@ -194,31 +194,33 @@ a {{ color:var(--accent); }} ul {{ margin:6px 0 0; padding-left:20px; }} li {{ m
 <p class="muted">The commands above are easier: a Mac blocks apps downloaded with a browser until you allow them in System Settings &gt; Privacy &amp; Security.</p></section>
 <p class="muted">Once installed, Spine updates itself: Settings &gt; Help &gt; Check for updates.</p>
 </main><script>
-// The clipboard API can be missing or refused (browser, focus, permission):
-// then select the command and use the older copy command, and if that fails
-// too, leave it selected for Ctrl+C / Cmd+C.
+// Copy during the click itself, with the older copy command: the clipboard
+// API can be missing, refused, or never answer, and a copy made after waiting
+// for it may no longer count as part of the click. The API is the backup, with
+// a time limit. If both fail, the command stays selected for Ctrl+C / Cmd+C.
 function copyCommand(id, button) {{
   const pre = document.getElementById(id);
+  const sel = window.getSelection();
   const done = (ok) => {{
-    button.textContent = ok ? "Copied" : "Selected: press Ctrl+C";
-    setTimeout(() => button.textContent = "Copy", 2500);
-  }};
-  const fallback = () => {{
-    const range = document.createRange();
-    range.selectNodeContents(pre);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    let ok = false;
-    try {{ ok = document.execCommand("copy"); }} catch (e) {{}}
     if (ok) sel.removeAllRanges();
-    done(ok);
+    const keys = /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd+C" : "Ctrl+C";
+    button.textContent = ok ? "Copied" : "Selected: press " + keys;
+    clearTimeout(button.reset);
+    button.reset = setTimeout(() => button.textContent = "Copy", 2500);
   }};
-  if (navigator.clipboard && window.isSecureContext) {{
-    navigator.clipboard.writeText(pre.textContent).then(() => done(true), fallback);
-  }} else {{
-    fallback();
+  const range = document.createRange();
+  range.selectNodeContents(pre);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  let ok = false;
+  try {{ ok = document.execCommand("copy"); }} catch (e) {{}}
+  if (ok || !navigator.clipboard) {{
+    done(ok);
+    return;
   }}
+  const timeout = new Promise((_, reject) => setTimeout(reject, 1000));
+  Promise.race([navigator.clipboard.writeText(pre.textContent), timeout])
+    .then(() => done(true), () => done(false));
 }}
 </script></body></html>
 """

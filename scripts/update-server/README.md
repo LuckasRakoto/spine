@@ -32,6 +32,10 @@ VPS ~/spine-updates/public ◄── serve.py (127.0.0.1:8787) ◄── Cloudfl
 
 Cloudflare: the `hostinger_tunnel` route `spine.luckas.online` → `http://localhost:8787`.
 
+The landing page is `landing_page()` in `serve.py`. `icon.png` is a copy of
+`assets/icon/spine-256.png`. Everything else here is tracked in this folder,
+except `token`, `password` and `public/`, which stay on the VPS only.
+
 To update the server files: `scp scripts/update-server/{serve.py,install.sh,install.ps1} levps:spine-updates/`
 then `ssh levps 'pkill -u luckas -f "[p]ython3 serve.py"; ~/spine-updates/run.sh &'`.
 
