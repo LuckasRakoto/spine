@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 mod canvas;
 mod input;
 mod panels;
+pub mod places;
 
 use canvas::paint_tool;
 
@@ -151,6 +152,8 @@ pub struct BoardUi {
     pub confirm_delete: Option<u64>,
     pub paper_picker: Option<String>,
     dirty: Option<Instant>,
+    /// The view moved or another board was opened: see [`places`].
+    moved: Option<Instant>,
     /// The file could not be read: never overwrite it.
     pub locked: Option<String>,
     canvas_size: Vec2,
@@ -177,6 +180,7 @@ impl Default for BoardUi {
             confirm_delete: None,
             paper_picker: None,
             dirty: None,
+            moved: None,
             locked: None,
             canvas_size: vec2(800.0, 600.0),
         }
@@ -225,25 +229,43 @@ impl WsState {
         self.ws.meta_dir().join("whiteboards.json")
     }
 
-    /// Load the boards for a workspace (called when it opens).
-    pub fn load_boards(ws: &crate::workspace::Workspace) -> (Whiteboards, Option<String>) {
+    /// Load the boards for a workspace (called when it opens), as they were
+    /// last looked at according to the file `places`.
+    pub fn load_boards(ws: &crate::workspace::Workspace, places: &std::path::Path) -> (Whiteboards, Option<String>) {
         match Whiteboards::load(&ws.meta_dir().join("whiteboards.json")) {
-            Ok(b) => (b, None),
+            Ok(mut b) => {
+                places::restore(places, &ws.root, &mut b);
+                (b, None)
+            }
             Err(e) => (Whiteboards::default(), Some(e)),
         }
     }
 
     pub fn boards_changed(&mut self) {
         self.board_ui.dirty = Some(Instant::now());
+        // A new or deleted board changes which one is open.
+        self.board_moved();
+    }
+
+    /// Only the view of the boards changed, not what is on them.
+    pub(crate) fn board_moved(&mut self) {
+        self.board_ui.moved = Some(Instant::now());
     }
 
     pub fn save_boards_now(&mut self) {
+        if self.board_ui.locked.is_none()
+            && self.board_ui.moved.take().is_some()
+            && let Err(e) = places::save(&self.board_places, &self.ws.root, &self.boards)
+        {
+            log::warn!("could not remember the whiteboard view: {e}");
+        }
         if self.board_ui.locked.is_some() || self.board_ui.dirty.take().is_none() {
             return;
         }
         if let Err(e) = self.boards.save(&self.whiteboards_path()) {
             self.toasts.error(format!("Saving whiteboards failed: {e}"));
         }
+        self.keep_tracked();
     }
 
     /// Debounced autosave; called every frame.
@@ -251,7 +273,7 @@ impl WsState {
         if self.form.is_none() && crate::keymap::pressed(ctx, crate::keymap::Command::ViewWhiteboard) {
             self.view = crate::app::View::Whiteboard;
         }
-        if let Some(t) = self.board_ui.dirty {
+        if let Some(t) = self.board_ui.dirty.max(self.board_ui.moved) {
             if t.elapsed() > Duration::from_millis(800) {
                 self.save_boards_now();
             } else {
@@ -384,7 +406,7 @@ impl WsState {
         let (pan, zoom) = whiteboard::zoom_about(b.pan, b.zoom, factor, anchor);
         b.pan = pan;
         b.zoom = zoom;
-        self.boards_changed();
+        self.board_moved();
     }
 
     fn fit_board(&mut self) {
@@ -401,7 +423,7 @@ impl WsState {
                 b.zoom = 1.0;
             }
         }
-        self.boards_changed();
+        self.board_moved();
     }
 
     fn finish_text_edit(&mut self) {

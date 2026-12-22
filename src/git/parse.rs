@@ -294,6 +294,14 @@ pub(super) fn papers_unignore(parts: &[String]) -> String {
     out
 }
 
+/// The .gitignore lines that un-ignore Spine's file `path` in the folder
+/// `dir`. When the whole folder is ignored it has to be let back in first,
+/// and then everything else in it ignored again.
+pub(super) fn file_unignore(dir: &str, path: &str, dir_ignored: bool) -> String {
+    let folder = if dir_ignored { format!("!/{dir}/\n/{dir}/*\n") } else { String::new() };
+    format!("\n# Spine: keep the whiteboards in git\n{folder}!/{path}\n")
+}
+
 /// Lines of gitignore the app adds when it initialises a repository.
 pub const GITIGNORE: &str = "# LaTeX build output\nbuild/\n*.aux\n*.log\n*.out\n*.toc\n*.lof\n*.lot\n*.bbl\n*.blg\n*.bcf\n*.run.xml\n*.fls\n*.fdb_latexmk\n*.synctex.gz\n*.bak\n.DS_Store\n";
 

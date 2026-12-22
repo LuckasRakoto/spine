@@ -405,6 +405,49 @@ fn library_pdfs_are_tracked_even_when_pdfs_are_ignored() {
 }
 
 #[test]
+fn whiteboards_are_tracked_even_when_ignored() {
+    let Some((_d, g)) = repo() else { return };
+    let paths = |g: &Git| -> Vec<String> { g.status().unwrap().changes.iter().map(|c| c.path.clone()).collect() };
+    let listed = |g: &Git, p: &str| paths(g).iter().any(|c| c == p);
+    let boards = g.dir.join(".spine/whiteboards.json");
+    write(&g, ".gitignore", ".spine/\n");
+    write(&g, ".spine/chats.json", "{}");
+    assert!(!g.ensure_file_tracked(&boards).unwrap(), "no boards yet: nothing to track");
+    write(&g, ".spine/whiteboards.json", "{}");
+    // Nothing ignores them: the .gitignore is left alone.
+    write(&g, ".gitignore", "build/\n");
+    assert!(!g.ensure_file_tracked(&boards).unwrap());
+    assert_eq!(read(&g, ".gitignore"), "build/\n");
+    // The whole folder ignored: only the whiteboards come back.
+    for ignore in [".spine/", ".spine", ".*", "*"] {
+        write(&g, ".gitignore", ignore);
+        assert!(g.ensure_file_tracked(&boards).unwrap(), "{ignore}");
+        assert!(listed(&g, ".spine/whiteboards.json"), "{ignore}: {:?}", paths(&g));
+        assert!(!listed(&g, ".spine/chats.json"), "{ignore}: {:?}", paths(&g));
+        assert!(!g.ensure_file_tracked(&boards).unwrap(), "only once");
+    }
+    // Only the file ignored: the rest of the folder stays as it was.
+    write(&g, ".gitignore", "whiteboards.json\n");
+    assert!(g.ensure_file_tracked(&boards).unwrap());
+    assert!(listed(&g, ".spine/whiteboards.json") && listed(&g, ".spine/chats.json"));
+    // A .gitignore inside the folder wins over the repository's: no lines
+    // that don't help are left behind.
+    write(&g, ".gitignore", "build/\n");
+    write(&g, ".spine/.gitignore", "*\n");
+    assert!(!g.ensure_file_tracked(&boards).unwrap());
+    assert_eq!(read(&g, ".gitignore"), "build/\n");
+    // A project ignored as a whole is left alone; one that isn't works in a
+    // folder of the repository too.
+    let sub = g.dir.join("thesis/.spine/whiteboards.json");
+    write(&g, "thesis/.spine/whiteboards.json", "{}");
+    write(&g, ".gitignore", "thesis/\n");
+    assert!(!g.ensure_file_tracked(&sub).unwrap());
+    write(&g, ".gitignore", ".spine/\n");
+    assert!(g.ensure_file_tracked(&sub).unwrap());
+    assert!(listed(&g, "thesis/.spine/whiteboards.json"));
+}
+
+#[test]
 fn gitattributes_is_written_only_when_missing() {
     let Some((_d, g)) = repo() else { return };
     write(&g, ".gitattributes", "*.tex text\n");

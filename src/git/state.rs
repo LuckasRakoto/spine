@@ -138,12 +138,19 @@ impl GitState {
         });
     }
 
-    /// Make the library's PDFs in `papers` tracked, in the background.
-    pub fn keep_tracked(&self, papers: PathBuf) {
+    /// Make the library's PDFs in `papers` and the whiteboards file `boards`
+    /// tracked, in the background.
+    pub fn keep_tracked(&self, papers: PathBuf, boards: PathBuf) {
+        /// One at a time: both may change the .gitignore.
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let Some(g) = self.repo.clone() else { return };
         std::thread::spawn(move || {
+            let _one = LOCK.lock();
             if let Err(e) = g.ensure_tracked(&papers) {
                 log::warn!("could not keep the library's PDFs in git: {e}");
+            }
+            if let Err(e) = g.ensure_file_tracked(&boards) {
+                log::warn!("could not keep the whiteboards in git: {e}");
             }
         });
     }

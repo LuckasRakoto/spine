@@ -1,7 +1,8 @@
 //! Whiteboards: free-form canvases for planning the thesis (mind maps,
 //! chapter structure, argument maps). Items live in board coordinates;
 //! the view maps them to the screen with a pan offset and a zoom factor.
-//! Boards are stored in `.spine/whiteboards.json`.
+//! Boards are stored in `.spine/whiteboards.json`, which git tracks; where
+//! you are on them is kept apart (`whiteboard_view::places`).
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -231,10 +232,11 @@ pub struct Board {
     pub name: String,
     pub items: Vec<Item>,
     pub next_id: u64,
-    /// Screen offset of the board origin and zoom, restored on reopen.
-    #[serde(default)]
+    /// Screen offset of the board origin and zoom. Read from files of older
+    /// versions, but not written: git would show a change on every scroll.
+    #[serde(default, skip_serializing)]
     pub pan: [f32; 2],
-    #[serde(default = "one")]
+    #[serde(default = "one", skip_serializing)]
     pub zoom: f32,
     #[serde(skip)]
     undo: Vec<Vec<Item>>,
@@ -396,7 +398,8 @@ impl Board {
 pub struct Whiteboards {
     pub boards: Vec<Board>,
     pub next_board_id: u64,
-    #[serde(default)]
+    /// The open board (not written either).
+    #[serde(default, skip_serializing)]
     pub active: Option<u64>,
 }
 

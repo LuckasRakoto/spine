@@ -46,7 +46,7 @@ impl WsState {
                 if let Some(b) = self.boards.active_mut() {
                     b.pan = [b.pan[0] + scroll.x, b.pan[1] + scroll.y];
                 }
-                self.boards_changed();
+                self.board_moved();
             }
         }
         let tool = self.board_ui.tool;
@@ -114,7 +114,7 @@ impl WsState {
                     if let Some(b) = self.boards.active_mut() {
                         b.pan = [b.pan[0] + delta.x, b.pan[1] + delta.y];
                     }
-                    self.board_ui.dirty = Some(Instant::now());
+                    self.board_moved();
                 }
                 Some(Drag::Move { last }) => {
                     let d = [bp[0] - last[0], bp[1] - last[1]];
