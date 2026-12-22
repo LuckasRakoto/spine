@@ -1,4 +1,4 @@
-//! Selecting text with the highlighter: which line and character of a page
+//! Selecting text with the highlighter or the mouse tool: which line and character of a page
 //! the pointer is at, and the boxes covering a selection, one per line.
 
 use super::find::PageText;
@@ -37,6 +37,12 @@ pub(super) fn over_text(text: &PageText, p: Pos2, tolerance: f32) -> bool {
 /// The place between two characters nearest to `p`, as the index of the
 /// character after it. `None` on a page without text.
 pub(super) fn caret_at(text: &PageText, p: Pos2) -> Option<usize> {
+    let i = char_at(text, p)?;
+    Some(if p.x > text.rects[i].center().x { i + 1 } else { i })
+}
+
+/// The character nearest to `p`.
+fn char_at(text: &PageText, p: Pos2) -> Option<usize> {
     let lines = lines(text);
     // A short line (the last of a paragraph) reaches as far as the lines
     // before and after it, so pointing past its end stays on it instead of
@@ -51,11 +57,56 @@ pub(super) fn caret_at(text: &PageText, p: Pos2) -> Option<usize> {
         let distance = |i: usize| (reach(i).distance_sq_to_pos(p), lines[i].rect.distance_sq_to_pos(p));
         distance(a).partial_cmp(&distance(b)).unwrap_or(std::cmp::Ordering::Equal)
     })?;
-    let i = lines[nearest].chars.clone().filter(|&i| text.rects[i].is_positive()).min_by(|&a, &b| {
+    lines[nearest].chars.clone().filter(|&i| text.rects[i].is_positive()).min_by(|&a, &b| {
         let distance = |i: usize| text.rects[i].distance_sq_to_pos(p);
         distance(a).total_cmp(&distance(b))
-    })?;
-    Some(if p.x > text.rects[i].center().x { i + 1 } else { i })
+    })
+}
+
+/// The word at `p`, or the one character when it isn't part of a word.
+pub(super) fn word_at(text: &PageText, p: Pos2) -> Option<Range<usize>> {
+    let mut at = char_at(text, p)?;
+    if at > 0 && text.chars[at].is_whitespace() {
+        at -= 1; // the space after a word is part of it here
+    }
+    let in_word = |c: &char| c.is_alphanumeric();
+    if !in_word(&text.chars[at]) {
+        return Some(at..at + 1);
+    }
+    let before = text.chars[..at].iter().rev().take_while(|c| in_word(c)).count();
+    let after = text.chars[at..].iter().take_while(|c| in_word(c)).count();
+    Some(at - before..at + after)
+}
+
+/// The line at `p`.
+pub(super) fn line_at(text: &PageText, p: Pos2) -> Option<Range<usize>> {
+    let at = char_at(text, p)?;
+    lines(text).into_iter().map(|l| l.chars).find(|l| l.contains(&at))
+}
+
+/// The text between two carets, `from` before `to`, with a line break
+/// wherever the page has one.
+pub(super) fn text_between(text: &PageText, from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut last: Option<Rect> = None;
+    let mut space = false;
+    for (c, r) in text.chars[from..to].iter().zip(&text.rects[from..to]) {
+        if c.is_whitespace() {
+            space = true;
+            continue;
+        }
+        if let Some(l) = last {
+            if (l.center().y - r.center().y).abs() > l.height().max(r.height()) * 0.5 {
+                out.push('\n');
+            } else if space {
+                out.push(' ');
+            }
+        }
+        space = false;
+        out.push(*c);
+        last = Some(*r);
+    }
+    out
 }
 
 /// The boxes covering the text between two carets, in either order: one per
@@ -125,6 +176,31 @@ mod tests {
         let (a, b) = (caret_at(&t, pos2(31.0, 5.0)).unwrap(), caret_at(&t, pos2(49.0, 5.0)).unwrap());
         assert_eq!(selection(&t, b, a), vec![[30.0, 0.0, 50.0, 10.0]]);
         assert!(selection(&t, a, a).is_empty());
+    }
+
+    #[test]
+    fn copied_text_keeps_the_lines_of_the_page() {
+        let t = columns();
+        assert_eq!(text_between(&t, 0, t.chars.len()), "first line here\nthe end\nsecond column ab\nmore text there");
+        assert_eq!(text_between(&t, 5, 11), "line", "no space around it");
+        assert_eq!(text_between(&t, 3, 3), "");
+    }
+
+    #[test]
+    fn finds_the_word_and_the_line_at_a_point() {
+        let mut t = columns();
+        line(&mut t, "(see x)", 0.0, 40.0);
+        let at = |r: Option<Range<usize>>| r.map(|r| text_between(&t, r.start, r.end)).unwrap();
+        assert_eq!(at(word_at(&t, pos2(37.0, 5.0))), "line");
+        assert_eq!(at(line_at(&t, pos2(37.0, 5.0))), "first line here", "not the other column");
+        assert_eq!(at(word_at(&t, pos2(7.0, 45.0))), "see", "without the bracket");
+        assert_eq!(at(word_at(&t, pos2(2.0, 45.0))), "(");
+        let mut spaced = PageText::default();
+        for (i, c) in ["a", "b", " ", "c"].iter().enumerate() {
+            spaced.push_glyph(c, Rect::from_min_size(pos2(5.0 * i as f32, 0.0), egui::vec2(5.0, 10.0)));
+        }
+        assert_eq!(word_at(&spaced, pos2(12.0, 5.0)), Some(0..2), "on the space after it");
+        assert_eq!(word_at(&PageText::default(), pos2(0.0, 0.0)), None);
     }
 
     #[test]

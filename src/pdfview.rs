@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
+mod copy;
 mod entry;
 mod find;
 mod links;
@@ -88,6 +89,7 @@ pub fn simplify_stroke(points: &[[f32; 2]], min_dist: f32) -> Vec<[f32; 2]> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Browse,
+    Select,
     Highlight,
     Pen,
     Sticky,
@@ -95,10 +97,11 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [Tool::Browse, Tool::Highlight, Tool::Pen, Tool::Sticky, Tool::Eraser];
+    pub const ALL: [Tool; 6] = [Tool::Browse, Tool::Select, Tool::Highlight, Tool::Pen, Tool::Sticky, Tool::Eraser];
     fn icon(self) -> &'static str {
         match self {
             Tool::Browse => "✋",
+            Tool::Select => "⬉",
             Tool::Highlight => "🖊",
             Tool::Pen => "✏",
             Tool::Sticky => "📌",
@@ -108,6 +111,7 @@ impl Tool {
     fn hint(self) -> &'static str {
         match self {
             Tool::Browse => "Browse: scroll, drag to pan, click an annotation to edit it",
+            Tool::Select => "Mouse: drag over text to select it, then copy it (double-click for a word, triple-click for a line)",
             Tool::Highlight => "Highlighter: drag over text to select it, or anywhere else to draw a box",
             Tool::Pen => "Pen: draw freehand",
             Tool::Sticky => "Post-it: click to place a note",
@@ -168,6 +172,7 @@ pub struct PdfViewer {
     pub tool: Tool,
     pub color: [u8; 3],
     drag: Option<Drag>,
+    selected: copy::TextSelection,
     /// Annotation whose popup editor is open.
     editing: Option<u64>,
     focus_editor: bool,
@@ -204,6 +209,7 @@ impl PdfViewer {
             tool: Tool::Browse,
             color: ANNOTATION_COLORS[0].1,
             drag: None,
+            selected: copy::TextSelection::default(),
             editing: None,
             focus_editor: false,
             last_offset: Vec2::ZERO,
@@ -235,6 +241,7 @@ impl PdfViewer {
         }
         self.generation += 1;
         self.mark = None;
+        self.selected.clear();
         self.path = Some(path.to_path_buf());
         self.loading = true;
         self.error = None;
@@ -335,7 +342,8 @@ impl PdfViewer {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, annotations: bool, viewport_width: f32) {
-        ui.horizontal(|ui| {
+        // A second row when the pane is narrow: cut off, it would widen the page.
+        ui.horizontal_wrapped(|ui| {
             if ui.button("−").on_hover_text("Zoom out").clicked() {
                 self.zoom = (self.zoom / 1.2).max(0.2);
                 self.fit_width = false;
@@ -391,6 +399,21 @@ impl PdfViewer {
         });
         let _ = viewport_width;
     }
+}
+
+/// How far from the text, in page points, it can still be selected.
+const TEXT_TOLERANCE: f32 = 1.0;
+
+/// A box in page points, on the page drawn at `r`.
+fn on_screen(b: &[f32; 4], r: Rect, zoom: f32) -> Rect {
+    Rect::from_min_max(r.min + vec2(b[0], b[1]) * zoom, r.min + vec2(b[2], b[3]) * zoom)
+}
+
+/// The forward-search marker: a band across the page that fades out.
+fn paint_flash(painter: &egui::Painter, page: Rect, y: f32, age: f32) {
+    let yy = page.min.y + y;
+    let band = Rect::from_min_max(Pos2::new(page.min.x, yy - 8.0), Pos2::new(page.max.x, yy + 8.0));
+    painter.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 80, 80, ((1.5 - age) / 1.5 * 160.0) as u8));
 }
 
 fn rgb(c: [u8; 3]) -> Color32 {
