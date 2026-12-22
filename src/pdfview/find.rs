@@ -279,6 +279,17 @@ impl PdfFind {
         self.target()
     }
 
+    /// Goes to the first match from `from_page` on when none is current yet:
+    /// the query was typed before the pages with its matches were read.
+    fn pick_match(&mut self, from_page: usize) -> Option<(usize, f32)> {
+        if self.current.is_some() {
+            return None;
+        }
+        let all_read = self.pages.iter().all(Option::is_some);
+        self.current = self.matches.iter().position(|m| m.page >= from_page).or((all_read && !self.matches.is_empty()).then_some(0));
+        self.target()
+    }
+
     fn target(&self) -> Option<(usize, f32)> {
         let m = self.matches.get(self.current?)?;
         Some((m.page, m.rects.first().map_or(0.0, |r| r.center().y)))
@@ -288,7 +299,7 @@ impl PdfFind {
     /// match changed.
     pub fn bar(&mut self, ui: &mut egui::Ui, path: Option<&Path>, generation: u64, current_page: usize) -> Option<(usize, f32)> {
         self.poll(ui.ctx(), path, generation);
-        let mut scroll = None;
+        let mut scroll = self.pick_match(current_page);
         ui.horizontal(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Find in PDF").desired_width(160.0));
             if self.focus {
@@ -438,6 +449,21 @@ mod tests {
         assert!(r.min.y > 60.0 && r.max.y < 80.0 && r.min.y < 72.0 && r.max.y > 72.0, "{r:?}");
         let second = find_in_page(0, &text, &normalize("second", false), false);
         assert!(second[0].rects[0].center().y > r.center().y + 15.0, "the second line is lower");
+    }
+
+    #[test]
+    fn goes_to_a_match_read_after_typing() {
+        let mut t = PageText::default();
+        line(&mut t, &["a"], 0.0);
+        let mut f = PdfFind { query: "a".into(), pages: vec![None, None], ..Default::default() };
+        f.search(1);
+        assert_eq!(f.pick_match(1), None, "nothing read yet");
+        f.pages[0] = Some(t);
+        f.matches = find_in_page(0, f.pages[0].as_ref().unwrap(), &['a'], false);
+        assert_eq!(f.pick_match(1), None, "page 2 may still have one");
+        f.pages[1] = Some(PageText::default());
+        assert_eq!(f.pick_match(1).map(|t| t.0), Some(0));
+        assert_eq!(f.pick_match(1), None, "only once");
     }
 
     #[test]
