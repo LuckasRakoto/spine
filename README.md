@@ -28,7 +28,11 @@ and no services: everything lives in your project folder.
   in the PDF to jump to that line of the source. `⌘J` and `⌘`-click do the same.
   `⌘F` searches the PDF after a click in it (the editor otherwise), and in
   the paper reader too. Drag the page with the mouse to move around, here and
-  with the reader's hand tool.
+  with the reader's hand tool. Links work in both places: click a citation to
+  jump to its source in the bibliography, which is highlighted until the next
+  click, and the same for sections, equations, figures and footnotes (in your
+  own document this needs the `hyperref` package). Web links open in the
+  browser.
 - **Paper library**: add papers through a form that follows the BibTeX entry
   type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
   generated automatically. Swipe left on a paper with two fingers on the

@@ -10,13 +10,17 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
+mod entry;
 mod find;
+mod links;
 mod select;
 mod show;
 mod worker;
 
 #[cfg(test)]
 pub use find::tiny_pdf;
+#[cfg(test)]
+pub use links::linked_pdf;
 
 use worker::{Cmd, Msg, spawn_worker};
 
@@ -150,6 +154,14 @@ pub struct PdfViewer {
     pub current_page: usize,
     pending_scroll: Option<(usize, f32)>,
     flash: Option<(usize, f32, Instant)>,
+    /// The links on each page.
+    links: Vec<Vec<links::Link>>,
+    /// What the last followed link points to, highlighted: page and box.
+    mark: Option<(usize, Rect)>,
+    /// Where on the page a followed link goes, to scroll sideways to it.
+    pending_x: Option<f32>,
+    /// The last click followed a link.
+    followed_link: bool,
     error: Option<String>,
     loading: bool,
     last_retain: Option<(usize, usize)>,
@@ -182,6 +194,10 @@ impl PdfViewer {
             current_page: 0,
             pending_scroll: None,
             flash: None,
+            links: Vec::new(),
+            mark: None,
+            pending_x: None,
+            followed_link: false,
             error: None,
             loading: false,
             last_retain: None,
@@ -214,9 +230,11 @@ impl PdfViewer {
             self.editing = None;
             self.drag = None;
             self.find.forget_text();
+            self.links.clear();
             self.fit_width = true;
         }
         self.generation += 1;
+        self.mark = None;
         self.path = Some(path.to_path_buf());
         self.loading = true;
         self.error = None;
@@ -229,6 +247,8 @@ impl PdfViewer {
         self.path = None;
         self.sizes.clear();
         self.textures.clear();
+        self.links.clear();
+        self.mark = None;
         self.generation += 1;
         self.editing = None;
     }
@@ -296,6 +316,8 @@ impl PdfViewer {
                     self.current_page = self.current_page.min(n.saturating_sub(1));
                     resp.loaded_pages = Some(n);
                 }
+                Msg::Links { generation, pages } if generation == self.generation => self.links = pages,
+                Msg::Located { generation, page, rect } if generation == self.generation => self.mark = Some((page, rect)),
                 Msg::Failed { generation, error } if generation == self.generation => {
                     self.loading = false;
                     self.error = Some(error);
