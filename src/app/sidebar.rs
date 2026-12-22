@@ -1,6 +1,7 @@
 //! The side panel: the project's files and outline, and the app menu.
 
 use super::*;
+use crate::tools::Tool;
 
 /// New / Open / Open recent: shared by the welcome screen and the thesis menu.
 pub(super) fn file_menu_section(ui: &mut egui::Ui, recent: &[PathBuf], current: Option<&Path>, action: &mut Option<AppAction>) {
@@ -43,73 +44,7 @@ impl WsState {
                 // separate the menu from the views
                 let (line, _) = ui.allocate_exact_size(egui::vec2(28.0, 7.0), egui::Sense::hover());
                 ui.painter().hline(line.x_range(), line.center().y, egui::Stroke::new(1.0, p.border));
-                let write = icons::sidebar_button(
-                    ui,
-                    Icon::Write,
-                    self.view == View::Write,
-                    "Write",
-                    &crate::keymap::fill(ui.ctx(), "Editor, outline and PDF preview · {key:view-write}\nClick again to show or hide the files panel"),
-                );
-                self.anchor(Anchor::SidebarWrite, write.rect);
-                if write.clicked() {
-                    if self.view == View::Write {
-                        self.show_files = !self.show_files;
-                    }
-                    self.view = View::Write;
-                }
-                if cfg.shows_tool("library") {
-                    let library = icons::sidebar_button(
-                        ui,
-                        Icon::Library,
-                        self.view == View::Library,
-                        "Library",
-                        &crate::keymap::fill(ui.ctx(), &format!("{} papers, notes and annotations · {{key:view-library}}", self.library.papers.len())),
-                    );
-                    self.anchor(Anchor::SidebarLibrary, library.rect);
-                    if library.clicked() {
-                        self.view = View::Library;
-                    }
-                }
-                if cfg.shows_tool("grapher") {
-                    let desc = crate::keymap::fill(ui.ctx(), "Plot functions of x or y and export them as TikZ · {key:view-grapher}");
-                    let grapher = icons::sidebar_button(ui, Icon::Grapher, self.view == View::Grapher, "Function grapher", &desc);
-                    self.anchor(Anchor::SidebarGrapher, grapher.rect);
-                    if grapher.clicked() {
-                        self.view = View::Grapher;
-                    }
-                }
-                if cfg.shows_tool("git") {
-                    let changes = self.git.change_count();
-                    let desc = if self.git.repo.is_none() {
-                        "Turn on version history · {key:view-git}".to_string()
-                    } else if changes > 0 {
-                        format!("{changes} uncommitted change(s) · commit, roll back, push · {{key:view-git}}")
-                    } else {
-                        "Commit, roll back and sync with a remote · {key:view-git}".to_string()
-                    };
-                    let desc = crate::keymap::fill(ui.ctx(), &desc);
-                    let git = icons::sidebar_button(ui, Icon::Git, self.view == View::Git, "Source control", &desc);
-                    icons::badge(ui, git.rect, changes);
-                    self.anchor(Anchor::SidebarGit, git.rect);
-                    if git.clicked() {
-                        self.view = View::Git;
-                        self.git.refresh(ui.ctx());
-                    }
-                }
-                if cfg.shows_tool("whiteboard") {
-                    let boards = self.boards.boards.len();
-                    let board_desc = if boards == 0 {
-                        "Sketch ideas with notes, arrows and papers · {key:view-whiteboard}".to_string()
-                    } else {
-                        format!("{boards} board(s) for notes, arrows and papers · {{key:view-whiteboard}}")
-                    };
-                    let board_desc = crate::keymap::fill(ui.ctx(), &board_desc);
-                    let board = icons::sidebar_button(ui, Icon::Whiteboard, self.view == View::Whiteboard, "Whiteboard", &board_desc);
-                    self.anchor(Anchor::SidebarWhiteboard, board.rect);
-                    if board.clicked() {
-                        self.view = View::Whiteboard;
-                    }
-                }
+                self.tool_buttons(ui, cfg);
             });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                 if icons::sidebar_button(ui, Icon::Folder, false, "Switch project", &format!("Close “{}” and open another", self.ws.name())).clicked() {
@@ -129,6 +64,77 @@ impl WsState {
                 }
             });
         });
+    }
+
+    /// The tools' icons, in the user's order. Dragging one moves it.
+    fn tool_buttons(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig) {
+        let tools = cfg.shown_tools();
+        let buttons: Vec<(Icon, egui::Response)> = tools.iter().map(|&t| self.tool_button(ui, t)).collect();
+        let Some(from) = buttons.iter().position(|(_, r)| r.dragged() || r.drag_stopped()) else { return };
+        let (icon, held) = &buttons[from];
+        let Some(pointer) = held.interact_pointer_pos() else { return };
+        // The gap it would go into: 0 is above the first icon.
+        let gap = buttons.iter().filter(|(_, r)| r.rect.center().y < pointer.y).count();
+        let moves = gap != from && gap != from + 1;
+        if held.drag_stopped() {
+            // Esc stops a drag too, with the button still down: nothing moves.
+            if moves && ui.input(|i| i.pointer.primary_released()) {
+                cfg.move_tool(tools[from], tools.get(gap).copied());
+            }
+            return;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let p = crate::theme::current(ui);
+        let half_space = ui.spacing().item_spacing.y / 2.0;
+        if moves {
+            let y = buttons.get(gap).map_or_else(|| buttons[gap - 1].1.rect.bottom() + half_space, |(_, r)| r.rect.top() - half_space);
+            ui.painter().hline(held.rect.x_range(), y, egui::Stroke::new(2.0, p.accent));
+        }
+        let (first, last) = (buttons[0].1.rect.center().y, buttons[buttons.len() - 1].1.rect.center().y);
+        // Beside the bar, so it doesn't cover the line.
+        let center = egui::pos2(held.rect.right() + 32.0, pointer.y.clamp(first - 20.0, last + 20.0));
+        let above = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, held.id.with("dragged")));
+        icons::dragged_icon(&above, &p, *icon, center);
+    }
+
+    fn tool_button(&mut self, ui: &mut egui::Ui, tool: Tool) -> (Icon, egui::Response) {
+        let (changes, boards) = (self.git.change_count(), self.boards.boards.len());
+        let (icon, view, anchor, about) = match tool {
+            Tool::Write => (Icon::Write, View::Write, Anchor::SidebarWrite, "Editor, outline and PDF preview".to_string()),
+            Tool::Library => (Icon::Library, View::Library, Anchor::SidebarLibrary, format!("{} papers, notes and annotations", self.library.papers.len())),
+            Tool::Grapher => (Icon::Grapher, View::Grapher, Anchor::SidebarGrapher, "Plot functions of x or y and export them as TikZ".to_string()),
+            Tool::Git => {
+                let about = if self.git.repo.is_none() {
+                    "Turn on version history".to_string()
+                } else if changes > 0 {
+                    format!("{changes} uncommitted change(s) · commit, roll back, push")
+                } else {
+                    "Commit, roll back and sync with a remote".to_string()
+                };
+                (Icon::Git, View::Git, Anchor::SidebarGit, about)
+            }
+            Tool::Whiteboard => {
+                let about = if boards == 0 { "Sketch ideas with notes, arrows and papers".to_string() } else { format!("{boards} board(s) for notes, arrows and papers") };
+                (Icon::Whiteboard, View::Whiteboard, Anchor::SidebarWhiteboard, about)
+            }
+        };
+        let more = if tool == Tool::Write { "\nClick again to show or hide the files panel" } else { "" };
+        let about = crate::keymap::fill(ui.ctx(), &format!("{about} · {{key:{}}}{more}", tool.command().id()));
+        let button = icons::sidebar_tool(ui, icon, self.view == view, tool.name(), &about);
+        if tool == Tool::Git && !button.dragged() {
+            icons::badge(ui, button.rect, changes);
+        }
+        self.anchor(anchor, button.rect);
+        if button.clicked() {
+            if tool == Tool::Write && self.view == View::Write {
+                self.show_files = !self.show_files;
+            }
+            self.view = view;
+            if tool == Tool::Git {
+                self.git.refresh(ui.ctx());
+            }
+        }
+        (icon, button)
     }
 
     /// The thesis menu: files, saving, import/export, closing.

@@ -90,12 +90,19 @@ pub(super) fn personalization(ui: &mut egui::Ui, cfg: &mut AppConfig) {
     });
     ui.add_space(18.0);
     ui.label(egui::RichText::new("Sidebar").strong());
-    ui.label(egui::RichText::new("The tools shown in the bar on the left. Write and Settings are always there; a hidden tool's shortcut still opens it.").small().color(theme::current(ui).muted));
+    let cmd = if ui.ctx().os().is_mac() { "⌘" } else { "Ctrl+" };
+    ui.label(egui::RichText::new(format!("The tools shown in the bar on the left. Drag the icons there to reorder them: {cmd}1, {cmd}2… open them from the top. Write is always there. A hidden tool has no number, but a shortcut you gave it in Settings > Shortcuts still opens it.")).small().color(theme::current(ui).muted));
     ui.add_space(4.0);
-    for (id, name) in crate::config::SIDEBAR_TOOLS {
-        let mut shown = cfg.shows_tool(id);
-        if ui.checkbox(&mut shown, name).changed() {
-            cfg.set_tool_shown(id, shown);
+    for tool in cfg.tools().into_iter().filter(|t| t.can_hide()) {
+        let mut shown = cfg.shows_tool(tool);
+        if ui.checkbox(&mut shown, tool.name()).changed() {
+            cfg.set_tool_shown(tool, shown);
+        }
+    }
+    if !cfg.tool_order.is_empty() {
+        ui.add_space(4.0);
+        if ui.button("Default order").on_hover_text("Put the sidebar's icons back in their original order").clicked() {
+            cfg.tool_order.clear();
         }
     }
 }

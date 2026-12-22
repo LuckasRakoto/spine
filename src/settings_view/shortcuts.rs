@@ -23,10 +23,11 @@ pub(super) const GROUPS: [&str; 6] = ["Editing", "Navigation", "Project", "Sourc
 impl PrefsUi {
     /// The rebinding table.
     pub(super) fn shortcuts_section(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig, toasts: &mut crate::app::Toasts) {
-        use crate::keymap::{Binding, Command, Keymap, edit};
+        use crate::keymap::{Binding, Command, PLACE, edit};
         let p = theme::current(ui);
         let ctx = ui.ctx().clone();
         let mac = ctx.os().is_mac();
+        let tools = cfg.numbered_commands();
         section_title(
             ui,
             "Keyboard shortcuts",
@@ -60,7 +61,7 @@ impl PrefsUi {
                             if mac { "⌘, Ctrl" } else { "Ctrl" }
                         ));
                     } else {
-                        let stolen = edit::add(&mut cfg.keybindings, c, b);
+                        let stolen = edit::add(&mut cfg.keybindings, &tools, c, b);
                         if !stolen.is_empty() {
                             let names: Vec<&str> = stolen.iter().map(|o| o.label()).collect();
                             toasts.info(format!("{} now runs {}; removed it from {}.", b.text(&ctx), c.label(), names.join(", ")));
@@ -72,7 +73,7 @@ impl PrefsUi {
             }
         }
 
-        let km = Keymap::from_overrides(&cfg.keybindings);
+        let km = cfg.keymap();
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.shortcuts.filter).hint_text("Search commands or keys").desired_width(260.0))
                 .accessible_name("Search shortcuts");
@@ -115,6 +116,11 @@ impl PrefsUi {
                 continue;
             }
             ui.label(egui::RichText::new(group).strong());
+            if group == "Navigation" {
+                let cmd = if mac { "⌘" } else { "Ctrl+" };
+                let text = format!("{cmd}1, {cmd}2… open the sidebar's icons from the top. Drag the icons to change their order.");
+                ui.label(egui::RichText::new(text).small().color(p.muted));
+            }
             ui.add_space(2.0);
             egui::Grid::new(("shortcut-grid", group)).num_columns(3).spacing([16.0, 6.0]).min_col_width(60.0).show(ui, |ui| {
                 for c in rows {
@@ -171,7 +177,8 @@ impl PrefsUi {
                         ui.label("");
                     } else {
                         let defaults: Vec<String> = c.defaults().iter().filter_map(|d| Binding::parse(d)).map(|b| b.text(&ctx)).collect();
-                        let r = ui.small_button("Reset").on_hover_text(format!("Back to {}", defaults.join(", ")));
+                        let back_to = if c.defaults() == [PLACE] { "its number in the sidebar".to_string() } else { defaults.join(", ") };
+                        let r = ui.small_button("Reset").on_hover_text(format!("Back to {back_to}"));
                         if r.accessible_name(format!("Reset {}", c.label())).clicked() {
                             action = Some((c, None, true));
                         }
@@ -189,7 +196,7 @@ impl PrefsUi {
             ui.add_space(10.0);
         }
         match action {
-            Some((c, Some(b), _)) => edit::remove(&mut cfg.keybindings, c, b),
+            Some((c, Some(b), _)) => edit::remove(&mut cfg.keybindings, &tools, c, b),
             Some((c, None, true)) => edit::reset(&mut cfg.keybindings, c),
             _ => {}
         }

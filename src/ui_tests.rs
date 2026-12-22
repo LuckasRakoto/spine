@@ -28,6 +28,7 @@ mod reader;
 mod sample_pdf;
 mod screenshots;
 mod settings;
+mod sidebar;
 mod source_control;
 mod vim;
 

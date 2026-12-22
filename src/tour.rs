@@ -121,7 +121,7 @@ pub const STEPS: &[Step] = &[
         view: Some(View::Whiteboard),
         anchor: Some(Anchor::SidebarTheme),
         title: "Light or dark",
-        body: "Switch between light and dark here. More personalization is in Settings.",
+        body: "Switch between light and dark here. You can also drag the tools' icons above into the order you like. More personalization is in Settings.",
     },
     Step {
         view: Some(View::Settings),
