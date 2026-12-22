@@ -120,6 +120,9 @@ fn swiping_a_paper_left_offers_to_delete_it() {
     let root = demo_workspace(dir.path());
     let mut h = harness(dir.path(), root);
     h.run_steps(3);
+    // The scan adds the missing-key banner above the list: wait for it, or the
+    // rows can move down between finding one and the mouse reaching it.
+    assert!(step_until(&mut h, Duration::from_secs(5), |a| a.ws.as_ref().is_some_and(|w| w.scan.citations.contains_key("missing2022"))));
     h.get_by_label("Library").click();
     h.run_steps(3);
     let swipe = |h: &mut Harness<'static, ThesisApp>, title: &str, dx: f32| {

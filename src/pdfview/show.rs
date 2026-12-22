@@ -60,9 +60,11 @@ impl PdfViewer {
         let content_w = max_w * zoom + 2.0 * PAGE_GAP;
 
         let mut area = egui::ScrollArea::both().id_salt(self.id).auto_shrink([false, false]);
-        if self.tool != Tool::Browse || self.editing.is_some() {
-            area = area.scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() });
-        }
+        // The hand tool drags the document, with a mouse too (egui's default is
+        // touch screens only). The other tools draw with the drag instead.
+        let browsing = self.tool == Tool::Browse;
+        let drag = if browsing { egui::scroll_area::DragScroll::Always } else { egui::scroll_area::DragScroll::Never };
+        area = area.scroll_source(egui::scroll_area::ScrollSource { drag, ..Default::default() }).on_drag_cursor(egui::CursorIcon::Grabbing);
         if let Some((page, y)) = self.pending_scroll.take() {
             if let Some(top) = tops.get(page) {
                 area = area.vertical_scroll_offset((top + y * zoom - avail.y / 2.5).max(0.0));
@@ -75,7 +77,9 @@ impl PdfViewer {
         let ppp = ui.ctx().pixels_per_point();
         let pdf_id = self.id;
         let out = area.show_viewport(ui, |ui, viewport| {
-            let (rect, response) = ui.allocate_exact_size(vec2(content_w.max(viewport.width()), total_h), Sense::click_and_drag());
+            // When browsing, drags are left to the scroll area behind the pages.
+            let sense = if browsing { Sense::click() } else { Sense::click_and_drag() };
+            let (rect, response) = ui.allocate_exact_size(vec2(content_w.max(viewport.width()), total_h), sense);
             let origin = rect.min;
             let painter = ui.painter_at(rect);
             let x_center = rect.width() / 2.0;
@@ -212,7 +216,6 @@ impl PdfViewer {
                         }
                         Tool::Highlight if annotating => Some(Drag::Highlight { page, start: Pos2::new(x, y), current: Pos2::new(x, y) }),
                         Tool::Pen if annotating => Some(Drag::Ink { page, points: vec![[x, y]] }),
-                        Tool::Browse => Some(Drag::Pan),
                         _ => None,
                     };
                 }
@@ -289,7 +292,6 @@ impl PdfViewer {
                                 resp.annotations_changed = true;
                             }
                         }
-                        Drag::Pan => {}
                     }
                 }
                 self.drag = None;
@@ -314,8 +316,9 @@ impl PdfViewer {
                 }
             };
             let cursor = match self.tool {
+                // Nothing to drag when the whole document fits.
+                Tool::Browse if rect.width() > viewport.width() + 0.5 || rect.height() > viewport.height() + 0.5 => egui::CursorIcon::Grab,
                 Tool::Highlight if selects_text => egui::CursorIcon::Text,
-                Tool::Browse if response.hovered() => egui::CursorIcon::Default,
                 Tool::Highlight | Tool::Pen => egui::CursorIcon::Crosshair,
                 Tool::Sticky => egui::CursorIcon::Cell,
                 Tool::Eraser => egui::CursorIcon::NotAllowed,
