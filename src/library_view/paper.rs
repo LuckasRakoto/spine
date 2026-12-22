@@ -268,6 +268,7 @@ impl WsState {
                         .desired_rows(10)
                         .desired_width(f32::INFINITY),
                 );
+                text_field(&r, Field::Notes);
                 changed |= r.changed();
                 ui.add_space(6.0);
                 ui.strong("💡 Ideas for the project");
@@ -277,6 +278,7 @@ impl WsState {
                         .desired_rows(6)
                         .desired_width(f32::INFINITY),
                 );
+                text_field(&r, Field::Ideas);
                 changed |= r.changed();
                 ui.add_space(6.0);
                 ui.strong(format!("🖊 Highlights & post-its ({})", p.annotations.len()));
@@ -301,6 +303,7 @@ impl WsState {
                                 delete = Some(aid);
                             }
                             let r = ui.add(egui::TextEdit::singleline(&mut a.text).hint_text("comment").desired_width(f32::INFINITY));
+                            text_field(&r, Field::Comment(aid));
                             if r.changed() {
                                 changed = true;
                             }
@@ -383,9 +386,13 @@ impl WsState {
                     });
                 });
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    changed |= ui.add(egui::TextEdit::multiline(&mut p.notes).hint_text("Summary & notes").desired_rows(14).desired_width(f32::INFINITY)).changed();
+                    let r = ui.add(egui::TextEdit::multiline(&mut p.notes).hint_text("Summary & notes").desired_rows(14).desired_width(f32::INFINITY));
+                    text_field(&r, Field::Notes);
+                    changed |= r.changed();
                     ui.strong("💡 Ideas");
-                    changed |= ui.add(egui::TextEdit::multiline(&mut p.ideas).hint_text("Ideas for the project").desired_rows(8).desired_width(f32::INFINITY)).changed();
+                    let r = ui.add(egui::TextEdit::multiline(&mut p.ideas).hint_text("Ideas for the project").desired_rows(8).desired_width(f32::INFINITY));
+                    text_field(&r, Field::Ideas);
+                    changed |= r.changed();
                 });
             }
             if changed {

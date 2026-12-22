@@ -82,6 +82,7 @@ impl WsState {
         match crate::library::Library::load(&self.ws.library_path()) {
             Ok(lib) => {
                 self.library = lib;
+                self.lib_ui.history = Default::default();
                 self.library_locked = None;
                 self.mark_library_dirty();
             }

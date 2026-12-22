@@ -458,6 +458,7 @@ pub(super) fn annotation_editor(ctx: &egui::Context, id: egui::Id, pos: Pos2, pa
                 te.request_focus();
                 *focus = false;
             }
+            crate::library_view::text_field(&te, crate::library_view::Field::Comment(ann_id));
             changed |= te.changed();
             ui.horizontal(|ui| {
                 for (name, c) in ANNOTATION_COLORS {

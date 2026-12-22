@@ -22,8 +22,8 @@ pub enum Scope {
     Thesis,
     /// The text editor.
     Editor,
-    /// Both the editor and the whiteboard (undo, redo).
-    EditorAndWhiteboard,
+    /// The editor, the whiteboard and the library (undo, redo).
+    Undoable,
     /// The commit message box.
     Commit,
     /// The whiteboard canvas.
@@ -36,7 +36,7 @@ impl Scope {
         match (self, other) {
             (Global, _) | (_, Global) => true,
             (Thesis, _) | (_, Thesis) => true,
-            (EditorAndWhiteboard, Editor | Whiteboard | EditorAndWhiteboard) | (Editor | Whiteboard, EditorAndWhiteboard) => true,
+            (Undoable, Editor | Whiteboard | Undoable) | (Editor | Whiteboard, Undoable) => true,
             // The commit box handles ⌘Enter before the app does, so it may share keys with editor commands; likewise the whiteboard.
             (a, b) => a == b,
         }
@@ -64,8 +64,8 @@ macro_rules! commands {
 commands! {
     Save => "save", "Save all (and compile, if enabled)", "Editing", Thesis, ["Cmd+S"];
     Compile => "compile", "Compile", "Editing", Thesis, ["Cmd+Enter"];
-    Undo => "undo", "Undo", "Editing", EditorAndWhiteboard, ["Cmd+Z"];
-    Redo => "redo", "Redo", "Editing", EditorAndWhiteboard, ["Cmd+Shift+Z", "Cmd+Y"];
+    Undo => "undo", "Undo", "Editing", Undoable, ["Cmd+Z"];
+    Redo => "redo", "Redo", "Editing", Undoable, ["Cmd+Shift+Z", "Cmd+Y"];
     ToggleComment => "toggle-comment", "Toggle comment", "Editing", Editor, ["Cmd+Slash"];
     Bold => "bold", "Bold (\\textbf)", "Formatting", Editor, ["Cmd+B"];
     Italic => "italic", "Italic (\\textit)", "Formatting", Editor, ["Cmd+I"];
