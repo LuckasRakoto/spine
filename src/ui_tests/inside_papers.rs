@@ -86,8 +86,8 @@ fn results_follow_the_filters_and_fold() {
     assert_eq!(rows(&h), 3);
 
     h.state_mut().ws.as_mut().unwrap().lib_ui.status = Some(crate::library::ReadStatus::Read);
-    h.run_steps(3);
-    h.get_by_label("No matches inside the papers");
+    // Said once the text of the PDFs is saved, which can come after the matches.
+    wait_for(&mut h, "No matches inside the papers");
 
     // One letter is no search yet: the papers stay listed.
     let w = h.state_mut().ws.as_mut().unwrap();
