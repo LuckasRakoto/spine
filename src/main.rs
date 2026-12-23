@@ -10,6 +10,8 @@ mod assistant;
 mod assistant_view;
 mod bibform;
 mod bibtex;
+mod calendar;
+mod calendar_view;
 mod cli;
 mod compiler;
 mod config;

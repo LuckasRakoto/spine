@@ -83,6 +83,9 @@ jobs:
       ARCHIVE: Spine-${{ needs.version.outputs.version }}-${{ matrix.name }}
       # Built into the app so it can fetch updates from the update server.
       SPINE_UPDATE_TOKEN: ${{ secrets.SPINE_UPDATE_TOKEN }}
+      # Optional, for "Link Google Calendar" without asking for a client ID.
+      SPINE_GOOGLE_CLIENT_ID: ${{ secrets.SPINE_GOOGLE_CLIENT_ID }}
+      SPINE_GOOGLE_CLIENT_SECRET: ${{ secrets.SPINE_GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
         with:

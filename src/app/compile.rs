@@ -171,3 +171,9 @@ impl WsState {
         }
     }
 }
+
+/// A file LaTeX can compile on its own: \documentclass outside a comment
+/// near the top.
+fn is_whole_document(text: &str) -> bool {
+    text.lines().take(300).any(|l| l.trim_start().starts_with("\\documentclass"))
+}

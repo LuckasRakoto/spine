@@ -65,6 +65,8 @@ pub enum Icon {
     Chat,
     /// Axes with a curve: the function grapher.
     Grapher,
+    /// A month's page: the calendar.
+    Calendar,
 }
 
 /// An icon-only sidebar button with a tooltip (title + description).

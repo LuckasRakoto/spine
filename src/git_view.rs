@@ -84,7 +84,7 @@ impl WsState {
                 self.library = lib;
                 self.lib_ui.history = Default::default();
                 self.library_locked = None;
-                self.mark_library_dirty();
+                self.library_changed();
             }
             Err(e) => self.toasts.error(format!("Could not reload the library: {e}")),
         }
@@ -103,6 +103,13 @@ impl WsState {
         }
         self.graph = graph;
         self.graph_ui = crate::grapher_view::GraphUi::with_lock(error);
+        let (worklog, error) = WsState::load_worklog(&self.ws);
+        if let Some(e) = &error {
+            self.toasts.error(format!("Could not reload the work log: {e}"));
+        }
+        self.worklog = worklog;
+        self.cal_ui.locked = error;
+        self.cal_ui.dirty = None;
         match crate::snippets::load(&self.ws.root) {
             Ok(s) => {
                 self.editor.snippets = s;

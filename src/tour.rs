@@ -17,6 +17,7 @@ pub enum Anchor {
     SidebarGrapher,
     SidebarGit,
     SidebarWhiteboard,
+    SidebarCalendar,
     SidebarTheme,
     SidebarSettings,
     Files,
@@ -118,7 +119,13 @@ pub const STEPS: &[Step] = &[
         body: "Plan chapters and connect ideas with sticky notes, arrows, shapes and cards for papers from your library ({key:view-whiteboard}). Start one from your outline.",
     },
     Step {
-        view: Some(View::Whiteboard),
+        view: Some(View::Calendar),
+        anchor: Some(Anchor::SidebarCalendar),
+        title: "Calendar",
+        body: "The days you work on the project make a streak. Turn the wheel to log how much you did today, and link Google or Apple Calendar to see your events here too ({key:view-calendar}).",
+    },
+    Step {
+        view: Some(View::Calendar),
         anchor: Some(Anchor::SidebarTheme),
         title: "Light or dark",
         body: "Switch between light and dark here. You can also drag the tools' icons above into the order you like. More personalization is in Settings.",

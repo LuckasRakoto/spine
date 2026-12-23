@@ -89,6 +89,7 @@ commands! {
     ViewGit => "view-git", "Go to Source control", "Navigation", Thesis, [PLACE];
     ViewWhiteboard => "view-whiteboard", "Go to Whiteboard", "Navigation", Thesis, [PLACE];
     ViewGrapher => "view-grapher", "Go to Function grapher", "Navigation", Thesis, [PLACE];
+    ViewCalendar => "view-calendar", "Go to Calendar", "Navigation", Thesis, [PLACE];
     NewThesis => "new-thesis", "New project", "Project", Global, ["Cmd+N"];
     OpenThesis => "open-thesis", "Open project", "Project", Global, ["Cmd+O"];
     AddPaper => "add-paper", "Add paper", "Project", Thesis, ["Cmd+Shift+N"];

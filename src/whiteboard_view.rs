@@ -151,7 +151,7 @@ pub struct BoardUi {
     pub rename: Option<(u64, String)>,
     pub confirm_delete: Option<u64>,
     pub paper_picker: Option<String>,
-    dirty: Option<Instant>,
+    pub dirty: Option<Instant>,
     /// The view moved or another board was opened: see [`places`].
     moved: Option<Instant>,
     /// The file could not be read: never overwrite it.
