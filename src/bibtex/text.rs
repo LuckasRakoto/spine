@@ -134,11 +134,11 @@ pub fn latex_to_plain(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn is_letter_accent(c: char) -> bool {
+pub(crate) fn is_letter_accent(c: char) -> bool {
     matches!(c, 'c' | 'v' | 'u' | 'H' | 'k' | 'r' | 'd' | 'b')
 }
 
-pub(super) fn named_symbol(name: &str) -> Option<&'static str> {
+pub(crate) fn named_symbol(name: &str) -> Option<&'static str> {
     Some(match name {
         "ss" => "ß",
         "o" => "ø",
@@ -161,7 +161,7 @@ pub(super) fn named_symbol(name: &str) -> Option<&'static str> {
     })
 }
 
-pub(super) fn apply_accent(accent: char, base: char) -> char {
+pub(crate) fn apply_accent(accent: char, base: char) -> char {
     let table: &[(char, &str, &str)] = &[
         ('"', "aeiouyAEIOU", "äëïöüÿÄËÏÖÜ"),
         ('\'', "aeiouycnszAEIOUYCNSZ", "áéíóúýćńśźÁÉÍÓÚÝĆŃŚŹ"),

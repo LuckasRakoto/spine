@@ -40,6 +40,7 @@ mod pdfview;
 mod search;
 mod search_view;
 mod settings_view;
+mod spell;
 mod synctex;
 mod texscan;
 mod theme;

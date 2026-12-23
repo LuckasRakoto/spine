@@ -32,6 +32,8 @@ pub struct WorkspaceSettings {
     /// Folder for attached paper PDFs relative to the root.
     pub papers_dir: String,
     pub compile: CompileSettings,
+    /// Languages the editor checks the spelling in.
+    pub spelling: crate::spell::SpellCheck,
 }
 
 impl Default for WorkspaceSettings {
@@ -42,6 +44,7 @@ impl Default for WorkspaceSettings {
             bib_file: "references.bib".into(),
             papers_dir: "papers".into(),
             compile: CompileSettings::default(),
+            spelling: Default::default(),
         }
     }
 }

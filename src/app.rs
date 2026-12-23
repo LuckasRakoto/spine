@@ -241,6 +241,7 @@ impl WsState {
             ws,
         };
         s.editor.snippets = snippets;
+        s.load_dictionary();
         s.load_chats();
         s.editor.hard_wrap = cfg.hard_wrap;
         s.editor.set_indent(cfg);

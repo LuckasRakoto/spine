@@ -101,6 +101,7 @@ impl WsState {
             self.anchor(crate::tour::Anchor::Toolbar, toolbar.response.rect);
             ui.add_space(2.0);
             let dark = ui.visuals().dark_mode;
+            self.editor.spelling.choice = self.ws.settings.spelling;
             let r = self.editor.show(ui, dark, &self.completions);
             if r.changed {
                 self.request_scan();
@@ -130,6 +131,9 @@ impl WsState {
             }
             if let Some(a) = r.quick_action {
                 self.quick_action(ui.ctx(), a);
+            }
+            if let Some(edit) = r.dictionary {
+                self.edit_dictionary(&edit);
             }
         });
         self.anchor(crate::tour::Anchor::Editor, central.response.rect);

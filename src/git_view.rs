@@ -113,6 +113,7 @@ impl WsState {
                 self.snippets_locked = Some(e);
             }
         }
+        self.load_dictionary();
         for d in &mut self.editor.docs {
             let _ = d.reload_if_changed();
         }

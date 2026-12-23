@@ -425,6 +425,11 @@ fn whiteboards_are_tracked_even_when_ignored() {
         assert!(listed(&g, ".spine/whiteboards.json"), "{ignore}: {:?}", paths(&g));
         assert!(!listed(&g, ".spine/chats.json"), "{ignore}: {:?}", paths(&g));
         assert!(!g.ensure_file_tracked(&boards).unwrap(), "only once");
+        // Another of Spine's files joins them.
+        write(&g, ".spine/dictionary.json", "{}");
+        assert!(g.ensure_file_tracked(&g.dir.join(".spine/dictionary.json")).unwrap(), "{ignore}");
+        assert!(listed(&g, ".spine/dictionary.json") && listed(&g, ".spine/whiteboards.json"), "{ignore}: {:?}", paths(&g));
+        assert!(!listed(&g, ".spine/chats.json"), "{ignore}: {:?}", paths(&g));
     }
     // Only the file ignored: the rest of the folder stays as it was.
     write(&g, ".gitignore", "whiteboards.json\n");
