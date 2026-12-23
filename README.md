@@ -18,8 +18,8 @@ and no services: everything lives in your project folder.
   `Shift+Enter` is a plain new line). Indentation guides show which lines go
   together. Tab inserts a tab, or spaces (1 to 8, in Settings > Editor); with
   lines selected, Tab indents them all and `Shift+Tab` takes a level away.
-- **Search and replace in the whole project** (`Shift+⌘F`, or the **Search**
-  tab next to Files): lists every match, in files that aren't open too, and
+- **Search and replace in the whole project** (`Shift+⌘F`, or the magnifying
+  glass next to Files): lists every match, in files that aren't open too, and
   shows what each line becomes. Untick the matches or files to leave out, then
   replace the rest at once; **Undo** takes it back in every file. Click a match
   to go to it. The `.bib` made from the library is searched but not changed:

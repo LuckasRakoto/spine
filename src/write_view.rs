@@ -196,13 +196,16 @@ impl WsState {
         let share = theme::Share::left("project-panel", 0.16);
         let panel = share.slide(share.panel().min_size(150.0), ui, self.show_files, |ui| {
             egui::ScrollArea::horizontal().id_salt("left-tabs").show(ui, |ui| ui.horizontal(|ui| {
+                // Close together, so all four fit in the panel's usual width.
+                ui.spacing_mut().button_padding.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
-                ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
-                ui.selectable_value(&mut self.left_tab, LeftTab::Todos, format!("TODO ({})", self.scan.todos.len()));
-                let hint = crate::keymap::hint(ui.ctx(), "Search and replace in all files", crate::keymap::Command::SearchProject);
-                if ui.selectable_label(self.left_tab == LeftTab::Search, "Search").on_hover_text(hint).clicked() {
+                let hint = crate::keymap::fill(ui.ctx(), "Search and replace in all files ({key:search-project})");
+                if icons::toolbar_toggle(ui, &mut (self.left_tab == LeftTab::Search), Icon::Search, "Search project", &hint, 0).clicked() {
                     self.open_search(ui.ctx());
                 }
+                ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
+                ui.selectable_value(&mut self.left_tab, LeftTab::Todos, format!("TODO ({})", self.scan.todos.len()));
             }));
             ui.separator();
             match self.left_tab {

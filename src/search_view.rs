@@ -1,4 +1,4 @@
-//! The Search tab beside the editor: search and replace across the project's
+//! The search panel beside the editor (a tab next to Files): search and replace across the project's
 //! files, with every match listed and a tick on those to replace.
 
 use crate::app::{LeftTab, View, WsState};
@@ -18,7 +18,7 @@ use std::time::Instant;
 const MAX_UNDO: usize = 20;
 const ROW: f32 = 22.0;
 /// How much of a line shows before the match, in characters.
-const BEFORE: usize = 14;
+const BEFORE: usize = 9;
 
 /// What the files looked like when they were searched: when the list of
 /// files was refreshed, the last edit, how many files are open.
@@ -358,6 +358,7 @@ impl SearchUi {
         };
         let mut action = None;
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             if f.generated {
                 ui.add_space(4.0);
             } else {
@@ -404,6 +405,7 @@ impl SearchUi {
 
         let mut action = None;
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(14.0);
             if !f.generated {
                 let r = ui.add(egui::Checkbox::without_text(&mut on)).on_hover_text("Replace this one");

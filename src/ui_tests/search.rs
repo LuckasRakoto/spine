@@ -161,7 +161,21 @@ fn search_screenshots() {
     h.get_by_label("Replace chapters/methods.tex:2 #2").click();
     h.run_steps(3);
     h.render().unwrap().save(out.join("search-replace.png")).unwrap();
-    h.get_by_label_contains("Replace 5 in").click();
+    h.get_by_label_contains("Replace 4 in").click();
     searched(&mut h);
     h.render().unwrap().save(out.join("search-replaced.png")).unwrap();
+}
+
+/// The button is there without the shortcut, in a panel of the usual width.
+#[test]
+fn the_button_next_to_files_opens_the_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _root) = project(dir.path());
+    let button = h.get_by_label("Search project").rect().center();
+    mouse_click(&mut h, button);
+    h.run_steps(2);
+    assert_eq!(ws(&h).left_tab, LeftTab::Search);
+    h.event(egui::Event::Text("nothing like it".into()));
+    searched(&mut h);
+    h.get_by_label("No matches");
 }
