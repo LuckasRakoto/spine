@@ -11,8 +11,10 @@ mod delete;
 mod inline;
 mod list;
 mod paper;
+mod quote;
 mod undo;
 
+pub(crate) use quote::HINT as QUOTE_HINT;
 pub(crate) use undo::{Field, text_field};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -4,9 +4,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod escape;
 mod parse;
 mod text;
 
+pub(crate) use escape::plain_to_latex;
 pub(crate) use parse::parse_bibtex;
 pub(crate) use text::{generate_key, last_name, latex_to_plain, split_authors, to_ascii_key_part, unique_key};
 

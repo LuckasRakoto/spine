@@ -99,6 +99,7 @@ impl WsState {
         let mut detach = false;
         let mut open_reader = false;
         let mut start_ai = false;
+        let mut send = None;
         let ai_busy_with = self.ai_overview_job.as_ref().map(|(i, _)| *i);
         let ai_model = self.ai.key().map(|_| self.ai.model().to_string());
         let palette = crate::theme::current(ui);
@@ -282,6 +283,7 @@ impl WsState {
                     ui.weak("Open the PDF reader to highlight, draw or stick notes on pages.");
                 }
                 let mut delete = None;
+                let has_pdf = p.pdf.is_some();
                 let order: Vec<u64> = p.annotations_in_reading_order().iter().map(|a| a.id).collect();
                 for aid in order {
                     let Some(a) = p.annotation_mut(aid) else { continue };
@@ -297,6 +299,12 @@ impl WsState {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("🗑").clicked() {
                                 delete = Some(aid);
+                            }
+                            if has_pdf
+                                && matches!(a.kind, library::AnnotationKind::Highlight { .. })
+                                && ui.small_button("To editor").on_hover_text(quote::HINT).clicked()
+                            {
+                                send = Some(aid);
                             }
                             let r = ui.add(egui::TextEdit::singleline(&mut a.text).hint_text("comment").desired_width(f32::INFINITY));
                             text_field(&r, Field::Comment(aid));
@@ -341,6 +349,9 @@ impl WsState {
                     Err(e) => self.toasts.error(e),
                 }
             }
+        if let Some(aid) = send {
+            self.send_highlight(ui.ctx(), id, aid);
+        }
         if start_ai {
             self.start_ai_overview(ui.ctx(), id);
         }
@@ -418,6 +429,9 @@ impl WsState {
             }
             if dirty {
                 self.mark_library_dirty();
+            }
+            if let Some(aid) = r.quote {
+                self.send_highlight(ui.ctx(), id, aid);
             }
         });
     }
