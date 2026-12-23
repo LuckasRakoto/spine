@@ -81,6 +81,13 @@ and no services: everything lives in your project folder.
   is the printed one when the paper's *pages* field matches the length of the
   PDF, and the PDF's own page number otherwise. If the cursor isn't in the text
   of a `.tex` file, the quote is copied instead.
+- **Search inside papers**: switch the library's search from **Details** to
+  **Inside papers** to look for words in the text of every PDF, and in your
+  comments and post-its on them. Each match shows its page and the words around
+  it; click one to see it in the reader. The filters still apply, and words
+  hyphenated at the end of a line are found. The PDFs are read the first time
+  you search (scans have no text to find); the text is then kept on your
+  computer, in `paper-text/` next to the preferences, not in the project.
 - **Paper overview**: summary/notes, ideas for the project, tags, rating,
   reading status, date added / last opened / times opened, reading progress,
   the list of annotations, and every place the paper is cited in the project.
@@ -342,6 +349,7 @@ installed.
 | `texscan.rs` | Citations, `\input` graph, outline, labels, TODOs, word count |
 | `compiler.rs` | Toolchain discovery and the background compile job |
 | `logparse.rs`, `synctex.rs` | TeX log diagnostics, PDF ↔ source mapping |
+| `paper_search.rs` | The text of the library's PDFs, kept on disk, and searching it |
 | `pdfview.rs` | PDF viewer, render thread, annotation tools |
 | `figures.rs` | Images pasted or dropped: names, storage, the `figure` block |
 | `editor.rs`, `highlight.rs` | The editor widget |
@@ -349,8 +357,6 @@ installed.
 
 ## Known limitations
 
-- PDF text can't be selected, copied or searched yet. Highlights are
-  rectangles you drag over the text, not text-based selections.
 - No spell checker.
 - Line-number gutter and highlighting are tuned for files up to a few hundred
   kilobytes (normal chapters); huge single-file projects will feel slower.

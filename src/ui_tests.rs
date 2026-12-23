@@ -19,6 +19,7 @@ mod editing;
 mod figures;
 mod formatting;
 mod glyphs;
+mod inside_papers;
 mod library;
 mod library_inline;
 mod library_undo;

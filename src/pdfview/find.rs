@@ -8,6 +8,10 @@ use egui::{Color32, Key, Pos2, Rect};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
+mod matching;
+
+pub(crate) use matching::{fold, next_match, normalize};
+
 /// The text of one page: each character and its box, in the page's units
 /// at zoom 1 (origin at the top left, like the rendered page).
 #[derive(Default, Clone, Debug)]
@@ -45,6 +49,19 @@ impl PageText {
             self.push(c, Rect::from_min_max(Pos2::new(x, r.min.y), Pos2::new(x + w, r.max.y)));
         }
     }
+
+    /// The characters, with `\n` for the spaces where a new line starts.
+    fn with_line_breaks(&self) -> impl Iterator<Item = char> + '_ {
+        self.chars.iter().enumerate().map(|(i, &c)| {
+            let new_line = c == ' '
+                && i > 0
+                && self.rects.get(i + 1).is_some_and(|next| {
+                    let last = self.rects[i - 1];
+                    (last.center().y - next.center().y).abs() > last.height().max(next.height()).max(1.0) * 0.5
+                });
+            if new_line { '\n' } else { c }
+        })
+    }
 }
 
 /// Ligature characters some fonts map to: the fi ligature is searched as "fi".
@@ -61,16 +78,6 @@ fn expand_ligature(c: char) -> Vec<char> {
     s.chars().collect()
 }
 
-fn fold(c: char, case_sensitive: bool) -> char {
-    if case_sensitive { c } else { c.to_lowercase().next().unwrap_or(c) }
-}
-
-/// The query as it is matched: trimmed, runs of white space as one space.
-fn normalize(query: &str, case_sensitive: bool) -> Vec<char> {
-    let words: Vec<&str> = query.split_whitespace().collect();
-    words.join(" ").chars().map(|c| fold(c, case_sensitive)).collect()
-}
-
 /// One match: its page and its boxes, one per line it spans.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
@@ -81,18 +88,11 @@ pub struct Match {
 /// The matches of `query` on one page, in reading order.
 pub fn find_in_page(page: usize, text: &PageText, query: &[char], case_sensitive: bool) -> Vec<Match> {
     let mut out = Vec::new();
-    if query.is_empty() || text.chars.len() < query.len() {
-        return out;
-    }
-    let hay: Vec<char> = text.chars.iter().map(|&c| fold(c, case_sensitive)).collect();
-    let mut i = 0;
-    while i + query.len() <= hay.len() {
-        if hay[i..i + query.len()] == *query {
-            out.push(Match { page, rects: line_boxes(&text.rects[i..i + query.len()]) });
-            i += query.len();
-        } else {
-            i += 1;
-        }
+    let hay: Vec<char> = text.with_line_breaks().map(|c| fold(c, case_sensitive)).collect();
+    let mut from = 0;
+    while let Some(m) = next_match(&hay, query, from) {
+        from = m.end;
+        out.push(Match { page, rects: line_boxes(&text.rects[m]) });
     }
     out
 }
@@ -135,6 +135,15 @@ fn read_text(path: PathBuf, generation: u64, tx: mpsc::Sender<(u64, usize, usize
         ctx.request_repaint();
     }
     log::debug!("read the text of {} pages of {}", pages.len(), path.display());
+}
+
+/// The text of each page of the PDF at `path`, with its line breaks, for
+/// searching many papers ([`crate::paper_search`]).
+pub fn page_texts(path: &Path) -> Result<Vec<String>, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|e| format!("{e:?}"))?;
+    let cache = hayro::hayro_interpret::InterpreterCache::new();
+    Ok(pdf.pages().iter().map(|page| read_page(page, &cache).with_line_breaks().collect()).collect())
 }
 
 mod extract {
@@ -208,12 +217,37 @@ pub struct PdfFind {
     matches: Vec<Match>,
     matched: (Vec<char>, bool),
     current: Option<usize>,
+    /// The match to go to once its page is read: its page, and which one it
+    /// is on that page.
+    going_to: Option<(usize, usize)>,
 }
 
 impl PdfFind {
     pub fn open(&mut self) {
         self.open = true;
         self.focus = true;
+    }
+
+    /// Opens the bar on a match found by searching the library.
+    pub(super) fn go_to(&mut self, query: &str, page: usize, nth: usize) {
+        self.open = true;
+        self.query = query.trim().to_string();
+        self.case_sensitive = false;
+        self.search(page);
+        self.going_to = Some((page, nth));
+    }
+
+    /// Where the match of [`Self::go_to`] is, once its page is read.
+    fn arrive(&mut self) -> Option<(usize, f32)> {
+        let (page, nth) = self.going_to?;
+        if !self.pages.is_empty() && page >= self.pages.len() {
+            self.going_to = None;
+        }
+        self.page_text(page)?;
+        self.going_to = None;
+        let on_page = self.matches.iter().enumerate().filter(|(_, m)| m.page == page).map(|(i, _)| i);
+        self.current = on_page.take(nth + 1).last();
+        self.target()
     }
 
     /// Reads the PDF's text when it isn't read yet (or the PDF changed) and
@@ -271,6 +305,7 @@ impl PdfFind {
     /// Moves to the next (or previous) match: the place to scroll to,
     /// (page, y from the page top).
     pub fn step(&mut self, backwards: bool) -> Option<(usize, f32)> {
+        self.going_to = None;
         let n = self.matches.len();
         if n == 0 {
             return None;
@@ -295,7 +330,7 @@ impl PdfFind {
         self.target()
     }
 
-    fn target(&self) -> Option<(usize, f32)> {
+    pub(super) fn target(&self) -> Option<(usize, f32)> {
         let m = self.matches.get(self.current?)?;
         Some((m.page, m.rects.first().map_or(0.0, |r| r.center().y)))
     }
@@ -304,7 +339,7 @@ impl PdfFind {
     /// match changed.
     pub fn bar(&mut self, ui: &mut egui::Ui, path: Option<&Path>, generation: u64, current_page: usize) -> Option<(usize, f32)> {
         self.poll(ui.ctx(), path, generation);
-        let mut scroll = self.pick_match(current_page);
+        let mut scroll = if self.going_to.is_some() { self.arrive() } else { self.pick_match(current_page) };
         ui.horizontal(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Find in PDF").desired_width(160.0));
             if self.focus {
@@ -315,6 +350,7 @@ impl PdfFind {
             let escape = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
             let shift = ui.input(|i| i.modifiers.shift);
             if normalize(&self.query, self.case_sensitive) != self.matched.0 || self.case_sensitive != self.matched.1 {
+                self.going_to = None;
                 self.search(current_page);
                 scroll = self.target();
             }
@@ -362,129 +398,5 @@ impl PdfFind {
     }
 }
 
-/// A one-page PDF with two lines in Helvetica (no TeX needed).
 #[cfg(test)]
-pub fn tiny_pdf() -> Vec<u8> {
-    let content = "BT /F1 12 Tf 72 720 Td (Hello brave world) Tj 0 -20 Td (second line) Tj ET";
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
-        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
-    ];
-    let mut out = String::from("%PDF-1.4\n");
-    let mut offsets = Vec::new();
-    for (i, o) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
-    }
-    let xref = out.len();
-    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
-    for o in offsets {
-        out.push_str(&format!("{o:010} 00000 n \n"));
-    }
-    out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
-    out.into_bytes()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(text: &mut PageText, words: &[&str], y: f32) {
-        let mut x = 0.0;
-        for w in words {
-            for c in w.chars() {
-                text.push_glyph(&c.to_string(), Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + 5.0, y + 10.0)));
-                x += 5.0;
-            }
-            x += 4.0; // a word gap
-        }
-    }
-
-    #[test]
-    fn spaces_come_from_gaps_and_new_lines() {
-        let mut t = PageText::default();
-        line(&mut t, &["Hello", "world"], 0.0);
-        line(&mut t, &["again"], 20.0);
-        assert_eq!(t.chars.iter().collect::<String>(), "Hello world again");
-        assert_eq!(t.chars.len(), t.rects.len());
-    }
-
-    #[test]
-    fn finds_matches_ignoring_case_and_across_lines() {
-        let mut t = PageText::default();
-        line(&mut t, &["The", "Spine", "of"], 0.0);
-        line(&mut t, &["the", "book"], 20.0);
-        let ms = find_in_page(3, &t, &normalize("the", false), false);
-        assert_eq!(ms.len(), 2);
-        assert_eq!(ms[0].page, 3);
-        assert_eq!(find_in_page(0, &t, &normalize("the", true), true).len(), 1);
-        let across = find_in_page(0, &t, &normalize("of  the", false), false);
-        assert_eq!(across.len(), 1);
-        assert_eq!(across[0].rects.len(), 2, "one box per line");
-        assert!(find_in_page(0, &t, &normalize("  ", false), false).is_empty());
-    }
-
-    #[test]
-    fn ligatures_split_into_letters() {
-        let mut t = PageText::default();
-        t.push_glyph("e", Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(5.0, 10.0)));
-        t.push_glyph("\u{FB03}", Rect::from_min_max(Pos2::new(5.0, 0.0), Pos2::new(14.0, 10.0)));
-        assert_eq!(t.chars.iter().collect::<String>(), "effi");
-        assert_eq!(find_in_page(0, &t, &normalize("ffi", false), false).len(), 1);
-    }
-
-    #[test]
-    fn reads_words_and_where_they_are_from_a_pdf() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("t.pdf");
-        std::fs::write(&path, tiny_pdf()).unwrap();
-        let (tx, rx) = mpsc::channel();
-        read_text(path, 7, tx, egui::Context::default());
-        let (generation, page, pages, text) = rx.recv().unwrap();
-        assert_eq!((generation, page, pages), (7, 0, 1));
-        assert_eq!(text.chars.iter().collect::<String>(), "Hello brave world second line");
-        let ms = find_in_page(0, &text, &normalize("BRAVE", false), false);
-        assert_eq!(ms.len(), 1);
-        let r = ms[0].rects[0];
-        // x from 72 pt, on the first line 72 pt below the top (792 - 720).
-        assert!(r.min.x > 90.0 && r.max.x < 200.0, "{r:?}");
-        assert!(r.min.y > 60.0 && r.max.y < 80.0 && r.min.y < 72.0 && r.max.y > 72.0, "{r:?}");
-        let second = find_in_page(0, &text, &normalize("second", false), false);
-        assert!(second[0].rects[0].center().y > r.center().y + 15.0, "the second line is lower");
-    }
-
-    #[test]
-    fn goes_to_a_match_read_after_typing() {
-        let mut t = PageText::default();
-        line(&mut t, &["a"], 0.0);
-        let mut f = PdfFind { query: "a".into(), pages: vec![None, None], ..Default::default() };
-        f.search(1);
-        assert_eq!(f.pick_match(1), None, "nothing read yet");
-        f.pages[0] = Some(t);
-        f.matches = find_in_page(0, f.pages[0].as_ref().unwrap(), &['a'], false);
-        assert_eq!(f.pick_match(1), None, "page 2 may still have one");
-        f.pages[1] = Some(PageText::default());
-        assert_eq!(f.pick_match(1).map(|t| t.0), Some(0));
-        assert_eq!(f.pick_match(1), None, "only once");
-    }
-
-    #[test]
-    fn steps_wrap_around() {
-        let mut f = PdfFind::default();
-        let mut t = PageText::default();
-        line(&mut t, &["a", "b", "a"], 0.0);
-        f.pages = vec![None, Some(t)];
-        f.query = "a".into();
-        f.search(0);
-        assert_eq!(f.current, Some(0));
-        f.step(false);
-        assert_eq!(f.current, Some(1));
-        assert_eq!(f.step(false).map(|t| t.0), Some(1));
-        assert_eq!(f.current, Some(0), "wraps to the first");
-        f.step(true);
-        assert_eq!(f.current, Some(1), "and back to the last");
-    }
-}
+pub(super) mod tests;

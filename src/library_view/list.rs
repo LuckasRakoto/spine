@@ -24,7 +24,9 @@ impl WsState {
                     self.import_bib_file(&p);
                 }
         });
-        ui.add(egui::TextEdit::singleline(&mut self.lib_ui.query).hint_text("🔍 Search title, author, notes, tags…").desired_width(f32::INFINITY));
+        let hint = if self.lib_ui.inside.on { "🔍 Search inside the papers and your annotations…" } else { "🔍 Search title, author, notes, tags…" };
+        ui.add(egui::TextEdit::singleline(&mut self.lib_ui.query).hint_text(hint).desired_width(f32::INFINITY));
+        self.search_mode(ui);
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("status-filter")
                 .selected_text(self.lib_ui.status.map(|s| s.label()).unwrap_or("Any status"))
@@ -93,6 +95,12 @@ impl WsState {
         ui.separator();
 
         let ids = filter_papers(&self.library, &self.lib_ui, &|k| self.cite_count(k));
+        if self.inside_results(ui, &ids) {
+            // No paper rows to swipe.
+            self.lib_ui.swipe.rows.clear();
+            self.lib_ui.swipe.open = None;
+            return;
+        }
         ui.weak(format!("{} of {} papers", ids.len(), self.library.papers.len()));
         // Size rows from the actual text so the three lines always fit inside
         // their box, whatever the theme's fonts and spacing are.

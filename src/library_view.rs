@@ -8,6 +8,7 @@ use crate::library::{self, Library, Paper, ReadStatus};
 use egui::{Color32, RichText};
 
 mod delete;
+mod inside;
 mod inline;
 mod list;
 mod paper;
@@ -87,6 +88,8 @@ pub struct LibraryUi {
     /// The delete dialog's "Never show this again" box.
     pub never_confirm_delete: bool,
     pub swipe: RowSwipe,
+    /// Searching inside the papers.
+    pub inside: inside::InsideSearch,
     /// Undo and redo for the papers' notes, annotations and so on.
     pub history: undo::LibraryHistory,
     /// The detail being edited in place.
@@ -234,7 +237,7 @@ pub fn filter_papers(lib: &Library, ui: &LibraryUi, cite_count: &dyn Fn(&str) ->
     let mut v: Vec<&Paper> = lib
         .papers
         .iter()
-        .filter(|p| p.matches(&ui.query))
+        .filter(|p| ui.inside.on || p.matches(&ui.query))
         .filter(|p| ui.status.is_none_or(|s| p.status == s))
         .filter(|p| ui.tag.as_ref().is_none_or(|t| p.tags.iter().any(|x| x == t)))
         .filter(|p| match ui.cite_filter {

@@ -19,8 +19,9 @@ mod select;
 mod show;
 mod worker;
 
+pub(crate) use find::{fold, next_match, normalize, page_texts};
 #[cfg(test)]
-pub use find::tiny_pdf;
+pub use find::tests::tiny_pdf;
 #[cfg(test)]
 pub use links::linked_pdf;
 
@@ -308,6 +309,20 @@ impl PdfViewer {
         if let Some(target) = self.find.step(backwards) {
             self.pending_scroll = Some(target);
         }
+    }
+
+    /// Show a match of a search inside the library's papers: the `nth` one
+    /// on `page`, in the find bar.
+    pub fn open_match(&mut self, query: &str, page: usize, nth: usize) {
+        self.scroll_to(page, 0.0, false);
+        self.editing = None;
+        self.find.go_to(query, page, nth);
+    }
+
+    /// The find bar's current match, as (page, y).
+    #[cfg(test)]
+    pub fn found(&self) -> Option<(usize, f32)> {
+        self.find.target()
     }
 
     pub fn open_annotation(&mut self, page: usize, id: u64, y: f32) {
