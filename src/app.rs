@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 mod closing;
 mod compile;
 mod dialogs;
+mod figures;
 mod find_keys;
 mod project;
 mod shortcuts;

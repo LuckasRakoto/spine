@@ -10,10 +10,11 @@ impl WsState {
         let has_pdf = p.pdf.is_some();
         let floating = p.floating;
         // Until the first scan, nothing is known to be cited.
-        let uncited = !self.scan.files.is_empty() && self.cite_count(&key) == 0;
-        ui.heading(p.entry.display_title());
-        ui.label(crate::bibtex::latex_to_plain(&p.entry.get("author").replace(" and ", "; ")));
+        let cites = self.cite_count(&key);
+        let uncited = !self.scan.files.is_empty() && cites == 0;
+        let mut act = inline::heading(ui, &mut self.lib_ui.inline, p);
         let mut edit = false;
+        let mut copy = false;
         let mut insert = false;
         let mut to_bib = false;
         let mut out_of_bib = false;
@@ -34,15 +35,17 @@ impl WsState {
                 self.lib_ui.tab = PaperTab::Reader;
             }
             ui.separator();
-            ui.monospace(&key);
+            act = inline::detail(ui, &mut self.lib_ui.inline, p, inline::KEY, egui::TextStyle::Monospace).or(act.take());
+            if cites > 0 && self.lib_ui.inline.as_ref().is_some_and(|e| e.is(id, inline::KEY)) {
+                ui.weak(format!("Cited {cites}×: a new key needs those \\cite changed too."));
+            }
             if ui.small_button("🗐 \\cite").on_hover_text("Copy \\cite{key}").clicked() {
-                ui.ctx().copy_text(format!("\\cite{{{key}}}"));
-                self.toasts.info("Copied to clipboard");
+                copy = true;
             }
             if ui.small_button("✏ Insert").on_hover_text("Insert \\cite{key} at the editor cursor").clicked() {
                 insert = true;
             }
-            if ui.small_button("✏ Edit BibTeX").clicked() {
+            if ui.small_button("✏ Edit BibTeX").on_hover_text("All the fields in one form. To change just one, click it.").clicked() {
                 edit = true;
             }
             if !floating
@@ -58,6 +61,16 @@ impl WsState {
                 self.lib_ui.confirm_delete = Some(id);
             }
         });
+        self.inline_act(id, act);
+        // What was being typed goes in first; if it can't, its input says why.
+        if (edit || to_bib || copy || insert) && !self.finish_inline_edit() {
+            return;
+        }
+        let key = self.library.get(id).map_or(key, |p| p.entry.key.clone());
+        if copy {
+            ui.ctx().copy_text(format!("\\cite{{{key}}}"));
+            self.toasts.info("Copied to clipboard");
+        }
         if edit
             && let Some(p) = self.library.get(id) {
                 self.form = Some(BibForm::edit(p));
@@ -79,6 +92,7 @@ impl WsState {
 
     pub(super) fn paper_overview(&mut self, ui: &mut egui::Ui, id: u64) {
         let mut changed = false;
+        let mut act = None;
         let mut goto: Option<(std::path::PathBuf, usize)> = None;
         let mut open_annotation: Option<(usize, u64, f32)> = None;
         let mut attach = false;
@@ -106,19 +120,7 @@ impl WsState {
                             ui.end_row();
                         }
                     };
-                    let spec = crate::bibtex::entry_spec(&p.entry.entry_type).map(|s| s.label.to_string()).unwrap_or_else(|| p.entry.entry_type.clone());
-                    row(ui, "Type", spec);
-                    row(ui, "Year", p.entry.get("year").to_string());
-                    row(ui, "Venue", p.entry.display_venue());
-                    for f in ["volume", "number", "pages", "publisher", "doi"] {
-                        row(ui, f, p.entry.get(f).to_string());
-                    }
-                    let url = p.entry.get("url").to_string();
-                    if !url.is_empty() {
-                        ui.weak("url");
-                        ui.hyperlink(url);
-                        ui.end_row();
-                    }
+                    act = inline::entry_rows(ui, &mut self.lib_ui.inline, p);
                     row(ui, "Added", library::format_date(p.added));
                     row(ui, "Last opened", date_or_never(p.last_opened));
                     row(ui, "Times opened", p.open_count.to_string());
@@ -126,7 +128,7 @@ impl WsState {
                         row(ui, "Last edited", library::format_date(p.modified));
                     }
                     if let Some(n) = p.page_count {
-                        row(ui, "Pages", n.to_string());
+                        row(ui, "PDF pages", n.to_string());
                     }
                     row(ui, "Annotations", format!("{} ({} notes)", p.annotations.len(), p.annotations.iter().filter(|a| !a.text.is_empty()).count()));
                 });
@@ -212,13 +214,7 @@ impl WsState {
                         goto = Some((u.file.clone(), u.line));
                     }
                 }
-                let abs = p.entry.get("abstract").to_string();
-                if !abs.is_empty() {
-                    ui.add_space(8.0);
-                    egui::CollapsingHeader::new("Abstract").default_open(false).show(ui, |ui| {
-                        ui.label(crate::bibtex::latex_to_plain(&abs));
-                    });
-                }
+                act = inline::abstract_text(ui, &mut self.lib_ui.inline, p).or(act.take());
 
                 // ----- right column: notes, ideas, annotations -----
                 let ui = &mut cols[1];
@@ -323,6 +319,7 @@ impl WsState {
             }
             self.mark_library_dirty();
         }
+        self.inline_act(id, act);
         if detach {
             if let Some(p) = self.library.get_mut(id) {
                 p.pdf = None;

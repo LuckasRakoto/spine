@@ -300,3 +300,36 @@ fn enter_outside_an_item_is_a_plain_new_line() {
     assert_eq!(enter("\\begin{itemize}\n\\it|em a"), None, "inside the \\item");
     assert_eq!(enter("\\item a\n   |text"), None, "nothing before the cursor on the line");
 }
+
+#[test]
+fn figures_go_on_a_line_of_their_own_in_the_body() {
+    use super::figure::{figure_spot, names_images};
+    let text = "\\documentclass{a}\n% \\begin{document}\n\\begin{document}\nSome words.\n\n\\begin{figure}\n  x\n\\end{figure}\n\\end{document}\nend";
+    let mut ed = Editor::new(14.0, true, true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.tex");
+    std::fs::write(&path, text).unwrap();
+    ed.open(&path, "a.tex".into()).unwrap();
+    let mut insert = |cursor: usize| {
+        let doc = ed.active_doc_mut().unwrap();
+        doc.text = text.into();
+        doc.cursor = cursor;
+        let spot = ed.figure_spot().ok()?;
+        ed.insert_figure(spot, "FIG");
+        Some((ed.active_doc().unwrap().text.clone(), spot.in_figure))
+    };
+    let at = |s: &str| text.find(s).unwrap();
+    // In a sentence: after its line. On a blank line: right there.
+    assert_eq!(insert(at("words")), Some((text.replace("words.\n", "words.\nFIG\n"), false)));
+    assert_eq!(insert(at("\n\n") + 1), Some((text.replace("words.\n\n", "words.\nFIG\n"), false)));
+    // In a figure, with its indentation; after it, a new one.
+    assert_eq!(insert(at("  x")), Some((text.replace("  x\n", "  x\n  FIG\n"), true)));
+    assert!(!insert(at("\\end{figure}")).unwrap().1);
+    // Not in the preamble, nor after the end.
+    assert_eq!(insert(0), None);
+    assert_eq!(insert(text.len()), None);
+    // A chapter has neither.
+    assert!(figure_spot("", 0).is_some() && figure_spot("Été", 1).is_some());
+
+    assert!(names_images("plot.png\nb.JPG") && !names_images("see plot.png\nand more") && !names_images(" "));
+}

@@ -97,6 +97,12 @@ impl WsState {
 
     /// Save the library JSON and regenerate the .bib file.
     pub fn save_library_now(&mut self) {
+        self.settle_inline_edit();
+        self.write_library();
+    }
+
+    /// The same, leaving a detail that is being edited open.
+    fn write_library(&mut self) {
         self.save_boards_now();
         self.save_graph_now();
         self.library_dirty = None;
@@ -136,7 +142,7 @@ impl WsState {
         if !keys.is_empty() {
             self.mark_library_dirty();
             let what = if keys.len() == 1 { keys[0].clone() } else { format!("{} papers", keys.len()) };
-            self.toasts.info(format!("{what} is cited, so it's now in the .bib. Check its details with Edit BibTeX."));
+            self.toasts.info(format!("{what} is cited, so it's now in the .bib. Check its details in the Library."));
         }
     }
 
@@ -222,6 +228,7 @@ impl WsState {
         }
         self.tick_boards(ctx);
         self.tick_graph(ctx);
+        self.settle_hidden_inline_edit();
         let now = Instant::now();
         // Autosave editor buffers.
         let secs = self.autosave_secs;
@@ -236,7 +243,7 @@ impl WsState {
         }
         if let Some(t) = self.library_dirty
             && now - t > Duration::from_millis(800) {
-                self.save_library_now();
+                self.write_library();
             }
         let edited_recently = self.editor.docs.iter().any(|d| d.last_edit.is_some_and(|t| now - t < Duration::from_millis(700)));
         if let Some(t) = self.scan_requested {

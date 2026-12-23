@@ -24,6 +24,12 @@ and no services: everything lives in your project folder.
   replace the rest at once; **Undo** takes it back in every file. Click a match
   to go to it. The `.bib` made from the library is searched but not changed:
   edit the paper in the library instead.
+- **Images as figures**: paste a screenshot or a copied image (`⌘V`), or drop
+  image files onto the window. The image is copied into `figures/` (or the
+  `images/`, `img/`… folder your project already has) and a `figure` block is
+  written at the cursor, with the caption selected; Tab goes to the label.
+  Inside a `figure`, only the `\includegraphics` line is added. PNG, JPEG and
+  EPS work; a dropped PDF goes to the library.
 - **Compiler**: uses your local TeX (latexmk → pdflatex/xelatex/lualatex +
   BibTeX/Biber, or Tectonic). Errors and warnings link to the file and line.
   Glossaries and acronyms (the `glossaries` package with `\makeglossaries`)
@@ -40,8 +46,11 @@ and no services: everything lives in your project folder.
   own document this needs the `hyperref` package). Web links open in the
   browser.
 - **Paper library**: add papers through a form that follows the BibTeX entry
-  type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
-  generated automatically. Swipe left on a paper with two fingers on the
+  type (or paste BibTeX), import `.bib` files, attach PDFs. To change one
+  detail, click it (title, authors, year, citation key…): only that one turns
+  into an input. Enter or a click elsewhere saves it, Esc cancels, and **+ Add
+  field** adds one that's empty. **Edit BibTeX** still opens the whole form.
+  `references.bib` is generated automatically. Swipe left on a paper with two fingers on the
   trackpad (or right-click it) to delete it, after a confirmation. `⌘Z` brings
   it back with its PDF, notes and annotations, until you close the project or
   git replaces the library (a pull or a rollback).
@@ -281,7 +290,8 @@ What's supported:
 `Esc` or `Ctrl+[` returns to Normal mode. Yanks also go to the system clipboard.
 
 You can also drop files onto the window: PDFs go in the library for reading
-(not in the `.bib`), a `.bib` is imported, and a `.tex` file opens in the editor.
+(not in the `.bib`), a `.bib` is imported, a `.tex` file opens in the editor, and
+an image becomes a figure in the open `.tex` file.
 
 ## Logs
 
@@ -317,6 +327,7 @@ installed.
 | `compiler.rs` | Toolchain discovery and the background compile job |
 | `logparse.rs`, `synctex.rs` | TeX log diagnostics, PDF ↔ source mapping |
 | `pdfview.rs` | PDF viewer, render thread, annotation tools |
+| `figures.rs` | Images pasted or dropped: names, storage, the `figure` block |
 | `editor.rs`, `highlight.rs` | The editor widget |
 | `app.rs`, `*_view.rs`, `bibform.rs` | UI |
 

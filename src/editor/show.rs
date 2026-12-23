@@ -69,6 +69,10 @@ impl Editor {
             }
         }
 
+        if has_focus && latex {
+            resp.pasted_images = figure::take_pasted_images(ui);
+        }
+
         // Vim: normal / visual mode keys never reach the text box. egui
         // drops focus on Escape before we run, so remember last frame's.
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
