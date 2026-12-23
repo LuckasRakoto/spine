@@ -142,8 +142,7 @@ fn empty_fields_can_be_added_and_the_type_changed() {
     h.event(egui::Event::Text("Two.".into()));
     h.run_steps(2);
     assert!(editing(&h));
-    let at = h.get_by_label("Details").rect().center();
-    mouse_click(&mut h, at);
+    click(&mut h, "Details");
     assert!(!editing(&h));
     assert_eq!(entry(&h, 0).1.get("abstract"), "One.\nTwo.");
 

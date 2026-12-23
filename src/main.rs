@@ -35,6 +35,7 @@ mod logging;
 mod logparse;
 mod new_thesis;
 mod packages;
+mod paper_search;
 mod pdfview;
 mod search;
 mod search_view;
