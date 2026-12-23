@@ -77,7 +77,7 @@ pub(super) fn entry_menu(ui: &mut egui::Ui, n: &FileNode, main: &str, can_paste:
     menu_item(ui, "Rename…", true, || TreeAction::Rename(r()), action);
     menu_item(ui, &format!("Move to {}", crate::file_ops::trash_name()), true, || TreeAction::Delete(r()), action);
     ui.separator();
-    menu_item(ui, crate::app::reveal_label(), true, || TreeAction::Reveal(r()), action);
+    menu_item(ui, crate::file_ops::reveal_label(), true, || TreeAction::Reveal(r()), action);
 }
 
 pub(super) fn tree_ui(ui: &mut egui::Ui, nodes: &[FileNode], main: &str, active: Option<&str>, cut: Option<&str>, can_paste: bool, action: &mut Option<TreeAction>) {
@@ -215,7 +215,7 @@ impl WsState {
                 menu_item(ui, "New folder…", true, || TreeAction::NewFolder(String::new()), &mut action);
                 menu_item(ui, "Paste", can_paste, || TreeAction::Paste(String::new()), &mut action);
                 ui.separator();
-                menu_item(ui, crate::app::reveal_label(), true, || TreeAction::Reveal(String::new()), &mut action);
+                menu_item(ui, crate::file_ops::reveal_label(), true, || TreeAction::Reveal(String::new()), &mut action);
             });
         });
         if let Some(a) = action {

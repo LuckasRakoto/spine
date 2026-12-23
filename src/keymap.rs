@@ -75,6 +75,7 @@ commands! {
     Emphasis => "emphasis", "Emphasis (\\emph)", "Formatting", Editor, ["Cmd+E"];
     Monospace => "monospace", "Monospace (\\texttt)", "Formatting", Editor, ["Cmd+Shift+M"];
     Find => "find", "Find and replace", "Editing", Thesis, ["Cmd+F"];
+    SearchProject => "search-project", "Search and replace in all files", "Editing", Thesis, ["Cmd+Shift+F"];
     FindNext => "find-next", "Find next", "Editing", Thesis, ["Cmd+G"];
     FindPrevious => "find-previous", "Find previous", "Editing", Thesis, ["Cmd+Shift+G"];
     InsertCitation => "insert-citation", "Insert citation", "Editing", Thesis, ["Cmd+Shift+C"];

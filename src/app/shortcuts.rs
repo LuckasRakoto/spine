@@ -12,7 +12,7 @@ impl WsState {
         let mac = ctx.os().is_mac();
         // In source control the commit box owns Commit's keys (⌘Enter).
         let commit_keys: Vec<_> = if self.view == View::Git { km.get(C::Commit).to_vec() } else { Vec::new() };
-        let (save, compile, find, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git, assistant, add_to_assistant) = ctx.input_mut(|i| {
+        let (save, compile, find, search, find_next, find_prev, close_tab, cite, sync, lib, write, new_paper, git, assistant, add_to_assistant) = ctx.input_mut(|i| {
             let compile = km.get(C::Compile).iter().filter(|b| !commit_keys.contains(b)).any(|&b| {
                 let one = crate::keymap::Keymap::single(b);
                 consume(i, &one, C::Compile, mac)
@@ -21,6 +21,7 @@ impl WsState {
                 consume(i, &km, C::Save, mac),
                 compile,
                 consume(i, &km, C::Find, mac),
+                consume(i, &km, C::SearchProject, mac),
                 consume(i, &km, C::FindNext, mac),
                 consume(i, &km, C::FindPrevious, mac),
                 consume(i, &km, C::CloseTab, mac),
@@ -62,6 +63,9 @@ impl WsState {
         let vim_editor = self.editor.vim.is_some() && self.view == View::Write;
         let (save, close_tab) = if vim_editor { (false, false) } else { (save, close_tab) };
         self.find_keys(find, find_next, find_prev, vim_editor);
+        if search {
+            self.open_search(ctx);
+        }
         if save {
             self.save_and_compile(ctx);
         }

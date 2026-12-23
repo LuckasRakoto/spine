@@ -171,6 +171,17 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     cmd.spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// "Show in Finder" in the local dialect.
+pub fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(windows) {
+        "Show in Explorer"
+    } else {
+        "Show in file manager"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

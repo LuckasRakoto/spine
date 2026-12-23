@@ -199,12 +199,17 @@ impl WsState {
                 ui.selectable_value(&mut self.left_tab, LeftTab::Files, "Files");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Outline, "Outline");
                 ui.selectable_value(&mut self.left_tab, LeftTab::Todos, format!("TODO ({})", self.scan.todos.len()));
+                let hint = crate::keymap::hint(ui.ctx(), "Search and replace in all files", crate::keymap::Command::SearchProject);
+                if ui.selectable_label(self.left_tab == LeftTab::Search, "Search").on_hover_text(hint).clicked() {
+                    self.open_search(ui.ctx());
+                }
             }));
             ui.separator();
             match self.left_tab {
                 LeftTab::Files => self.files_tab(ui),
                 LeftTab::Outline => self.outline_tab(ui),
                 LeftTab::Todos => self.todos_tab(ui),
+                LeftTab::Search => self.search_tab(ui),
             }
         });
         if let Some(panel) = panel {

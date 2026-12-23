@@ -44,7 +44,7 @@ impl PrefsUi {
             for (what, path, open) in rows {
                 ui.label(what);
                 ui.label(egui::RichText::new(crate::new_thesis::pretty_path(&path)).monospace().small());
-                if ui.add_enabled(open.as_ref().is_some_and(|d| d.exists()), egui::Button::new(crate::app::reveal_label()).small()).clicked()
+                if ui.add_enabled(open.as_ref().is_some_and(|d| d.exists()), egui::Button::new(crate::file_ops::reveal_label()).small()).clicked()
                     && let Some(d) = open
                 {
                     let _ = crate::fsutil::open_external(&d);
