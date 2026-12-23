@@ -11,6 +11,7 @@ mod app_sections;
 mod appearance;
 mod shortcuts;
 mod snippets;
+mod spelling;
 
 use appearance::{editor_settings, personalization};
 
@@ -136,7 +137,7 @@ impl WsState {
             });
             ui.end_row();
         });
-
+                        self.spelling_section(ui);
                     }
                     SettingsTab::Compiler => {
         section_title(ui, "Compiler", "How the PDF is built. Everything runs locally.");
@@ -252,6 +253,8 @@ pub struct ShortcutsUi {
 #[derive(Default)]
 pub struct PrefsUi {
     pub tab: SettingsTab,
+    /// The word being typed for the project's dictionary.
+    pub new_word: String,
     pub shortcuts: ShortcutsUi,
     pub ai: crate::ai::AiUi,
     pub update: crate::update::UpdateUi,

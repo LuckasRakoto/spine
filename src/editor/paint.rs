@@ -137,3 +137,14 @@ pub(super) fn block_cursor(ui: &egui::Ui, out: &TextEditOutput, text: &str, curs
     let block = egui::Rect::from_min_size(r.min, egui::vec2(w, r.height().max(font_size)));
     ui.painter().rect_filled(block, 1.0, caret_color.gamma_multiply(0.55));
 }
+
+/// The wavy line under a misspelled word drawn in `word`.
+pub(super) fn wavy_line(ui: &egui::Ui, word: egui::Rect, color: egui::Color32) {
+    const STEP: f32 = 2.0;
+    let y = word.max.y - 1.5;
+    let steps = (word.width() / STEP).ceil().max(1.0) as usize;
+    let points = (0..=steps)
+        .map(|i| egui::pos2((word.min.x + i as f32 * STEP).min(word.max.x), if i % 2 == 0 { y + 1.0 } else { y - 1.0 }))
+        .collect();
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.2, color)));
+}

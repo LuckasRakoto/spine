@@ -115,6 +115,15 @@ and no services: everything lives in your project folder.
   models, some free) or [Groq](https://groq.com) (fast open models, a free
   plan and a cheap paid one), chosen in Settings > AI. Each keeps its own key
   and model; keys can also come from `OPENROUTER_API_KEY` / `GROQ_API_KEY`.
+- **Spell checking** in English (American and British) and French, offline:
+  misspelled words in `.tex` files are underlined when you pause typing.
+  Commands, math, citations, labels, code and comments are left out, and so
+  are acronyms. Right-click an underlined word for corrections, or **Add … to
+  dictionary** when it's right; right-click an added word to remove it again.
+  It checks the languages the document loads (babel or polyglossia, English
+  when there are none); choose one, both or none in Settings > Project, where
+  the dictionary can be edited too. It's saved in `.spine/dictionary.json`, so
+  it goes into source control with the project.
 - **Project overview**: outline, TODO list (`% TODO …` and `\todo{…}`), word
   count, and citations missing from the library.
 - **Source control** (git, VS Code style): commit with a message, stage or
@@ -187,7 +196,11 @@ run only when you click them), the app never uses the network. PDF rendering use
 [hayro](https://github.com/LaurenzV/hayro) (pure Rust) and the fonts are
 bundled into the binary. UI text is set in
 [Nunito](https://github.com/googlefonts/nunito) (SIL Open Font License, see
-`assets/fonts/OFL-Nunito.txt`).
+`assets/fonts/OFL-Nunito.txt`). The spelling dictionaries are
+[SCOWL](http://wordlist.sourceforge.net) for English and
+[Grammalecte](https://grammalecte.net)'s for French (licenses in
+`assets/dictionaries/`), read with
+[spellbook](https://github.com/helix-editor/spellbook).
 
 The app is not code-signed: on another Mac, open it the first time with
 right-click → Open.
@@ -204,6 +217,7 @@ my-project/
   .spine/library.json      papers, notes, ideas, annotations
   .spine/whiteboards.json  whiteboards
   .spine/snippets.json     snippets
+  .spine/dictionary.json   words added to the spelling dictionary
 ```
 
 Your own preferences are kept apart from any project, in one global file:

@@ -160,6 +160,8 @@ impl Editor {
             }
         }
 
+        let checked = self.spelling.checked_in(doc);
+        doc.spelling.update(ui.ctx(), &doc.text, checked, now);
         let highlighter = &mut doc.highlighter;
         let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
             let mut job = highlighter.job(buf.as_str(), font_size, dark, latex);
@@ -199,6 +201,7 @@ impl Editor {
         let mut add_to_assistant = false;
         let mut add_file_to_assistant = false;
         let mut quick_action = None;
+        let mut spelling_pick = None;
         let mut rename = false;
         // How many characters fit on a line, for the automatic line break.
         let cols = {
@@ -233,9 +236,17 @@ impl Editor {
                 state.store(ui.ctx(), id);
             }
             let _ = out.response.response.clone().accessible_name(format!("Editor: {}", doc.rel));
-            // Right-click: send the selection to the chat, like VS Code.
+            // Right-click: corrections for the word there, and the project's dictionary.
+            if out.response.response.secondary_clicked() {
+                doc.spelling.open_menu(ui, &out, &doc.text);
+            }
+            // Send the selection to the chat, like VS Code.
             let selected = !doc.selection.is_empty();
             out.response.response.context_menu(|ui| {
+                if let Some(pick) = doc.spelling.menu(ui) {
+                    spelling_pick = Some(pick);
+                    ui.close();
+                }
                 if latex {
                     let shortcut = crate::keymap::label(ui.ctx(), crate::keymap::Command::Rename);
                     let bib = doc.path.extension().is_some_and(|e| e == "bib");
@@ -286,6 +297,7 @@ impl Editor {
             if line_numbers {
                 paint::line_numbers(ui, &out, font_size);
             }
+            doc.spelling.underline(ui, &out, &doc.text, has_focus.then_some(doc.cursor));
             paint::jump_flash(ui, &out, &doc.text, &mut doc.flash);
             paint::review_marks(ui, &out, &doc.text, doc.review.as_ref());
             if let Some(sel) = &pending {
@@ -362,6 +374,16 @@ impl Editor {
             doc.cursor = cursor;
             doc.pending_select = Some(cursor..cursor);
             track(doc, Instant::now());
+        }
+
+        match spelling_pick {
+            Some(spelling::Pick::Correct(range, word)) => {
+                track(doc, Instant::now());
+                spelling::correct(doc, range, &word);
+                resp.changed = true;
+            }
+            Some(spelling::Pick::Dictionary(edit)) => resp.dictionary = Some(edit),
+            None => {}
         }
 
         // Draw the completion popup under the cursor; a click accepts too.

@@ -36,6 +36,7 @@ mod screenshots;
 mod settings;
 mod sidebar;
 mod source_control;
+mod spelling;
 mod vim;
 
 /// A thesis created from the template plus a small library, with a short

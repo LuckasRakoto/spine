@@ -87,7 +87,8 @@ impl WsState {
     /// Keep the project's papers and whiteboards in git, whatever its
     /// .gitignore says.
     pub fn keep_tracked(&self) {
-        self.git.keep_tracked(self.ws.papers_dir(), self.whiteboards_path());
+        let words = crate::spell::ProjectWords::path(&self.ws.root);
+        self.git.keep_tracked(self.ws.papers_dir(), [self.whiteboards_path(), words]);
     }
 
     pub fn mark_library_dirty(&mut self) {
@@ -130,7 +131,9 @@ impl WsState {
         let editor = &self.editor;
         let read = |p: &Path| editor.text_of(p).map(String::from).or_else(|| std::fs::read_to_string(p).ok());
         let root = self.ws.root.join(self.root_file());
+        let languages = read(&root).map(|t| crate::spell::Languages::of_document(&t)).unwrap_or_default();
         self.scan = texscan::scan_document(&self.ws.root, &root, &read);
+        self.editor.spelling.document = languages;
         self.scanned_root = self.root_file();
         self.scan_requested = None;
         self.last_scan = Instant::now();

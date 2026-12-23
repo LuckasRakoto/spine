@@ -10,7 +10,7 @@ mod text;
 
 pub(crate) use escape::plain_to_latex;
 pub(crate) use parse::parse_bibtex;
-pub(crate) use text::{generate_key, last_name, latex_to_plain, split_authors, to_ascii_key_part, unique_key};
+pub(crate) use text::{apply_accent, generate_key, is_letter_accent, last_name, latex_to_plain, named_symbol, split_authors, to_ascii_key_part, unique_key};
 
 /// Description of one BibTeX entry type and the fields the form should offer.
 ///
