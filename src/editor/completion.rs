@@ -165,6 +165,15 @@ pub(super) struct Suggestions {
     pub(super) list: Vec<(String, String)>,
 }
 
+impl Document {
+    /// Put the caret at the end of `word` and give the editor the keyboard,
+    /// without suggestions for that word popping up.
+    pub fn caret_after(&mut self, word: Range<usize>) {
+        self.pending_select = Some(word.end..word.end);
+        self.completion_dismissed_at = Some(word.start);
+    }
+}
+
 impl Suggestions {
     /// The suggestions at the document's cursor (from last frame's cursor).
     pub(super) fn find(doc: &Document, latex: bool, snippets: &[crate::snippets::Snippet], completions: &Completions, env_items: &[(String, String)]) -> Self {

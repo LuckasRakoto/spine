@@ -28,6 +28,7 @@ mod pdf_links;
 mod project;
 mod quote;
 mod reader;
+mod rename;
 mod search;
 mod sample_pdf;
 mod screenshots;

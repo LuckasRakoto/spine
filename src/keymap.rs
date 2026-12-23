@@ -79,6 +79,7 @@ commands! {
     FindNext => "find-next", "Find next", "Editing", Thesis, ["Cmd+G"];
     FindPrevious => "find-previous", "Find previous", "Editing", Thesis, ["Cmd+Shift+G"];
     InsertCitation => "insert-citation", "Insert citation", "Editing", Thesis, ["Cmd+Shift+C"];
+    Rename => "rename-symbol", "Rename label or citation key", "Editing", Thesis, ["F2"];
     ShowInPdf => "show-in-pdf", "Show cursor position in PDF", "Editing", Thesis, ["Cmd+J"];
     ToggleAssistant => "toggle-assistant", "Show or hide the chatbot", "Editing", Thesis, ["Cmd+Shift+A"];
     AddToAssistant => "add-to-assistant", "Add the selection to the chatbot", "Editing", Thesis, ["Cmd+L"];

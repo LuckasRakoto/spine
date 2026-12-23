@@ -298,6 +298,7 @@ impl WsState {
                 e.error = Some(err);
                 return false;
             }
+            let new_key = (e.field == KEY).then(|| (e.before.clone(), text.clone()));
             if let Some(p) = self.library.get_mut(e.paper) {
                 if e.field == KEY {
                     p.entry.key = text;
@@ -306,7 +307,11 @@ impl WsState {
                 }
                 p.touch();
             }
+            self.lib_ui.inline = None;
             self.mark_library_dirty();
+            if let Some((old, new)) = new_key.filter(|(old, new)| old != new) {
+                self.rename_everywhere(crate::texscan::names::NameKind::Cite, &old, &new);
+            }
         }
         self.lib_ui.inline = None;
         true

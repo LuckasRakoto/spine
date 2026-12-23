@@ -208,6 +208,8 @@ pub struct EditorResponse {
     pub add_to_assistant: bool,
     /// "Add whole file to Chatbot": the file, relative to the thesis folder.
     pub add_file_to_assistant: Option<String>,
+    /// "Rename…" was chosen in the editor's menu.
+    pub rename: bool,
     /// "Ask the Chatbot to…" on the selection.
     pub quick_action: Option<crate::assistant::QuickAction>,
     /// Pictures were pasted: they become figures.

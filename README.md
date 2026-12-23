@@ -24,6 +24,12 @@ and no services: everything lives in your project folder.
   replace the rest at once; **Undo** takes it back in every file. Click a match
   to go to it. The `.bib` made from the library is searched but not changed:
   edit the paper in the library instead.
+- **Rename a label or citation key** everywhere: with the cursor on it (in its
+  `\label`, a `\ref`, a `\cite`…), press `F2` or right-click → **Rename label or
+  citation key…**. Every file of the project changes, open or not, comments
+  included, and so does the paper in the library. Changing a paper's key in the
+  library updates its `\cite`s the same way. A name built by a macro of your own
+  (`\newcommand{\secref}[1]{\ref{sec:#1}}`) isn't followed.
 - **Images as figures**: paste a screenshot or a copied image (`⌘V`), or drop
   image files onto the window. The image is copied into `figures/` (or the
   `images/`, `img/`… folder your project already has) and a `figure` block is
@@ -258,6 +264,7 @@ command you never touched picks up any new default in later versions.
 | `⌘Enter` | Compile |
 | `⌘B`, `⌘I`, `⌘U` | Bold, italic, underline (`\textbf`, `\textit`, `\underline`) in a LaTeX file: wraps the selection, or with nothing selected puts the cursor inside the braces. Pressing it again on wrapped text takes the command off. |
 | `⌘E`, `Shift+⌘M` | Emphasis (`\emph`), monospace (`\texttt`), the same way |
+| `F2` | Rename the label or citation key at the cursor everywhere it's used |
 | `⌘J` | Show the cursor position in the PDF |
 | `⌘`-click in PDF | Jump to the source line |
 | `⌘F`, `⌘G`, `Shift+⌘G` | Find, next, previous |
