@@ -14,6 +14,7 @@ mod copy;
 mod entry;
 mod find;
 mod links;
+mod quote;
 mod select;
 mod show;
 mod worker;
@@ -23,6 +24,7 @@ pub use find::tiny_pdf;
 #[cfg(test)]
 pub use links::linked_pdf;
 
+pub use quote::highlighted_text;
 use worker::{Cmd, Msg, spawn_worker};
 
 const PAGE_GAP: f32 = 12.0;
@@ -142,6 +144,8 @@ pub struct PdfResponse {
     pub annotations_changed: bool,
     /// A document finished loading: its page count.
     pub loaded_pages: Option<usize>,
+    /// "Send to editor" was clicked for this highlight.
+    pub quote: Option<u64>,
 }
 
 pub struct PdfViewer {

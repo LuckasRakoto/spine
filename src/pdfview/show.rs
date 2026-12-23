@@ -368,7 +368,7 @@ impl PdfViewer {
                         let anchor = r.min + vec2(b[2], b[1]) * zoom + vec2(8.0, 0.0);
                         let clip = ui.clip_rect();
                         let anchor = Pos2::new(anchor.x.min(clip.max.x - 300.0).max(clip.min.x), anchor.y.clamp(clip.min.y, clip.max.y - 60.0));
-                        let (close, changed) = annotation_editor(ui.ctx(), pdf_id.with(("ed", id)), anchor, p, id, &mut self.focus_editor);
+                        let (close, changed) = annotation_editor(ui.ctx(), pdf_id.with(("ed", id)), anchor, p, id, &mut self.focus_editor, &mut resp.quote);
                         resp.annotations_changed |= changed;
                         if close {
                             self.editing = None;
@@ -435,7 +435,7 @@ pub(super) fn draw_annotations(painter: &egui::Painter, paper: &Paper, page: usi
 }
 
 /// Floating editor for one annotation. Returns (close requested, changed).
-pub(super) fn annotation_editor(ctx: &egui::Context, id: egui::Id, pos: Pos2, paper: &mut Paper, ann_id: u64, focus: &mut bool) -> (bool, bool) {
+pub(super) fn annotation_editor(ctx: &egui::Context, id: egui::Id, pos: Pos2, paper: &mut Paper, ann_id: u64, focus: &mut bool, quote: &mut Option<u64>) -> (bool, bool) {
     let mut close = false;
     let mut changed = false;
     let mut delete = false;
@@ -478,6 +478,7 @@ pub(super) fn annotation_editor(ctx: &egui::Context, id: egui::Id, pos: Pos2, pa
                     }
                 });
             });
+            quote::send_button(ui, a, quote);
         });
     });
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

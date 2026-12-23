@@ -66,6 +66,15 @@ and no services: everything lives in your project folder.
   note with it and press Delete to remove it. The highlighter selects text when you drag over
   text, and draws a box anywhere else (figures, scanned pages). Annotations are saved in the library and never
   change the PDF file. `⌘Z` and `Shift+⌘Z` undo and redo them.
+- **Quote a highlight**: click a highlight in the reader, then **Send to
+  editor** (or **To editor** next to it in the paper's overview). Its text goes
+  in at the editor's cursor as a quote with its citation and page,
+  ``` ``…''~\cite[p.~3]{key} ```, or as a `quote` block above 40 words.
+  Words split at the end of a line are joined, and special characters are
+  escaped. With the `csquotes` package loaded, `\enquote{…}` is used. The page
+  is the printed one when the paper's *pages* field matches the length of the
+  PDF, and the PDF's own page number otherwise. If the cursor isn't in the text
+  of a `.tex` file, the quote is copied instead.
 - **Paper overview**: summary/notes, ideas for the project, tags, rating,
   reading status, date added / last opened / times opened, reading progress,
   the list of annotations, and every place the paper is cited in the project.
