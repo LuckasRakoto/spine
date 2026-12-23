@@ -34,7 +34,7 @@ pub struct BibForm {
     first_frame: bool,
 }
 
-fn field_hint(field: &str) -> &'static str {
+pub fn field_hint(field: &str) -> &'static str {
     match field {
         "author" | "editor" => "Last, First and Last, First",
         "year" => "2024",

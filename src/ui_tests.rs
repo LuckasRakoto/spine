@@ -19,6 +19,7 @@ mod editing;
 mod formatting;
 mod glyphs;
 mod library;
+mod library_inline;
 mod library_undo;
 mod panels;
 mod pdf_drag;

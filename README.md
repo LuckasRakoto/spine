@@ -34,8 +34,11 @@ and no services: everything lives in your project folder.
   own document this needs the `hyperref` package). Web links open in the
   browser.
 - **Paper library**: add papers through a form that follows the BibTeX entry
-  type (or paste BibTeX), import `.bib` files, attach PDFs. `references.bib` is
-  generated automatically. Swipe left on a paper with two fingers on the
+  type (or paste BibTeX), import `.bib` files, attach PDFs. To change one
+  detail, click it (title, authors, year, citation key…): only that one turns
+  into an input. Enter or a click elsewhere saves it, Esc cancels, and **+ Add
+  field** adds one that's empty. **Edit BibTeX** still opens the whole form.
+  `references.bib` is generated automatically. Swipe left on a paper with two fingers on the
   trackpad (or right-click it) to delete it, after a confirmation. `⌘Z` brings
   it back with its PDF, notes and annotations, until you close the project or
   git replaces the library (a pull or a rollback).
