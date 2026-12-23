@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod document;
+pub(crate) mod names;
 mod words;
 
 pub(crate) use document::scan_document;

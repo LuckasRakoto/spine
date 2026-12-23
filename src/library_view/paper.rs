@@ -37,7 +37,7 @@ impl WsState {
             ui.separator();
             act = inline::detail(ui, &mut self.lib_ui.inline, p, inline::KEY, egui::TextStyle::Monospace).or(act.take());
             if cites > 0 && self.lib_ui.inline.as_ref().is_some_and(|e| e.is(id, inline::KEY)) {
-                ui.weak(format!("Cited {cites}×: a new key needs those \\cite changed too."));
+                ui.weak(format!("Cited {cites}×: a new key changes those \\cite too."));
             }
             if ui.small_button("🗐 \\cite").on_hover_text("Copy \\cite{key}").clicked() {
                 copy = true;

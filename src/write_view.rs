@@ -125,6 +125,9 @@ impl WsState {
             if let Some(rel) = r.add_file_to_assistant {
                 self.add_file_to_assistant(&rel);
             }
+            if r.rename {
+                self.open_rename();
+            }
             if let Some(a) = r.quick_action {
                 self.quick_action(ui.ctx(), a);
             }

@@ -199,6 +199,7 @@ impl Editor {
         let mut add_to_assistant = false;
         let mut add_file_to_assistant = false;
         let mut quick_action = None;
+        let mut rename = false;
         // How many characters fit on a line, for the automatic line break.
         let cols = {
             let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
@@ -235,6 +236,18 @@ impl Editor {
             // Right-click: send the selection to the chat, like VS Code.
             let selected = !doc.selection.is_empty();
             out.response.response.context_menu(|ui| {
+                if latex {
+                    let shortcut = crate::keymap::label(ui.ctx(), crate::keymap::Command::Rename);
+                    let bib = doc.path.extension().is_some_and(|e| e == "bib");
+                    let on_name = crate::texscan::names::name_at(&doc.text, bib, doc.cursor).is_some();
+                    let item = egui::Button::new("Rename label or citation key…").shortcut_text(shortcut);
+                    let hint = "Right-click a label, a \\ref or a \\cite to rename it everywhere";
+                    if ui.add_enabled(on_name, item).on_disabled_hover_text(hint).clicked() {
+                        rename = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                }
                 let shortcut = crate::keymap::label(ui.ctx(), crate::keymap::Command::AddToAssistant);
                 let item = egui::Button::new("Add to Chatbot").shortcut_text(shortcut);
                 if ui.add_enabled(selected, item).on_disabled_hover_text("Select some text first").clicked() {
@@ -290,6 +303,7 @@ impl Editor {
         });
         resp.add_to_assistant = add_to_assistant;
         resp.quick_action = quick_action;
+        resp.rename = rename;
         resp.add_file_to_assistant = add_file_to_assistant.then(|| doc.rel.clone());
         let Some(out) = output else { return resp };
         if out.response.changed() {

@@ -5,6 +5,8 @@ use super::*;
 
 impl WsState {
     pub fn save_all(&mut self) -> bool {
+        // A new citation key typed in the library changes the open files too.
+        self.settle_inline_edit();
         let errors = self.editor.save_all();
         let ok = errors.is_empty();
         for e in errors {
@@ -38,7 +40,6 @@ impl WsState {
         }
         self.compile_queued = false;
         self.save_all();
-        self.settle_inline_edit();
         if self.library_dirty.is_some() {
             self.save_library_now();
         }

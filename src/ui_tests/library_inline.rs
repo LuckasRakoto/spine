@@ -97,7 +97,7 @@ fn what_cant_be_saved_stays_open_and_says_why() {
     let (mut h, _) = open_paper(dir.path());
 
     click(&mut h, "vaswani2017attention");
-    h.get_by_label_contains("a new key needs those");
+    h.get_by_label_contains("a new key changes those");
     retype(&mut h, "lecun2015deep");
     h.key_press(Key::Enter);
     h.run_steps(2);

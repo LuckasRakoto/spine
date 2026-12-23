@@ -206,13 +206,20 @@ impl WsState {
                 id
             }
             crate::bibform::FormMode::Edit(id) => {
+                let mut old_key = None;
                 if let Some(p) = self.library.get_mut(id) {
+                    if p.entry.key != form.entry.key {
+                        old_key = Some(p.entry.key.clone());
+                    }
                     p.entry = form.entry.clone();
                     if form.to_bib {
                         p.floating = false;
                         self.toasts.info(format!("{} is in the .bib now: cite it with \\cite{{{}}}", form.entry.key, form.entry.key));
                     }
                     p.touch();
+                }
+                if let Some(old) = old_key {
+                    self.rename_everywhere(crate::texscan::names::NameKind::Cite, &old, &form.entry.key);
                 }
                 id
             }

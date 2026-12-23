@@ -24,6 +24,7 @@ mod dialogs;
 mod figures;
 mod find_keys;
 mod project;
+mod rename;
 mod shortcuts;
 mod sidebar;
 mod status_bar;
@@ -119,6 +120,8 @@ pub struct WsState {
     /// Rename / New folder / Delete, open over the Files tree.
     pub file_dialog: Option<crate::write_view::FileDialog>,
     pub cite_picker: Option<String>,
+    /// A label or citation key being renamed.
+    pub rename: Option<rename::RenameDialog>,
     pub git: crate::git::GitState,
     pub git_ui: crate::git_view::GitUi,
     pub boards: crate::whiteboard::Whiteboards,
@@ -216,6 +219,7 @@ impl WsState {
             file_clip: None,
             file_dialog: None,
             cite_picker: None,
+            rename: None,
             git: crate::git::GitState::new(&ws.root),
             git_ui: Default::default(),
             boards,
@@ -289,6 +293,7 @@ impl WsState {
             }
         }
         self.cite_picker(&ctx);
+        self.rename_dialog(&ctx);
         self.close_tab_dialog(&ctx);
         self.toasts.show(&ctx);
         self.run_tour(&ctx, cfg);
