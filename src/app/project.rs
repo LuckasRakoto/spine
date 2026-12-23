@@ -84,14 +84,21 @@ impl WsState {
         }
     }
 
-    /// Keep the project's papers and whiteboards in git, whatever its
-    /// .gitignore says.
+    /// Keep the project's papers, whiteboards, work log and dictionary in
+    /// git, whatever its .gitignore says.
     pub fn keep_tracked(&self) {
         let words = crate::spell::ProjectWords::path(&self.ws.root);
-        self.git.keep_tracked(self.ws.papers_dir(), [self.whiteboards_path(), words]);
+        self.git.keep_tracked(self.ws.papers_dir(), [self.whiteboards_path(), self.worklog_path(), words]);
     }
 
+    /// The user changed the library.
     pub fn mark_library_dirty(&mut self) {
+        self.log_work();
+        self.library_changed();
+    }
+
+    /// The library is different, by the user or not: save it.
+    pub fn library_changed(&mut self) {
         self.library_dirty = Some(Instant::now());
         self.completions_stale = true;
     }
@@ -106,6 +113,7 @@ impl WsState {
     fn write_library(&mut self) {
         self.save_boards_now();
         self.save_graph_now();
+        self.save_worklog_now();
         self.library_dirty = None;
         if self.library_locked.is_some() {
             return;
@@ -143,7 +151,7 @@ impl WsState {
         let citations = &self.scan.citations;
         let keys = self.library.bring_cited_into_bib(|k| citations.contains_key(k));
         if !keys.is_empty() {
-            self.mark_library_dirty();
+            self.library_changed();
             let what = if keys.len() == 1 { keys[0].clone() } else { format!("{} papers", keys.len()) };
             self.toasts.info(format!("{what} is cited, so it's now in the .bib. Check its details in the Library."));
         }
@@ -231,6 +239,7 @@ impl WsState {
         }
         self.tick_boards(ctx);
         self.tick_graph(ctx);
+        self.tick_calendar(ctx);
         self.settle_hidden_inline_edit();
         let now = Instant::now();
         // Autosave editor buffers.
@@ -249,6 +258,9 @@ impl WsState {
                 self.write_library();
             }
         let edited_recently = self.editor.docs.iter().any(|d| d.last_edit.is_some_and(|t| now - t < Duration::from_millis(700)));
+        if edited_recently {
+            self.log_work();
+        }
         if let Some(t) = self.scan_requested {
             if now - t > Duration::from_millis(600) && !edited_recently {
                 self.rescan();

@@ -28,6 +28,12 @@ log = "0.4"
 spellbook = "0.4.2"
 # Read the system clipboard for vim's p (egui only gives it on Ctrl+V).
 arboard = { version = "3.7", default-features = false }
+# The calendar: dates and time zones, CalDAV's XML, and Google's sign-in.
+jiff = { version = "1.1", features = ["serde"] }
+roxmltree = "0.20"
+url = "2"
+base64 = "0.23"
+getrandom = "0.4"
 # Save an image pasted into the editor.
 png = "0.18"
 

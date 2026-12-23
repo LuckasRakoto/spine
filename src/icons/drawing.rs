@@ -304,6 +304,14 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 .collect();
             pen.line(&wave);
         }
+        Icon::Calendar => {
+            pen.closed(&[(0.12, 0.20), (0.88, 0.20), (0.88, 0.88), (0.12, 0.88)]);
+            pen.line(&[(0.12, 0.40), (0.88, 0.40)]);
+            pen.line(&[(0.32, 0.10), (0.32, 0.28)]);
+            pen.line(&[(0.68, 0.10), (0.68, 0.28)]);
+            // a day done
+            pen.line(&[(0.34, 0.64), (0.46, 0.75), (0.68, 0.53)]);
+        }
         Icon::External => {
             pen.line(&[(0.44, 0.20), (0.20, 0.20), (0.20, 0.80), (0.80, 0.80), (0.80, 0.56)]);
             pen.line(&[(0.48, 0.52), (0.82, 0.18)]);

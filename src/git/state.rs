@@ -139,8 +139,9 @@ impl GitState {
     }
 
     /// Make the library's PDFs in `papers` and Spine's own `files` (the
-    /// whiteboards, the project's dictionary) tracked, in the background.
-    pub fn keep_tracked(&self, papers: PathBuf, files: [PathBuf; 2]) {
+    /// whiteboards, the work log, the project's dictionary) tracked, in the
+    /// background.
+    pub fn keep_tracked(&self, papers: PathBuf, files: [PathBuf; 3]) {
         /// One at a time: both may change the .gitignore.
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let Some(g) = self.repo.clone() else { return };

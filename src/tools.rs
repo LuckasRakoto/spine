@@ -11,11 +11,12 @@ pub enum Tool {
     Grapher,
     Git,
     Whiteboard,
+    Calendar,
 }
 
 impl Tool {
     /// Every tool, in the default order.
-    pub const ALL: [Tool; 5] = [Tool::Write, Tool::Library, Tool::Grapher, Tool::Git, Tool::Whiteboard];
+    pub const ALL: [Tool; 6] = [Tool::Write, Tool::Library, Tool::Grapher, Tool::Git, Tool::Whiteboard, Tool::Calendar];
 
     /// Stable name used in the config file.
     pub fn id(self) -> &'static str {
@@ -25,6 +26,7 @@ impl Tool {
             Tool::Grapher => "grapher",
             Tool::Git => "git",
             Tool::Whiteboard => "whiteboard",
+            Tool::Calendar => "calendar",
         }
     }
 
@@ -35,6 +37,7 @@ impl Tool {
             Tool::Grapher => "Function grapher",
             Tool::Git => "Source control",
             Tool::Whiteboard => "Whiteboard",
+            Tool::Calendar => "Calendar",
         }
     }
 
@@ -46,6 +49,7 @@ impl Tool {
             Tool::Grapher => Command::ViewGrapher,
             Tool::Git => Command::ViewGit,
             Tool::Whiteboard => Command::ViewWhiteboard,
+            Tool::Calendar => Command::ViewCalendar,
         }
     }
 
@@ -121,16 +125,16 @@ mod tests {
         let mut c = AppConfig::default();
         assert_eq!(c.tools(), Tool::ALL);
         c.move_tool(Write, Some(Git));
-        assert_eq!(c.tools(), [Library, Grapher, Write, Git, Whiteboard]);
+        assert_eq!(c.tools(), [Library, Grapher, Write, Git, Whiteboard, Calendar]);
         c.move_tool(Library, None);
-        assert_eq!(c.tools(), [Grapher, Write, Git, Whiteboard, Library]);
+        assert_eq!(c.tools(), [Grapher, Write, Git, Whiteboard, Calendar, Library]);
         // Below the last one shown, not below the hidden ones.
         c.set_tool_shown(Library, false);
         c.set_tool_shown(Git, false);
         c.move_tool(Grapher, None);
-        assert_eq!(c.tools(), [Write, Git, Whiteboard, Grapher, Library]);
-        assert_eq!(c.shown_tools(), [Write, Whiteboard, Grapher]);
-        assert_eq!(c.numbered_commands(), [Command::ViewWrite, Command::ViewWhiteboard, Command::ViewGrapher]);
+        assert_eq!(c.tools(), [Write, Git, Whiteboard, Calendar, Grapher, Library]);
+        assert_eq!(c.shown_tools(), [Write, Whiteboard, Calendar, Grapher]);
+        assert_eq!(c.numbered_commands(), [Command::ViewWrite, Command::ViewWhiteboard, Command::ViewCalendar, Command::ViewGrapher]);
         // Back in the default order, nothing is stored.
         for t in Tool::ALL {
             c.set_tool_shown(t, true);
@@ -145,7 +149,7 @@ mod tests {
     fn an_odd_order_in_the_file_still_works() {
         let ids = ["git", "future-tool", "git", "write"].map(String::from).to_vec();
         let c = AppConfig { tool_order: ids, hidden_tools: vec!["write".into()], ..Default::default() };
-        assert_eq!(c.tools(), [Git, Write, Library, Grapher, Whiteboard]);
+        assert_eq!(c.tools(), [Git, Write, Library, Grapher, Whiteboard, Calendar]);
         assert!(c.shows_tool(Write), "Write can't be hidden");
     }
 }

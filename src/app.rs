@@ -32,6 +32,7 @@ mod toasts;
 mod welcome;
 
 use closing::restart_into;
+use shortcuts::shortcut_text;
 use sidebar::file_menu_section;
 
 pub use toasts::Toasts;
@@ -47,6 +48,7 @@ pub enum View {
     Grapher,
     Whiteboard,
     Git,
+    Calendar,
     Settings,
 }
 
@@ -70,11 +72,6 @@ pub enum AppAction {
     OpenThesis,
     OpenRecent(PathBuf),
     Quit,
-}
-
-/// Menu shortcut text for a command, e.g. "⌘N" or "Ctrl+N".
-fn shortcut_text(ctx: &egui::Context, c: crate::keymap::Command) -> String {
-    crate::keymap::label(ctx, c)
 }
 
 pub struct WsState {
@@ -130,6 +127,9 @@ pub struct WsState {
     pub board_ui: crate::whiteboard_view::BoardUi,
     pub graph: crate::grapher::Graph,
     pub graph_ui: crate::grapher_view::GraphUi,
+    /// The days worked on the project.
+    pub worklog: crate::calendar::worklog::WorkLog,
+    pub cal_ui: crate::calendar_view::CalendarUi,
     pub anchors: crate::tour::Anchors,
     pub tour: Option<crate::tour::Tour>,
     /// Mirrors the preference; ⌘S compiles too.
@@ -173,6 +173,10 @@ impl WsState {
         let (graph, graph_error) = WsState::load_graph(&ws);
         if let Some(e) = &graph_error {
             toasts.error(format!("Could not read the grapher — it will not be modified until fixed: {e}"));
+        }
+        let (worklog, worklog_error) = WsState::load_worklog(&ws);
+        if let Some(e) = &worklog_error {
+            toasts.error(format!("Could not read the work log — it will not be modified until fixed: {e}"));
         }
         let (snippets, snippets_locked) = match crate::snippets::load(&ws.root) {
             Ok(s) => (s, None),
@@ -227,6 +231,8 @@ impl WsState {
             board_ui: crate::whiteboard_view::BoardUi::with_lock(boards_error),
             graph,
             graph_ui: crate::grapher_view::GraphUi::with_lock(graph_error),
+            worklog,
+            cal_ui: crate::calendar_view::CalendarUi::with_lock(worklog_error),
             anchors: Default::default(),
             tour: None,
             compile_on_save: cfg.compile_on_save,
@@ -284,6 +290,7 @@ impl WsState {
             View::Grapher => self.grapher_view(ui),
             View::Whiteboard => self.whiteboard_view(ui),
             View::Git => self.git_view(ui),
+            View::Calendar => self.calendar_view(ui, cfg),
             View::Settings => self.settings_view(ui, cfg),
         }
         if let Some(mut form) = self.form.take() {
@@ -489,10 +496,4 @@ impl eframe::App for ThesisApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shutdown();
     }
-}
-
-/// A file LaTeX can compile on its own: \documentclass outside a comment
-/// near the top.
-fn is_whole_document(text: &str) -> bool {
-    text.lines().take(300).any(|l| l.trim_start().starts_with("\\documentclass"))
 }

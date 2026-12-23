@@ -117,6 +117,14 @@ impl WsState {
                 let about = if boards == 0 { "Sketch ideas with notes, arrows and papers".to_string() } else { format!("{boards} board(s) for notes, arrows and papers") };
                 (Icon::Whiteboard, View::Whiteboard, Anchor::SidebarWhiteboard, about)
             }
+            Tool::Calendar => {
+                let about = match self.worklog.streak(crate::calendar::today()) {
+                    0 => "Your streak of days worked, and your events".to_string(),
+                    1 => "1 day in a row".to_string(),
+                    n => format!("{n} days in a row"),
+                };
+                (Icon::Calendar, View::Calendar, Anchor::SidebarCalendar, about)
+            }
         };
         let more = if tool == Tool::Write { "\nClick again to show or hide the files panel" } else { "" };
         let about = crate::keymap::fill(ui.ctx(), &format!("{about} · {{key:{}}}{more}", tool.command().id()));

@@ -50,6 +50,8 @@ pub struct AppConfig {
     pub hidden_tools: Vec<String>,
     /// The sidebar's tools from the top (ids); empty: the default order.
     pub tool_order: Vec<String>,
+    /// Linked calendars (Google, Apple…): the user's, so not in the project.
+    pub calendar: crate::calendar::CalendarSettings,
     /// Ask before deleting a paper (and moving its PDF to the Trash).
     pub confirm_paper_delete: bool,
 }
@@ -78,6 +80,7 @@ impl Default for AppConfig {
             ai: Default::default(),
             hidden_tools: Vec::new(),
             tool_order: Vec::new(),
+            calendar: Default::default(),
             confirm_paper_delete: true,
         }
     }
@@ -171,7 +174,7 @@ impl ConfigFile {
 /// Settings groups (objects inside the file) that are structs, whose unknown
 /// fields are kept. Maps such as `keybindings` are not: a key gone from them
 /// was removed.
-const SETTINGS_GROUPS: [&str; 1] = ["ai"];
+const SETTINGS_GROUPS: [&str; 2] = ["ai", "calendar"];
 
 /// `ours` with the settings it doesn't know taken from `base`, so settings of
 /// a newer version stay in the file.

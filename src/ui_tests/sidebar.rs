@@ -31,7 +31,7 @@ fn drag(h: &mut H, tool: Tool, to: Tool, y: f32) {
 
 /// ⌘1, ⌘2… open these views, in this order.
 fn check_numbers(h: &mut H, views: &[View]) {
-    for (key, &v) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5].into_iter().zip(views) {
+    for (key, &v) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6].into_iter().zip(views) {
         h.key_press_modifiers(Modifiers::COMMAND, key);
         h.run_steps(2);
         assert_eq!(view(h), v, "{key:?}");
@@ -45,20 +45,20 @@ fn dragging_tools_reorders_them_and_their_numbers() {
     let mut h = harness(dir.path(), root);
     h.run_steps(3);
     // Unchanged, the numbers match the icons: the grapher is third.
-    check_numbers(&mut h, &[View::Write, View::Library, View::Grapher, View::Git, View::Whiteboard]);
+    check_numbers(&mut h, &[View::Write, View::Library, View::Grapher, View::Git, View::Whiteboard, View::Calendar]);
 
     // Write goes below the grapher; dragging doesn't open it.
     drag(&mut h, Write, Grapher, 10.0);
-    assert_eq!(h.state().config.tools(), [Library, Grapher, Write, Git, Whiteboard]);
-    assert_eq!(view(&h), View::Whiteboard, "a drag isn't a click");
+    assert_eq!(h.state().config.tools(), [Library, Grapher, Write, Git, Whiteboard, Calendar]);
+    assert_eq!(view(&h), View::Calendar, "a drag isn't a click");
     let y = |h: &H, t: Tool| h.get_by_label(t.name()).rect().center().y;
     assert!(y(&h, Library) < y(&h, Grapher) && y(&h, Grapher) < y(&h, Write) && y(&h, Write) < y(&h, Git));
-    check_numbers(&mut h, &[View::Library, View::Grapher, View::Write, View::Git, View::Whiteboard]);
+    check_numbers(&mut h, &[View::Library, View::Grapher, View::Write, View::Git, View::Whiteboard, View::Calendar]);
 
     // To the top and to the bottom, past the other icons.
     drag(&mut h, Whiteboard, Library, -60.0);
-    drag(&mut h, Library, Git, 90.0);
-    let order = [Whiteboard, Grapher, Write, Git, Library];
+    drag(&mut h, Library, Calendar, 90.0);
+    let order = [Whiteboard, Grapher, Write, Git, Calendar, Library];
     assert_eq!(h.state().config.tools(), order);
     // Dropped where it was, or cancelled with Esc: nothing moves.
     drag(&mut h, Write, Write, 12.0);
@@ -74,10 +74,10 @@ fn dragging_tools_reorders_them_and_their_numbers() {
     // A hidden tool gives its number to the next one.
     h.state_mut().config.set_tool_shown(Grapher, false);
     h.run_steps(2);
-    check_numbers(&mut h, &[View::Whiteboard, View::Write, View::Git, View::Library]);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    check_numbers(&mut h, &[View::Whiteboard, View::Write, View::Git, View::Calendar, View::Library]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num6);
     h.run_steps(2);
-    assert_eq!(view(&h), View::Library, "there is no fifth icon");
+    assert_eq!(view(&h), View::Library, "there is no sixth icon");
 
     // Settings > Personalization puts the order back.
     h.get_by_label("Settings").click();

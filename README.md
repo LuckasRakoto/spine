@@ -98,8 +98,19 @@ and no services: everything lives in your project folder.
   colours, then **Copy TikZ**, **Insert in editor** or **Save as .tex…**: the
   `tikzpicture` (it needs only `\usepackage{tikz}`) draws exactly what the
   grapher shows. Saved with the project in `.spine/grapher.json`.
+- **Calendar**: a habit tracker for the project. Days you work on it (typing,
+  papers, whiteboards, graphs) are logged by themselves and make a streak. The
+  wheel on the right logs how much you did, from "I opened the project" to
+  "I gave it everything!", with a face that gets more excited as it goes up,
+  and each day in the month keeps its face. Click a past day to log it too.
+  Saved with the project in `.spine/worklog.json`. It can be your main
+  calendar as well: link Google Calendar or Apple Calendar to see, add, change
+  and delete events (repeating ones are only shown), or show any calendar from
+  its iCal address. Linked accounts stay in your own preferences, never in the
+  project, and the work log is never sent to them. See
+  [Linking calendars](#linking-calendars).
 - **Sidebar**: choose which tools (Library, Function grapher, Source control,
-  Whiteboard) show in the bar on the left, in Settings > Personalization, and
+  Whiteboard, Calendar) show in the bar on the left, in Settings > Personalization, and
   drag the icons into the order you like. `⌘1`, `⌘2`… open the icons shown,
   counted from the top.
 - **Chatbot**: a chat beside the editor for questions about LaTeX, wording
@@ -191,8 +202,9 @@ put a portable TeX distribution such as TinyTeX in `tex/` (see
 `tex/README.txt`); it is used before any system TeX. Copy the folder and your
 project folder to a USB stick and both work anywhere, offline.
 
-Apart from push, pull and fetch in source control, and AI requests (which
-run only when you click them), the app never uses the network. PDF rendering uses
+Apart from push, pull and fetch in source control, AI requests (which run
+only when you click them), and calendars you link (read while the Calendar is
+open), the app never uses the network. PDF rendering uses
 [hayro](https://github.com/LaurenzV/hayro) (pure Rust) and the fonts are
 bundled into the binary. UI text is set in
 [Nunito](https://github.com/googlefonts/nunito) (SIL Open Font License, see
@@ -217,6 +229,7 @@ my-project/
   .spine/library.json      papers, notes, ideas, annotations
   .spine/whiteboards.json  whiteboards
   .spine/snippets.json     snippets
+  .spine/worklog.json      days worked on the project, and how much
   .spine/dictionary.json   words added to the spelling dictionary
 ```
 
@@ -237,6 +250,21 @@ kept as `references.bib.bak`.
 
 Use `\bibliography{references}` (BibTeX/natbib) or
 `\addbibresource{references.bib}` (biblatex).
+
+### Linking calendars
+
+In the Calendar, **Calendars** links accounts:
+
+- **Apple**: your Apple Account's e-mail address and an app-specific password,
+  made at account.apple.com. It reaches the calendars kept in iCloud.
+- **Google**: a sign-in in the browser. It needs an OAuth client ID (type
+  "Desktop app", with the Google Calendar API turned on), pasted once in the
+  window that opens. To build one into the releases instead, so nobody is
+  asked, add `SPINE_GOOGLE_CLIENT_ID` and `SPINE_GOOGLE_CLIENT_SECRET` to the
+  repository's Actions secrets.
+- **By address**: any iCal link (`https://….ics` or `webcal://…`), read only.
+
+The access is saved as plain text in your preferences file, like the AI keys.
 
 ### Glossaries
 
@@ -296,7 +324,7 @@ command you never touched picks up any new default in later versions.
 | `⌘L` | Add the selection to the chatbot |
 | `Shift+⌘N` | Add a paper |
 | `⌘N` / `⌘O` | New project / open project |
-| `⌘1`, `⌘2`, `⌘3`… | The first, second, third… tool in the sidebar, in the order you gave them (at first Write, Library, Function grapher, Source control, Whiteboard) |
+| `⌘1`, `⌘2`, `⌘3`… | The first, second, third… tool in the sidebar, in the order you gave them (at first Write, Library, Function grapher, Source control, Whiteboard, Calendar) |
 | `⌘Enter` in the commit message | Commit |
 | `⌘W` | Close tab |
 | `⌘`+scroll or pinch | Zoom the PDF |

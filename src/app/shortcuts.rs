@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Menu shortcut text for a command, e.g. "⌘N" or "Ctrl+N".
+pub(super) fn shortcut_text(ctx: &egui::Context, c: crate::keymap::Command) -> String {
+    crate::keymap::label(ctx, c)
+}
+
 impl WsState {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         use crate::keymap::{Command as C, consume};
