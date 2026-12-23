@@ -116,6 +116,9 @@ impl WsState {
             if r.sync_to_pdf && self.show_preview {
                 self.forward_sync();
             }
+            if let Some(images) = r.pasted_images {
+                self.paste_images(&images);
+            }
             if r.add_to_assistant {
                 self.add_selection_to_assistant();
             }

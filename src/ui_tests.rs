@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 mod ask_ai;
 mod boards;
 mod editing;
+mod figures;
 mod formatting;
 mod glyphs;
 mod library;

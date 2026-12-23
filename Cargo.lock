@@ -3689,6 +3689,7 @@ dependencies = [
  "hayro",
  "log",
  "minisign-verify",
+ "png",
  "rfd",
  "serde",
  "serde_json",

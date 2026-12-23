@@ -18,6 +18,12 @@ and no services: everything lives in your project folder.
   `Shift+Enter` is a plain new line). Indentation guides show which lines go
   together. Tab inserts a tab, or spaces (1 to 8, in Settings > Editor); with
   lines selected, Tab indents them all and `Shift+Tab` takes a level away.
+- **Images as figures**: paste a screenshot or a copied image (`⌘V`), or drop
+  image files onto the window. The image is copied into `figures/` (or the
+  `images/`, `img/`… folder your project already has) and a `figure` block is
+  written at the cursor, with the caption selected; Tab goes to the label.
+  Inside a `figure`, only the `\includegraphics` line is added. PNG, JPEG and
+  EPS work; a dropped PDF goes to the library.
 - **Compiler**: uses your local TeX (latexmk → pdflatex/xelatex/lualatex +
   BibTeX/Biber, or Tectonic). Errors and warnings link to the file and line.
   Glossaries and acronyms (the `glossaries` package with `\makeglossaries`)
@@ -277,7 +283,8 @@ What's supported:
 `Esc` or `Ctrl+[` returns to Normal mode. Yanks also go to the system clipboard.
 
 You can also drop files onto the window: PDFs go in the library for reading
-(not in the `.bib`), a `.bib` is imported, and a `.tex` file opens in the editor.
+(not in the `.bib`), a `.bib` is imported, a `.tex` file opens in the editor, and
+an image becomes a figure in the open `.tex` file.
 
 ## Logs
 
@@ -313,6 +320,7 @@ installed.
 | `compiler.rs` | Toolchain discovery and the background compile job |
 | `logparse.rs`, `synctex.rs` | TeX log diagnostics, PDF ↔ source mapping |
 | `pdfview.rs` | PDF viewer, render thread, annotation tools |
+| `figures.rs` | Images pasted or dropped: names, storage, the `figure` block |
 | `editor.rs`, `highlight.rs` | The editor widget |
 | `app.rs`, `*_view.rs`, `bibform.rs` | UI |
 
