@@ -54,6 +54,7 @@ pub enum LeftTab {
     Files,
     Outline,
     Todos,
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,17 +74,6 @@ pub enum AppAction {
 /// Menu shortcut text for a command, e.g. "⌘N" or "Ctrl+N".
 fn shortcut_text(ctx: &egui::Context, c: crate::keymap::Command) -> String {
     crate::keymap::label(ctx, c)
-}
-
-/// "Show in Finder" in the local dialect.
-pub fn reveal_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Show in Finder"
-    } else if cfg!(windows) {
-        "Show in Explorer"
-    } else {
-        "Show in file manager"
-    }
 }
 
 pub struct WsState {
@@ -112,9 +102,11 @@ pub struct WsState {
     scan_requested: Option<Instant>,
     last_scan: Instant,
     pub file_tree: Vec<FileNode>,
-    last_tree_refresh: Instant,
+    pub(crate) last_tree_refresh: Instant,
     last_disk_check: Instant,
     pub left_tab: LeftTab,
+    /// Search and replace across the project (the Search tab).
+    pub search: crate::search_view::SearchUi,
     pub lib_ui: LibraryUi,
     pub form: Option<BibForm>,
     pub reader: PdfViewer,
@@ -213,6 +205,7 @@ impl WsState {
             last_tree_refresh: Instant::now(),
             last_disk_check: Instant::now(),
             left_tab: LeftTab::Files,
+            search: Default::default(),
             lib_ui: LibraryUi::default(),
             form: None,
             reader: PdfViewer::new(ctx, "paper-reader"),

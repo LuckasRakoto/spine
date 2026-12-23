@@ -82,3 +82,27 @@ pub fn replace_all(text: &str, query: &str, replacement: &str, case_sensitive: b
     out.push_str(&text[pos..]);
     (out, count)
 }
+
+/// The char boundary at or just before `at`.
+pub fn floor_boundary(text: &str, at: usize) -> usize {
+    (0..=at.min(text.len())).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0)
+}
+
+impl Editor {
+    /// Give an open file a new text (a change made across the project), as
+    /// one undo step.
+    pub fn set_text(&mut self, idx: usize, text: String) {
+        let Some(doc) = self.docs.get_mut(idx) else { return };
+        let now = Instant::now();
+        track(doc, now);
+        doc.cursor = floor_boundary(&text, doc.cursor);
+        doc.selection = floor_boundary(&text, doc.selection.start)..floor_boundary(&text, doc.selection.end);
+        doc.text = text;
+        doc.dirty = true;
+        doc.last_edit = Some(now);
+        doc.review = None;
+        doc.history.break_group();
+        track(doc, now);
+        doc.snippet = None;
+    }
+}

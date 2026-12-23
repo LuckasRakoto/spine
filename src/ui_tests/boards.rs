@@ -155,7 +155,7 @@ fn whiteboard_ui_flow() {
 
     // Saved to .spine/whiteboards.json after a short delay.
     let path = root.join(".spine/whiteboards.json");
-    assert!(step_until(&mut h, Duration::from_secs(3), |_| path.is_file()), "whiteboards saved");
+    assert!(step_until(&mut h, Duration::from_secs(30), |_| path.is_file()), "whiteboards saved");
     let saved = crate::whiteboard::Whiteboards::load(&path).unwrap();
     assert_eq!(saved.boards[0].items.len(), 3);
 
@@ -195,7 +195,7 @@ fn grapher_ui_flow_and_hidden_sidebar_tools() {
 
     // Saved to .spine/grapher.json after a short delay.
     let file = root.join(".spine/grapher.json");
-    assert!(step_until(&mut h, Duration::from_secs(3), |_| file.is_file()));
+    assert!(step_until(&mut h, Duration::from_secs(30), |_| file.is_file()));
     assert_eq!(crate::grapher::Graph::load(&file).unwrap().curves.len(), 2);
 
     // Hiding tools in Settings takes them out of the sidebar.

@@ -27,6 +27,7 @@ mod pdf_drag;
 mod pdf_links;
 mod project;
 mod reader;
+mod search;
 mod sample_pdf;
 mod screenshots;
 mod settings;

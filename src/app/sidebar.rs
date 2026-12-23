@@ -172,7 +172,7 @@ impl WsState {
         {
             self.export_pdf(&pdf);
         }
-        if ui.button(reveal_label()).clicked() {
+        if ui.button(crate::file_ops::reveal_label()).clicked() {
             let _ = crate::fsutil::open_external(&self.ws.root);
         }
         ui.separator();
