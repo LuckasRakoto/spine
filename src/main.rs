@@ -14,6 +14,7 @@ mod cli;
 mod compiler;
 mod config;
 mod editor;
+mod figures;
 mod file_ops;
 mod fsutil;
 mod git;

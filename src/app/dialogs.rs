@@ -118,10 +118,12 @@ impl WsState {
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         let mut pdfs = Vec::new();
+        let mut images = Vec::new();
         for path in dropped {
             let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
             match ext.as_deref() {
                 Some("pdf") => pdfs.push(path),
+                Some(_) if crate::figures::is_image(&path) => images.push(path),
                 Some("bib") => self.import_bib_file(&path),
                 Some(_) if crate::workspace::is_text_file(&path) => self.open_file(&path, None),
                 _ => self.toasts.info(format!("Don't know what to do with {}", path.display())),
@@ -129,6 +131,9 @@ impl WsState {
         }
         if !pdfs.is_empty() {
             self.add_pdfs(&pdfs);
+        }
+        if !images.is_empty() {
+            self.add_image_files(&images);
         }
     }
 

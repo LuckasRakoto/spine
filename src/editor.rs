@@ -11,6 +11,7 @@ use std::time::{Instant, SystemTime};
 
 mod bars;
 mod completion;
+mod figure;
 mod format;
 mod indent;
 mod paint;
@@ -23,6 +24,7 @@ use format::SelectionEdit;
 use indent::{TAB_COLUMNS, break_long_line, indent, indent_levels};
 use vim_keys::vim_keys;
 
+pub use figure::PastedImages;
 pub(crate) use completion::COMMON_ENVIRONMENTS;
 pub(crate) use indent::continue_item;
 pub(crate) use text::{byte_to_char, char_to_byte, count_matches, find, line_of_byte, line_start_byte, replace_all};
@@ -208,6 +210,8 @@ pub struct EditorResponse {
     pub add_file_to_assistant: Option<String>,
     /// "Ask the Chatbot to…" on the selection.
     pub quick_action: Option<crate::assistant::QuickAction>,
+    /// Pictures were pasted: they become figures.
+    pub pasted_images: Option<PastedImages>,
 }
 
 pub struct Editor {
