@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
+mod comments;
 mod copy;
 mod entry;
 mod find;
@@ -21,10 +22,13 @@ mod worker;
 
 pub(crate) use find::{fold, next_match, normalize, page_texts};
 #[cfg(test)]
+pub use comments::commented_pdf;
+#[cfg(test)]
 pub use find::tests::tiny_pdf;
 #[cfg(test)]
 pub use links::linked_pdf;
 
+pub use comments::{Comment, comments_in, show_remark};
 pub use quote::highlighted_text;
 use worker::{Cmd, Msg, spawn_worker};
 
@@ -165,6 +169,9 @@ pub struct PdfViewer {
     flash: Option<(usize, f32, Instant)>,
     /// The links on each page.
     links: Vec<Vec<links::Link>>,
+    /// The comments saved in the PDF, and which one's window is open.
+    comments: Vec<Comment>,
+    reading: Option<usize>,
     /// What the last followed link points to, highlighted: page and box.
     mark: Option<(usize, Rect)>,
     /// Where on the page a followed link goes, to scroll sideways to it.
@@ -205,6 +212,8 @@ impl PdfViewer {
             pending_scroll: None,
             flash: None,
             links: Vec::new(),
+            comments: Vec::new(),
+            reading: None,
             mark: None,
             pending_x: None,
             followed_link: false,
@@ -242,6 +251,8 @@ impl PdfViewer {
             self.drag = None;
             self.find.forget_text();
             self.links.clear();
+            self.comments.clear();
+            self.reading = None;
             self.fit_width = true;
         }
         self.generation += 1;
@@ -260,6 +271,8 @@ impl PdfViewer {
         self.sizes.clear();
         self.textures.clear();
         self.links.clear();
+        self.comments.clear();
+        self.reading = None;
         self.mark = None;
         self.generation += 1;
         self.editing = None;
@@ -315,7 +328,7 @@ impl PdfViewer {
     /// on `page`, in the find bar.
     pub fn open_match(&mut self, query: &str, page: usize, nth: usize) {
         self.scroll_to(page, 0.0, false);
-        self.editing = None;
+        (self.editing, self.reading) = (None, None);
         self.find.go_to(query, page, nth);
     }
 
@@ -327,7 +340,7 @@ impl PdfViewer {
 
     pub fn open_annotation(&mut self, page: usize, id: u64, y: f32) {
         self.scroll_to(page, y, false);
-        self.editing = Some(id);
+        (self.editing, self.reading) = (Some(id), None);
         self.focus_editor = true;
     }
 
@@ -343,6 +356,7 @@ impl PdfViewer {
                     resp.loaded_pages = Some(n);
                 }
                 Msg::Links { generation, pages } if generation == self.generation => self.links = pages,
+                Msg::Comments { generation, comments } if generation == self.generation => self.comments = comments,
                 Msg::Located { generation, page, rect } if generation == self.generation => self.mark = Some((page, rect)),
                 Msg::Failed { generation, error } if generation == self.generation => {
                     self.loading = false;

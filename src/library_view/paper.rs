@@ -95,6 +95,8 @@ impl WsState {
         let mut act = None;
         let mut goto: Option<(std::path::PathBuf, usize)> = None;
         let mut open_annotation: Option<(usize, u64, f32)> = None;
+        let mut open_comment = None;
+        self.poll_pdf_comments(ui.ctx(), id);
         let mut attach = false;
         let mut detach = false;
         let mut open_reader = false;
@@ -318,6 +320,7 @@ impl WsState {
                     p.remove_annotation(aid);
                     changed = true;
                 }
+                open_comment = self.lib_ui.comments.show(ui);
             });
         });
 
@@ -362,6 +365,9 @@ impl WsState {
             self.lib_ui.tab = PaperTab::Reader;
             self.ensure_reader_loaded(id);
             self.reader.open_annotation(page, aid, y);
+        }
+        if let Some((nth, comment)) = open_comment {
+            self.open_pdf_comment(id, nth, &comment);
         }
         if let Some((f, l)) = goto {
             self.open_file(&f, Some(l));

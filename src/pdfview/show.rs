@@ -132,6 +132,7 @@ impl PdfViewer {
                     }
                 }
                 if let Some(p) = paper.as_deref() {
+                    self.paint_comments(&painter, i, r, zoom);
                     draw_annotations(&painter, p, i, r, zoom, self.editing);
                 }
                 self.selected.paint(&painter, self.find.page_text(i), i, r, zoom);
@@ -168,6 +169,7 @@ impl PdfViewer {
             if response.clicked()
                 && !on_link
                 && let Some(pos) = pointer {
+                    self.reading = None;
                     if let Some((page, x, y)) = page_under(pos) {
                         if modifiers.command || modifiers.ctrl {
                             resp.sync_click = Some((page, x, y));
@@ -193,6 +195,8 @@ impl PdfViewer {
                                 _ => {
                                     let hit = p.annotation_at(page, x, y, tol);
                                     self.editing = hit;
+                                    // Below Spine's own annotations, the comments of the PDF.
+                                    self.reading = if hit.is_none() { self.comment_at((page, x, y)) } else { None };
                                     // With the mouse tool, Delete is for the annotation.
                                     self.focus_editor = hit.is_some() && self.tool != Tool::Select;
                                 }
@@ -219,7 +223,7 @@ impl PdfViewer {
                     self.selected.copy_key(ui.ctx(), &self.find);
                 }
                 if again {
-                    self.editing = None; // the word was meant, not the highlight on it
+                    (self.editing, self.reading) = (None, None); // the word was meant, not the highlight on it
                 }
             }
 
@@ -329,6 +333,9 @@ impl PdfViewer {
                             && !a.text.is_empty() {
                                 tooltip = Some(a.text.clone());
                             }
+            let comment = response.hover_pos().filter(|_| annotating && self.drag.is_none() && self.editing.is_none()).and_then(page_under).and_then(|at| self.comment_tooltip(at));
+            let on_comment = comment.is_some();
+            tooltip = tooltip.or(comment);
             if let Some(links::Target::Web(url)) = &link {
                 tooltip.get_or_insert_with(|| url.clone());
             }
@@ -343,6 +350,7 @@ impl PdfViewer {
             };
             let cursor = match self.tool {
                 _ if link.is_some() => egui::CursorIcon::PointingHand,
+                Tool::Browse if on_comment => egui::CursorIcon::PointingHand,
                 // Nothing to drag when the whole document fits.
                 Tool::Browse if rect.width() > viewport.width() + 0.5 || rect.height() > viewport.height() + 0.5 => egui::CursorIcon::Grab,
                 Tool::Highlight | Tool::Select if selects_text => egui::CursorIcon::Text,
@@ -358,16 +366,16 @@ impl PdfViewer {
                 response.clone().on_hover_text_at_pointer(text);
             }
 
+            if annotating && self.comment_card(ui, page_rect) {
+                self.reading = None;
+            }
+
             // Popup editor for the selected annotation, anchored to it.
             if let (Some(id), Some(p)) = (self.editing, paper) {
                 if let Some(a) = p.annotations.iter().find(|a| a.id == id) {
                     let page = a.page;
                     if page < self.sizes.len() {
-                        let b = a.bounds();
-                        let r = page_rect(page);
-                        let anchor = r.min + vec2(b[2], b[1]) * zoom + vec2(8.0, 0.0);
-                        let clip = ui.clip_rect();
-                        let anchor = Pos2::new(anchor.x.min(clip.max.x - 300.0).max(clip.min.x), anchor.y.clamp(clip.min.y, clip.max.y - 60.0));
+                        let anchor = comments::beside(a.bounds(), page_rect(page), zoom, ui.clip_rect());
                         let (close, changed) = annotation_editor(ui.ctx(), pdf_id.with(("ed", id)), anchor, p, id, &mut self.focus_editor, &mut resp.quote);
                         resp.annotations_changed |= changed;
                         if close {
@@ -411,21 +419,8 @@ pub(super) fn draw_annotations(painter: &egui::Painter, paper: &Paper, page: usi
                 painter.add(egui::Shape::line(pts, Stroke::new(w, rgb(a.color))));
             }
             AnnotationKind::Sticky { pos } => {
-                let s = STICKY_SIZE * zoom;
-                let rr = Rect::from_min_size(r.min + vec2(pos[0], pos[1]) * zoom, vec2(s, s));
-                painter.rect_filled(rr.translate(vec2(1.5, 1.5)), 2.0, Color32::from_black_alpha(60));
-                painter.rect_filled(rr, 2.0, rgb(a.color));
-                // folded corner
-                let fold = s * 0.3;
-                painter.add(egui::Shape::convex_polygon(
-                    vec![rr.right_bottom() - vec2(fold, 0.0), rr.right_bottom() - vec2(0.0, fold), rr.right_bottom()],
-                    Color32::from_black_alpha(50),
-                    Stroke::NONE,
-                ));
-                for k in 1..=3 {
-                    let y = rr.min.y + s * (k as f32) / 4.5;
-                    painter.line_segment([Pos2::new(rr.min.x + s * 0.18, y), Pos2::new(rr.max.x - s * 0.18, y)], Stroke::new(1.0, Color32::from_black_alpha(90)));
-                }
+                let rr = Rect::from_min_size(r.min + vec2(pos[0], pos[1]) * zoom, vec2(STICKY_SIZE, STICKY_SIZE) * zoom);
+                comments::paint_sticky(painter, rr.min, zoom, a.color);
                 if selected {
                     painter.rect_stroke(rr, 2.0, Stroke::new(2.0, Color32::BLACK), egui::StrokeKind::Outside);
                 }
