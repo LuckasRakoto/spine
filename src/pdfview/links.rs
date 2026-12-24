@@ -204,7 +204,7 @@ impl PdfViewer {
             let hit = p.annotation_at(page, x, y, 0.0);
             p.annotations.iter().any(|a| Some(a.id) == hit && matches!(a.kind, AnnotationKind::Sticky { .. }))
         });
-        (!covered).then(|| link.target.clone())
+        (!covered && !(paper.is_some() && self.note_covers((page, x, y)))).then(|| link.target.clone())
     }
 
     /// Takes a click on the pages: follows the link there, if any. `again`
@@ -221,7 +221,7 @@ impl PdfViewer {
                 self.pending_scroll = Some((place.page, place.y.unwrap_or(0.0)));
                 self.pending_x = place.x;
                 self.flash = None;
-                self.editing = None;
+                (self.editing, self.reading) = (None, None);
                 let _ = self.tx.send(Cmd::Locate { generation: self.generation, place });
                 ctx.request_repaint();
             }

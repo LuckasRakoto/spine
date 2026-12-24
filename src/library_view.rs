@@ -7,6 +7,7 @@ use crate::bibform::BibForm;
 use crate::library::{self, Library, Paper, ReadStatus};
 use egui::{Color32, RichText};
 
+mod comments;
 mod delete;
 mod inside;
 mod inline;
@@ -85,6 +86,8 @@ pub struct LibraryUi {
     pub new_tag: String,
     pub hide_reader_notes: bool,
     reader_loaded: Option<(u64, String)>,
+    /// The comments other apps saved in the PDF.
+    comments: comments::PdfComments,
     /// The delete dialog's "Never show this again" box.
     pub never_confirm_delete: bool,
     pub swipe: RowSwipe,

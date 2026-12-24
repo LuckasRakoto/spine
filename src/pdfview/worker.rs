@@ -14,6 +14,7 @@ pub(super) enum Cmd {
 pub(super) enum Msg {
     Loaded { generation: u64, sizes: Vec<Vec2> },
     Links { generation: u64, pages: Vec<Vec<links::Link>> },
+    Comments { generation: u64, comments: Vec<comments::Comment> },
     Located { generation: u64, page: usize, rect: Rect },
     Failed { generation: u64, error: String },
     Rendered { generation: u64, page: usize, scale: f32, image: ColorImage },
@@ -75,6 +76,7 @@ pub(super) fn worker_loop(rx: Receiver<Cmd>, tx: Sender<Msg>, ctx: egui::Context
         let links::Links { pages, sources } = links::read_links(&pdf);
         log::debug!("read {} links", pages.iter().map(Vec::len).sum::<usize>());
         send(Msg::Links { generation, pages });
+        send(Msg::Comments { generation, comments: comments::read_comments(&pdf) });
 
         let cache = RenderCache::new();
         let interp = InterpreterSettings::default();

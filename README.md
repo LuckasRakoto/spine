@@ -72,6 +72,11 @@ and no services: everything lives in your project folder.
   note with it and press Delete to remove it. The highlighter selects text when you drag over
   text, and draws a box anywhere else (figures, scanned pages). Annotations are saved in the library and never
   change the PDF file. `⌘Z` and `Shift+⌘Z` undo and redo them.
+- **Comments from other apps**: notes, highlights and text boxes that someone
+  added to the PDF in Acrobat, Preview or the like can be read in the reader.
+  Hover over one for its text, or click it with the hand or the mouse tool for
+  its author, date and replies. The paper's overview lists them all. Spine
+  doesn't change them.
 - **Quote a highlight**: click a highlight in the reader, then **Send to
   editor** (or **To editor** next to it in the paper's overview). Its text goes
   in at the editor's cursor as a quote with its citation and page,

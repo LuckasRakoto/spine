@@ -25,6 +25,7 @@ mod library;
 mod library_inline;
 mod library_undo;
 mod panels;
+mod pdf_comments;
 mod pdf_drag;
 mod pdf_links;
 mod project;
