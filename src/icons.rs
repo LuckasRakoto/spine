@@ -67,6 +67,8 @@ pub enum Icon {
     Grapher,
     /// A month's page: the calendar.
     Calendar,
+    /// Mouse pointer: select text in a paper.
+    Pointer,
 }
 
 /// An icon-only sidebar button with a tooltip (title + description).

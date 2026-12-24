@@ -131,7 +131,7 @@ fn many_clicks(h: &mut Harness<'static, ThesisApp>, pos: Pos2, n: usize) {
 fn the_mouse_tool_selects_and_copies_text() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = open_reader(dir.path(), sample_pdf::sample_pdf());
-    h.get_by_label("⬉").click();
+    h.get_by_label("Mouse").click();
     h.run_steps(2);
     assert_eq!(h.state().ws.as_ref().unwrap().reader.tool, Tool::Select);
     let zoom = h.state().ws.as_ref().unwrap().reader.zoom;

@@ -42,6 +42,29 @@ pub fn gear_points(teeth: usize, outer: f32, inner: f32) -> Vec<(f32, f32)> {
     pts
 }
 
+/// The closed outline `corners` with each corner rounded off, starting `cut`
+/// away from it.
+pub fn rounded(corners: &[(f32, f32)], cut: f32) -> Vec<(f32, f32)> {
+    let n = corners.len();
+    let toward = |a: (f32, f32), b: (f32, f32)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = cut / (dx * dx + dy * dy).sqrt();
+        (a.0 + dx * t, a.1 + dy * t)
+    };
+    let mut pts = Vec::with_capacity(n * 5);
+    for i in 0..n {
+        let c = corners[i];
+        let (from, to) = (toward(c, corners[(i + n - 1) % n]), toward(c, corners[(i + 1) % n]));
+        for k in 0..=4 {
+            // quadratic bezier from one side to the other, via the corner
+            let t = k as f32 / 4.0;
+            let u = 1.0 - t;
+            pts.push((u * u * from.0 + 2.0 * u * t * c.0 + t * t * to.0, u * u * from.1 + 2.0 * u * t * c.1 + t * t * to.1));
+        }
+    }
+    pts
+}
+
 /// Outline of a crescent moon: outer circle minus a shifted inner circle.
 pub fn crescent_points(samples: usize) -> Vec<(f32, f32)> {
     let (cx, cy, r_out) = (0.47_f32, 0.53_f32, 0.32_f32);
@@ -311,6 +334,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             pen.line(&[(0.68, 0.10), (0.68, 0.28)]);
             // a day done
             pen.line(&[(0.34, 0.64), (0.46, 0.75), (0.68, 0.53)]);
+        }
+        Icon::Pointer => {
+            // Rounded corners: a sharp tip would grow a spike at this size.
+            pen.closed(&rounded(&[(0.14, 0.12), (0.90, 0.42), (0.57, 0.55), (0.44, 0.88)], 0.07));
         }
         Icon::External => {
             pen.line(&[(0.44, 0.20), (0.20, 0.20), (0.20, 0.80), (0.80, 0.80), (0.80, 0.56)]);
