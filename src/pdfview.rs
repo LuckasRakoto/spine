@@ -3,6 +3,7 @@
 //! so long documents stay light on memory. Optionally draws and edits paper
 //! annotations (highlighter, pen, post-it notes, eraser).
 
+use crate::icons::{self, Icon};
 use crate::library::{self, AnnotationKind, Paper, ANNOTATION_COLORS, STICKY_SIZE};
 use egui::{Color32, ColorImage, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2, vec2};
 use std::collections::{HashMap, HashSet};
@@ -105,15 +106,28 @@ pub enum Tool {
 
 impl Tool {
     pub const ALL: [Tool; 6] = [Tool::Browse, Tool::Select, Tool::Highlight, Tool::Pen, Tool::Sticky, Tool::Eraser];
-    fn icon(self) -> &'static str {
+    /// The tool's glyph. The mouse has none: the fonts only have a plain arrow.
+    fn glyph(self) -> &'static str {
         match self {
             Tool::Browse => "✋",
-            Tool::Select => "⬉",
+            Tool::Select => "",
             Tool::Highlight => "🖊",
             Tool::Pen => "✏",
             Tool::Sticky => "📌",
             Tool::Eraser => "🗙",
         }
+    }
+    /// The tool's button in the toolbar, highlighted while `selected`.
+    fn button(self, ui: &mut egui::Ui, selected: bool) -> egui::Response {
+        if self != Tool::Select {
+            return ui.selectable_label(selected, self.glyph());
+        }
+        let size = 15.0;
+        let width = size + 2.0 * ui.spacing().button_padding.x;
+        let r = ui.add(egui::Button::selectable(selected, "").min_size(vec2(width, 0.0)));
+        let color = ui.style().interact_selectable(&r, selected).text_color();
+        icons::paint(ui.painter(), Rect::from_center_size(r.rect.center(), Vec2::splat(size)), Icon::Pointer, color);
+        r.accessible_name("Mouse")
     }
     fn hint(self) -> &'static str {
         match self {
@@ -406,7 +420,7 @@ impl PdfViewer {
             if annotations {
                 ui.separator();
                 for t in Tool::ALL {
-                    if ui.selectable_label(self.tool == t, t.icon()).on_hover_text(t.hint()).clicked() {
+                    if t.button(ui, self.tool == t).on_hover_text(t.hint()).clicked() {
                         self.tool = t;
                     }
                 }
