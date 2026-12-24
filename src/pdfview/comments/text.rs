@@ -10,7 +10,7 @@ const HIGH: [char; 33] = [
 /// Lines end with `\n`, whatever they ended with.
 pub(super) fn decode(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], unit: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = b.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        let units: Vec<u16> = b.as_chunks().0.iter().map(|c| unit(*c)).collect();
         String::from_utf16_lossy(&units)
     };
     let text = match bytes {

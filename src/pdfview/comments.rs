@@ -183,7 +183,9 @@ fn boxes(a: &Dict, kind: &str, page: &Page) -> Option<Vec<[f32; 4]>> {
         // The corners of each line of text, in no order to rely on.
         let n: Vec<f64> = quads.iter::<f32>().map(f64::from).collect();
         let lines: Vec<_> = n
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|q| {
                 let side = |from: usize| q.iter().skip(from).step_by(2).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
                 let ((x0, x1), (y0, y1)) = (side(0), side(1));
