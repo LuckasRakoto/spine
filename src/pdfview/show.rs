@@ -154,7 +154,7 @@ impl PdfViewer {
             let page_under = |pos: Pos2| -> Option<(usize, f32, f32)> {
                 (first..=last).find_map(|i| {
                     let r = page_rect(i);
-                    r.contains(pos).then(|| (i, (pos.x - r.min.x) / zoom, (pos.y - r.min.y) / zoom))
+                    r.contains(pos).then_some((i, (pos.x - r.min.x) / zoom, (pos.y - r.min.y) / zoom))
                 })
             };
             let modifiers = ui.input(|i| i.modifiers);
