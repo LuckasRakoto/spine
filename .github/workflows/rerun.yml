@@ -1,0 +1,58 @@
+name: Rerun when no machine
+
+# GitHub sometimes has no free machine (mostly Macs): the check then waits 15
+# minutes and is given up without having run. This starts such checks again,
+# up to 3 times. A check that ran and failed is never rerun. GitHub uses the
+# copy of this file on main, whichever branch the checks ran on.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    name: Rerun
+    # The first attempt plus 3 reruns.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun the checks no machine picked up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          jobs="$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.runner_id // 0) \(.name)"')"
+          if [ -z "$jobs" ]; then
+            echo "No failed check found: nothing to rerun."
+            exit 0
+          fi
+
+          while read -r id runner name; do
+            messages="$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')"
+            if [ "$runner" != 0 ] || [[ "$messages" != *"was not acquired by Runner"* ]]; then
+              echo "$name failed for another reason: not rerunning."
+              exit 0
+            fi
+            echo "$name: no machine picked it up."
+          done <<< "$jobs"
+
+          # Rerunning an older run would cancel the checks of a newer push.
+          newest="$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$RUN" ]; then
+            echo "$BRANCH has a newer run: not rerunning this one."
+            exit 0
+          fi
+
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+          echo "::notice::No machine was free. Rerun $ATTEMPT of 3 started."
