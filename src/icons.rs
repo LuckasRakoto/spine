@@ -55,6 +55,8 @@ pub enum Icon {
     Search,
     /// Curly braces: snippets.
     Braces,
+    /// Lines with the middle ones further in: format the document.
+    Format,
     /// Lines with a return arrow: wrap long lines.
     Wrap,
     /// Warning triangle: problems.

@@ -226,7 +226,9 @@ impl Editor {
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: gutter.min(127.0) as i8, right: 6, top: 4, bottom: 120 }))
                 .layouter(&mut layouter);
             let mut out = te.show(ui);
-            if refocus {
+            // Also after a selection set by a click (a snippet, Format): the text
+            // box gives the keyboard up on any click outside it.
+            if refocus || pending.is_some() {
                 ui.memory_mut(|m| m.request_focus(id));
             }
             if let Some(state) = kept

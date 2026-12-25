@@ -279,6 +279,11 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 pen.line(&[(x0, 0.14), (x1, 0.20), (x1, 0.42), (x2, 0.50), (x1, 0.58), (x1, 0.80), (x0, 0.86)]);
             }
         }
+        Icon::Format => {
+            for (x, y) in [(0.12, 0.20), (0.36, 0.40), (0.36, 0.60), (0.12, 0.80)] {
+                pen.line(&[(x, y), (0.88, y)]);
+            }
+        }
         Icon::Wrap => {
             pen.line(&[(0.12, 0.24), (0.88, 0.24)]);
             pen.line(&[(0.12, 0.76), (0.40, 0.76)]);
