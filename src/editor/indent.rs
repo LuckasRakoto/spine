@@ -184,15 +184,53 @@ pub fn continue_item(text: &str, cursor: usize) -> Option<(String, usize)> {
     Some((head + after, cursor))
 }
 
-/// The line at `cursor` (a byte offset) is longer than `cols` characters:
-/// break it at its last space within `cols`, like pressing Enter there.
-/// The new line keeps the indentation, and continues a `%` comment so its
-/// text doesn't end up in the PDF. Returns the new text and cursor, or
-/// None when the line fits or has no space to break at.
-pub(super) fn break_long_line(text: &str, cursor: usize, cols: usize) -> Option<(String, usize)> {
+/// A line break to make while typing: `with` (a new line and its
+/// indentation) replaces the spaces at `at`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LineBreak {
+    at: Range<usize>,
+    with: String,
+}
+
+impl LineBreak {
+    pub(super) fn apply(&self, text: &str) -> String {
+        format!("{}{}{}", &text[..self.at.start], self.with, &text[self.at.end..])
+    }
+
+    /// Where a byte offset is after the break: it follows its text.
+    pub(super) fn moved(&self, pos: usize) -> usize {
+        if pos <= self.at.start { pos } else { self.at.start + self.with.len() + pos.saturating_sub(self.at.end) }
+    }
+}
+
+/// The line at `cursor` (a byte offset), without its line ending.
+fn line_range(text: &str, cursor: usize) -> Range<usize> {
     let cursor = cursor.min(text.len());
     let start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[cursor..].find('\n').map_or(text.len(), |i| cursor + i);
+    start..text[cursor..].find('\n').map_or(text.len(), |i| cursor + i)
+}
+
+/// How many characters of the line at `cursor` fit in `width`, each as wide
+/// as it is drawn (a tab takes several columns).
+pub(super) fn chars_that_fit(text: &str, cursor: usize, width: f32, mut char_width: impl FnMut(char) -> f32) -> usize {
+    let mut x = 0.0;
+    text[line_range(text, cursor)]
+        .chars()
+        .take_while(|&c| {
+            x += char_width(c);
+            x <= width
+        })
+        .count()
+}
+
+/// The line at `cursor` (a byte offset) is longer than `cols` characters:
+/// break it at its last space within `cols`, like pressing Enter there, so
+/// the word that crosses the edge moves down whole while it is typed.
+/// The new line keeps the indentation, and continues a `%` comment so its
+/// text doesn't end up in the PDF. None when the line fits or has no space
+/// to break at.
+pub(super) fn break_long_line(text: &str, cursor: usize, cols: usize) -> Option<LineBreak> {
+    let Range { start, end } = line_range(text, cursor);
     let line = &text[start..end];
     if line.chars().count() <= cols {
         return None;
@@ -216,15 +254,5 @@ pub(super) fn break_long_line(text: &str, cursor: usize, cols: usize) -> Option<
     if comment.is_some_and(|c| c < a) {
         prefix.push_str("% ");
     }
-    let (a, b) = (start + a, start + b);
-    let new = format!("{}\n{prefix}{}", &text[..a], &text[b..]);
-    let added = 1 + prefix.len();
-    let cursor = if cursor >= b {
-        cursor - (b - a) + added
-    } else if cursor > a {
-        a + added
-    } else {
-        cursor
-    };
-    Some((new, cursor))
+    Some(LineBreak { at: start + a..start + b, with: format!("\n{prefix}") })
 }

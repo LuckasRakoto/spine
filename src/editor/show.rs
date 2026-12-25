@@ -203,11 +203,9 @@ impl Editor {
         let mut quick_action = None;
         let mut spelling_pick = None;
         let mut rename = false;
-        // How many characters fit on a line, for the automatic line break.
-        let cols = {
-            let char_w = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(font_size), 'x')).max(1.0);
-            ((ui.available_width() - gutter - 6.0 - 14.0) / char_w).floor().max(20.0) as usize
-        };
+        // The width a line may fill, for the automatic line break: a little
+        // less than the text box wraps at, so the break comes first.
+        let line_width = ui.available_width() - gutter - 6.0 - 14.0;
         egui::ScrollArea::both().id_salt(("editor-scroll", idx, &doc.path)).auto_shrink([false, false]).show(ui, |ui| {
             // Vim normal / visual mode shows a block cursor (drawn below)
             // instead of the text box's thin, blinking caret.
@@ -361,21 +359,12 @@ impl Editor {
             resp.sync_to_pdf = true;
         }
 
-        // Typing past the edge starts a new line (its own undo step).
-        let typed = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) if !t.is_empty())));
+        // Typing past the edge starts a new line (its own undo step). Accents
+        // typed with a dead key arrive as input method (IME) text.
+        let typed = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) | egui::Event::Ime(egui::ImeEvent::Commit(t)) if !t.is_empty())));
         let tex = doc.path.extension().is_some_and(|e| e == "tex" || e == "ltx");
-        if hard_wrap
-            && tex
-            && typed
-            && out.response.changed()
-            && doc.snippet.is_none()
-            && let Some((text, cursor)) = break_long_line(&doc.text, doc.cursor, cols)
-        {
-            track(doc, Instant::now());
-            doc.text = text;
-            doc.cursor = cursor;
-            doc.pending_select = Some(cursor..cursor);
-            track(doc, Instant::now());
+        if hard_wrap && tex && typed && out.response.changed() {
+            break_at_edge(ui, doc, line_width, font_size);
         }
 
         match spelling_pick {
@@ -402,6 +391,24 @@ impl Editor {
         }
         resp
     }
+}
+
+/// Break the line being typed if it goes past `width`, before the word that
+/// crosses it. A snippet being filled in goes on, its stops moved along.
+fn break_at_edge(ui: &egui::Ui, doc: &mut Document, width: f32, font_size: f32) {
+    let font = egui::FontId::monospace(font_size);
+    let cols = ui.fonts_mut(|f| chars_that_fit(&doc.text, doc.cursor, width, |c| f.glyph_width(&font, c))).max(20);
+    let Some(brk) = break_long_line(&doc.text, doc.cursor, cols) else { return };
+    track(doc, Instant::now());
+    let mut snippet = doc.snippet.take();
+    for stop in snippet.iter_mut().flat_map(|s| &mut s.stops) {
+        *stop = brk.moved(stop.start)..brk.moved(stop.end);
+    }
+    doc.text = brk.apply(&doc.text);
+    doc.cursor = brk.moved(doc.cursor);
+    doc.pending_select = Some(doc.cursor..doc.cursor);
+    track(doc, Instant::now());
+    doc.snippet = snippet;
 }
 
 /// Make sure the text box has the document's caret and selection, should it

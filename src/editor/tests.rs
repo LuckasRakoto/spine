@@ -3,10 +3,8 @@ use super::*;
 
 #[test]
 fn long_lines_break_at_the_last_space() {
-    let brk = |t: &str, cols| {
-        let (text, c) = break_long_line(t, t.len(), cols)?;
-        Some((text, c))
-    };
+    let brk_at = |t: &str, cursor, cols| break_long_line(t, cursor, cols).map(|b| (b.apply(t), b.moved(cursor)));
+    let brk = |t: &str, cols| brk_at(t, t.len(), cols);
     // Fits: nothing to do. No space: nothing to do.
     assert_eq!(brk("short line", 20), None);
     assert_eq!(brk("averyveryverylongword", 10), None);
@@ -31,10 +29,21 @@ fn long_lines_break_at_the_last_space() {
     // Accents count as one character each.
     assert_eq!(brk("été déjà là bas", 11).unwrap().0, "été déjà là\nbas");
     // A cursor before the break doesn't move; after it, it follows its text.
-    let (t, c) = break_long_line("aaa bbb ccc", 1, 8).unwrap();
+    let (t, c) = brk_at("aaa bbb ccc", 1, 8).unwrap();
     assert_eq!((t.as_str(), c), ("aaa bbb\nccc", 1));
-    let (t, c) = break_long_line("aaa bbb ccc", 10, 8).unwrap();
+    let (t, c) = brk_at("aaa bbb ccc", 10, 8).unwrap();
     assert_eq!(&t[c..], "c");
+}
+
+#[test]
+fn a_tab_counts_as_wide_as_it_is_drawn() {
+    let width = |c| if c == '\t' { 4.0 } else { 1.0 };
+    let fit = |t: &str, w| chars_that_fit(t, t.len(), w, width);
+    assert_eq!(fit("one two", 10.0), 7, "all of it");
+    assert_eq!(fit("one two three", 10.0), 10);
+    assert_eq!(fit("\t\tone two", 10.0), 4);
+    // Only the line with the cursor counts.
+    assert_eq!(chars_that_fit("\t\t\t\nabc\n\t\t\t", 5, 5.0, width), 3);
 }
 
 #[test]

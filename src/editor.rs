@@ -24,7 +24,7 @@ mod vim_keys;
 
 use completion::{Suggestions, snippet_tab_keys};
 use format::SelectionEdit;
-use indent::{TAB_COLUMNS, break_long_line, indent, indent_levels};
+use indent::{TAB_COLUMNS, break_long_line, chars_that_fit, indent, indent_levels};
 use review::Review;
 use vim_keys::vim_keys;
 
