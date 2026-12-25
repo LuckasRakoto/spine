@@ -19,6 +19,7 @@ mod links;
 mod quote;
 mod select;
 mod show;
+mod todo;
 mod worker;
 
 pub(crate) use find::{fold, next_match, normalize, page_texts};
@@ -31,6 +32,7 @@ pub use links::linked_pdf;
 
 pub use comments::{Comment, comments_in, show_remark};
 pub use quote::highlighted_text;
+pub use todo::TodoDraft;
 use worker::{Cmd, Msg, spawn_worker};
 
 const PAGE_GAP: f32 = 12.0;
@@ -102,6 +104,8 @@ pub enum Tool {
     Pen,
     Sticky,
     Eraser,
+    /// In the thesis preview: click to write a TODO in the source.
+    Todo,
 }
 
 impl Tool {
@@ -115,6 +119,7 @@ impl Tool {
             Tool::Pen => "✏",
             Tool::Sticky => "📌",
             Tool::Eraser => "🗙",
+            Tool::Todo => "+ TODO",
         }
     }
     /// The tool's button in the toolbar, highlighted while `selected`.
@@ -137,6 +142,7 @@ impl Tool {
             Tool::Pen => "Pen: draw freehand",
             Tool::Sticky => "Post-it: click to place a note",
             Tool::Eraser => "Eraser: click or drag over annotations to delete them",
+            Tool::Todo => "Add a TODO: click a place in the PDF, and it goes in the source as a % TODO comment, above the line that made it",
         }
     }
 }
@@ -165,6 +171,10 @@ pub struct PdfResponse {
     pub loaded_pages: Option<usize>,
     /// "Send to editor" was clicked for this highlight.
     pub quote: Option<u64>,
+    /// A place clicked to write a TODO there: (page, x, y) in PDF points.
+    pub todo_click: Option<(usize, f32, f32)>,
+    /// The TODO to add to the source.
+    pub todo: Option<TodoDraft>,
 }
 
 pub struct PdfViewer {
@@ -201,6 +211,8 @@ pub struct PdfViewer {
     selected: copy::TextSelection,
     /// Annotation whose popup editor is open.
     editing: Option<u64>,
+    /// The TODO being written, in the thesis preview.
+    pub todo: Option<TodoDraft>,
     focus_editor: bool,
     last_offset: Vec2,
     find: find::PdfFind,
@@ -239,6 +251,7 @@ impl PdfViewer {
             drag: None,
             selected: copy::TextSelection::default(),
             editing: None,
+            todo: None,
             focus_editor: false,
             last_offset: Vec2::ZERO,
             find: find::PdfFind::default(),
@@ -435,6 +448,9 @@ impl PdfViewer {
                         self.color = c;
                     }
                 }
+            }
+            if !annotations && n > 0 {
+                self.todo_button(ui);
             }
             if ui.small_button("🔍").on_hover_text(crate::keymap::hint(ui.ctx(), "Find in the PDF", crate::keymap::Command::Find)).clicked() {
                 self.find.open();

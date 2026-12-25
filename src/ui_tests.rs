@@ -28,6 +28,7 @@ mod panels;
 mod pdf_comments;
 mod pdf_drag;
 mod pdf_links;
+mod pdf_todo;
 mod project;
 mod quote;
 mod reader;

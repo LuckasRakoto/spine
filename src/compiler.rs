@@ -12,6 +12,7 @@
 
 use crate::logparse::{self, Diagnostic, Severity};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -355,6 +356,8 @@ pub struct CompileJob {
     pub rx: Receiver<CompileEvent>,
     cancel: Arc<AtomicBool>,
     pub started: Instant,
+    /// The project's sources being compiled, as they were at the start.
+    pub sources: HashMap<PathBuf, String>,
 }
 
 impl CompileJob {
@@ -375,7 +378,7 @@ impl CompileJob {
                 send(CompileEvent::Finished(outcome));
             })
             .expect("spawn compile thread");
-        Self { rx, cancel, started: Instant::now() }
+        Self { rx, cancel, started: Instant::now(), sources: HashMap::new() }
     }
 
     pub fn cancel(&self) {

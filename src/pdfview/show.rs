@@ -12,7 +12,7 @@ impl PdfViewer {
         }
         self.poll(ui.ctx(), &mut resp);
         let annotating = paper.is_some();
-        if !annotating {
+        if annotating == (self.tool == Tool::Todo) {
             self.tool = Tool::Browse;
         }
         self.toolbar(ui, annotating, ui.available_width());
@@ -63,7 +63,7 @@ impl PdfViewer {
         let mut area = egui::ScrollArea::both().id_salt(self.id).auto_shrink([false, false]);
         // The hand tool drags the document, with a mouse too (egui's default is
         // touch screens only). The other tools draw with the drag instead.
-        let browsing = self.tool == Tool::Browse;
+        let browsing = matches!(self.tool, Tool::Browse | Tool::Todo);
         let drag = if browsing { egui::scroll_area::DragScroll::Always } else { egui::scroll_area::DragScroll::Never };
         area = area.scroll_source(egui::scroll_area::ScrollSource { drag, ..Default::default() }).on_drag_cursor(egui::CursorIcon::Grabbing);
         if let Some((page, y)) = self.pending_scroll.take() {
@@ -173,6 +173,8 @@ impl PdfViewer {
                     if let Some((page, x, y)) = page_under(pos) {
                         if modifiers.command || modifiers.ctrl {
                             resp.sync_click = Some((page, x, y));
+                        } else if self.tool == Tool::Todo {
+                            resp.todo_click = Some((page, x, y));
                         } else if let Some(p) = paper.as_deref_mut() {
                             match self.tool {
                                 Tool::Sticky => {
@@ -208,7 +210,7 @@ impl PdfViewer {
                 }
             // In the thesis preview (no paper to annotate), a double-click
             // jumps to the source, like Overleaf.
-            if !annotating
+            if !annotating && self.tool != Tool::Todo
                 && response.double_clicked()
                 && !self.followed_link
                 && let Some(hit) = pointer.and_then(page_under)
@@ -355,7 +357,7 @@ impl PdfViewer {
                 Tool::Browse if rect.width() > viewport.width() + 0.5 || rect.height() > viewport.height() + 0.5 => egui::CursorIcon::Grab,
                 Tool::Highlight | Tool::Select if selects_text => egui::CursorIcon::Text,
                 Tool::Highlight | Tool::Pen => egui::CursorIcon::Crosshair,
-                Tool::Sticky => egui::CursorIcon::Cell,
+                Tool::Sticky | Tool::Todo => egui::CursorIcon::Cell,
                 Tool::Eraser => egui::CursorIcon::NotAllowed,
                 _ => egui::CursorIcon::Default,
             };
@@ -368,6 +370,10 @@ impl PdfViewer {
 
             if annotating && self.comment_card(ui, page_rect) {
                 self.reading = None;
+            }
+
+            if let Some(page) = self.todo.as_ref().map(|d| d.at.0).filter(|p| *p < self.sizes.len()) {
+                resp.todo = todo::popup(ui, &mut self.todo, page_rect(page), zoom);
             }
 
             // Popup editor for the selected annotation, anchored to it.
