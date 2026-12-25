@@ -14,6 +14,7 @@ mod completion;
 mod figure;
 mod format;
 mod indent;
+mod reformat;
 mod paint;
 mod review;
 mod show;
@@ -30,6 +31,7 @@ use vim_keys::vim_keys;
 pub use figure::PastedImages;
 pub(crate) use completion::COMMON_ENVIRONMENTS;
 pub(crate) use indent::continue_item;
+pub(crate) use reformat::verbatim_environments;
 pub(crate) use text::{byte_to_char, char_to_byte, count_matches, find, line_of_byte, line_start_byte, replace_all};
 
 // ---------------------------------------------------------------------------
