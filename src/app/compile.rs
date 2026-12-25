@@ -64,7 +64,17 @@ impl WsState {
             glossary_tools: ["makeglossaries", "makeglossaries-lite"].into_iter().filter_map(|t| self.toolchain.find(t)).collect(),
         };
         let ctx = ctx.clone();
-        self.job = Some(CompileJob::start(req, move || ctx.request_repaint()));
+        let mut job = CompileJob::start(req, move || ctx.request_repaint());
+        job.sources = self.scan.files.iter().filter_map(|p| Some((p.clone(), self.source_text(p)?))).collect();
+        self.job = Some(job);
+    }
+
+    /// Show the PDF of the last compile, when the project opens.
+    pub(super) fn load_last_pdf(&mut self) {
+        let Some(pdf) = self.compiled_pdf() else { return };
+        self.preview.load(&pdf);
+        self.synctex = Synctex::load(&pdf.with_extension("synctex.gz")).ok();
+        self.remember_sources();
     }
 
     pub fn cancel_compile(&mut self) {
@@ -87,13 +97,17 @@ impl WsState {
             self.compile_log.drain(..cut);
         }
         if let Some(o) = finished {
-            self.job = None;
+            let sources = self.job.take().map(|j| j.sources).unwrap_or_default();
             if let Some(pdf) = &o.pdf {
                 self.preview.load(pdf);
             }
             self.synctex = o.synctex.as_deref().and_then(|p| {
                 Synctex::load(p).inspect_err(|e| log::warn!("could not read SyncTeX data {}: {e}", p.display())).ok()
             });
+            if let Some(s) = &mut self.synctex {
+                s.sources = sources;
+            }
+            self.remember_sources();
             self.compile_log.push(format!("— finished in {:.1}s —", o.duration.as_secs_f32()));
             let errors = o.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
             if !o.cancelled && (errors > 0 || o.pdf.is_none()) {
@@ -128,7 +142,7 @@ impl WsState {
     }
 
     pub fn sync_from_pdf(&mut self, page: usize, x: f32, y: f32) {
-        match self.synctex.as_ref().and_then(|s| s.inverse(page, x, y)) {
+        match self.source_at(page, x, y) {
             Some((file, line)) => {
                 self.open_file(&file, Some(line));
                 if let Some(i) = self.editor.find_doc(&file) {

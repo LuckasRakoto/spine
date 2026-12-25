@@ -44,6 +44,12 @@ and no services: everything lives in your project folder.
 - **PDF preview** next to the editor, with SyncTeX (like Overleaf):
   double-click a line of the source to find it in the PDF, and double-click
   in the PDF to jump to that line of the source. `⌘J` and `⌘`-click do the same.
+  **+ TODO** above the PDF adds a comment from there: click a place on the page,
+  type what is left to do and press Enter, and `% TODO: …` is written above the
+  source line that made it (above the whole equation or code listing when it's
+  in one), and listed in the TODO tab. The button stays on for the next one;
+  Esc turns it off. Parts LaTeX makes by itself (table of contents,
+  bibliography) have no line to put it above.
   `⌘F` searches the PDF after a click in it (the editor otherwise), and in
   the paper reader too. Drag the page with the mouse to move around, here and
   with the reader's hand tool. Links work in both places: click a citation to

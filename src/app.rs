@@ -23,6 +23,7 @@ mod compile;
 mod dialogs;
 mod figures;
 mod find_keys;
+mod pdf_todo;
 mod project;
 mod rename;
 mod shortcuts;
@@ -260,12 +261,7 @@ impl WsState {
                 s.toasts.error(e);
             }
         }
-        let stem = Path::new(&s.root_file()).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-        let pdf = s.ws.out_dir().join(format!("{stem}.pdf"));
-        if pdf.is_file() {
-            s.preview.load(&pdf);
-            s.synctex = Synctex::load(&s.ws.out_dir().join(format!("{stem}.synctex.gz"))).ok();
-        }
+        s.load_last_pdf();
         s
     }
 

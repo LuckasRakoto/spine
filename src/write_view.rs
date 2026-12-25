@@ -59,6 +59,12 @@ impl WsState {
             if let Some((page, x, y)) = r.sync_click {
                 self.sync_from_pdf(page, x, y);
             }
+            if let Some((page, x, y)) = r.todo_click {
+                self.start_todo(page, x, y);
+            }
+            if let Some(draft) = r.todo {
+                self.add_todo(&draft);
+            }
             if self.preview.path().is_none() {
                 ui.weak(crate::keymap::fill(ui.ctx(), "Compile ({key:compile}) to see the PDF here. Double-click in the PDF to jump to the source, or a line of the source to find it in the PDF."));
             }
@@ -261,7 +267,7 @@ impl WsState {
 
     fn todos_tab(&mut self, ui: &mut egui::Ui) {
         if self.scan.todos.is_empty() {
-            ui.weak("No TODOs. Write `% TODO: …` or \\todo{…} to add one.");
+            ui.weak("No TODOs. Write `% TODO: …` or \\todo{…} to add one, or click + TODO above the PDF.");
             return;
         }
         let mut goto = None;

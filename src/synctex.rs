@@ -18,14 +18,25 @@ pub struct Record {
     pub width: f32,
     pub height: f32,
     pub depth: f32,
-    /// True for boxes (`[`, `(`, `h`, `v`), false for points (`x`, `g`, `k`, `$`).
-    pub is_box: bool,
+    /// `[` `(` `h` `v` for boxes, `x` `g` `k` `$` for points.
+    pub kind: char,
+    /// The box this is directly in, as an index of [`Synctex::records`].
+    pub parent: Option<usize>,
+}
+
+impl Record {
+    fn is_box(&self) -> bool {
+        matches!(self.kind, '[' | '(' | 'h' | 'v')
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Synctex {
     pub inputs: HashMap<u32, PathBuf>,
     pub records: Vec<Record>,
+    /// The project's sources as they were compiled: the lines above are
+    /// theirs, not those of the files edited since.
+    pub sources: HashMap<PathBuf, String>,
 }
 
 /// TeX scaled points per PostScript (big) point.
@@ -54,6 +65,7 @@ impl Synctex {
         let mut x_off = 0.0f32;
         let mut y_off = 0.0f32;
         let mut page: Option<usize> = None;
+        let mut open: Vec<Option<usize>> = Vec::new();
         let mut in_content = false;
         for line in text.lines() {
             if !in_content {
@@ -85,12 +97,21 @@ impl Synctex {
             }
             let Some(first) = line.chars().next() else { continue };
             match first {
-                '{' => page = line[1..].parse::<usize>().ok().map(|p| p.saturating_sub(1)),
+                '{' => {
+                    page = line[1..].parse::<usize>().ok().map(|p| p.saturating_sub(1));
+                    open.clear();
+                }
                 '}' => page = None,
+                ']' | ')' => _ = open.pop(),
                 '[' | '(' | 'h' | 'v' | 'x' | 'k' | 'g' | '$' => {
                     let Some(page) = page else { continue };
-                    if let Some(r) = parse_record(&line[1..], page, first, unit * mag / 1000.0, x_off, y_off) {
-                        st.records.push(r);
+                    let r = parse_record(&line[1..], page, first, unit * mag / 1000.0, x_off, y_off);
+                    let index = r.is_some().then_some(st.records.len());
+                    if let Some(r) = r {
+                        st.records.push(Record { parent: open.last().copied().flatten(), ..r });
+                    }
+                    if matches!(first, '[' | '(') {
+                        open.push(index);
                     }
                 }
                 _ => {}
@@ -118,9 +139,71 @@ impl Synctex {
 
     /// PDF position → (source file, 1-based line).
     pub fn inverse(&self, page: usize, x: f32, y: f32) -> Option<(PathBuf, usize)> {
+        // The line of text there first: the space between two lines is in the
+        // box of the whole page, whose source line says nothing.
+        let r = match self.text_line_at(page, x, y) {
+            Some(i) => self.word_at(i, x),
+            None => self.nearest(page, x, y)?,
+        };
+        Some((self.inputs[&r.tag].clone(), r.line as usize))
+    }
+
+    /// The innermost line of text at a point of the page, or the nearest one.
+    fn text_line_at(&self, page: usize, x: f32, y: f32) -> Option<usize> {
+        let on_page = || self.records.iter().enumerate().filter(|(_, r)| r.page == page);
+        // Boxes with paragraphs of their own inside aren't lines of text.
+        let mut stacks = std::collections::HashSet::new();
+        for (_, r) in on_page().filter(|(_, r)| r.kind == '[') {
+            let mut up = r.parent;
+            while let Some(i) = up.filter(|i| stacks.insert(*i)) {
+                up = self.records[i].parent;
+            }
+        }
+        on_page()
+            .filter(|(i, r)| r.kind == '(' && r.width > 0.0 && r.height + r.depth > 0.0 && r.line > 0 && self.inputs.contains_key(&r.tag) && !stacks.contains(i))
+            .map(|(i, r)| {
+                let dx = (r.x - x).max(x - r.x - r.width).max(0.0);
+                let dy = (r.y - r.height - y).max(y - r.y - r.depth).max(0.0);
+                (i, dx.hypot(dy), r.width * (r.height + r.depth))
+            })
+            .min_by(|a, b| if (a.1 - b.1).abs() <= 0.01 { a.2.total_cmp(&b.2) } else { a.1.total_cmp(&b.1) })
+            .map(|(i, ..)| i)
+    }
+
+    /// The record of the word at `x` in the line of text `i`. The line itself
+    /// has the source line its whole paragraph ends on.
+    fn word_at(&self, i: usize, x: f32) -> &Record {
+        let line = &self.records[i];
+        let inside: Vec<&Record> = self.records[i + 1..]
+            .iter()
+            .take_while(|r| r.parent.is_some_and(|p| p >= i))
+            .filter(|r| r.parent == Some(i) && !r.is_box() && r.line > 0 && self.inputs.contains_key(&r.tag))
+            .collect();
+        // An `x` is where some text ends.
+        let words = || inside.iter().enumerate().filter(|(_, r)| r.kind == 'x');
+        let Some((n, word)) = words().find(|(_, r)| r.x >= x).or_else(|| words().next_back()) else { return line };
+        // The first one wrongly has the line of the whole paragraph; what
+        // follows it is right.
+        // Text at the end of an \input file has a last bit from the file that
+        // reads it.
+        if word.tag != line.tag
+            && words().next_back().is_some_and(|(l, _)| l == n)
+            && let Some((_, before)) = words().rfind(|(i, r)| *i < n && r.tag == line.tag)
+        {
+            return before;
+        }
+        let first = words().next().is_some_and(|(f, _)| f == n);
+        match inside.get(n + 1) {
+            Some(next) if first && (word.tag, word.line) == (line.tag, line.line) => next,
+            _ => word,
+        }
+    }
+
+    /// The record nearest to a point of the page.
+    fn nearest(&self, page: usize, x: f32, y: f32) -> Option<&Record> {
         let mut best: Option<(&Record, f32, f32)> = None;
         for r in self.records.iter().filter(|r| r.page == page && r.line > 0 && self.inputs.contains_key(&r.tag)) {
-            let (dist, area) = if r.is_box && r.width > 0.0 {
+            let (dist, area) = if r.is_box() && r.width > 0.0 {
                 let (x0, x1) = (r.x, r.x + r.width);
                 let (y0, y1) = (r.y - r.height, r.y + r.depth);
                 let dx = if x < x0 { x0 - x } else if x > x1 { x - x1 } else { 0.0 };
@@ -140,8 +223,7 @@ impl Synctex {
                 best = Some((r, dist, area));
             }
         }
-        let (r, _, _) = best?;
-        Some((self.inputs[&r.tag].clone(), r.line as usize))
+        best.map(|(r, _, _)| r)
     }
 
     /// Source line → (0-based page, x, y) of the first matching record. If
@@ -202,7 +284,8 @@ fn parse_record(s: &str, page: usize, kind: char, scale: f32, x_off: f32, y_off:
         width: if is_box { to_bp(w).abs() } else { 0.0 },
         height: if is_box { to_bp(ht) } else { 0.0 },
         depth: if is_box { to_bp(d) } else { 0.0 },
-        is_box,
+        kind,
+        parent: None,
     })
 }
 
@@ -263,6 +346,23 @@ Postamble:
         assert_eq!(file, PathBuf::from("/proj/main.tex"));
         assert_eq!(line, 4);
         assert!(s.inverse(5, 0.0, 0.0).is_none(), "no records on page 6");
+    }
+
+    /// What pdfTeX writes for a paragraph on lines 5 to 7, in two lines of text.
+    #[test]
+    fn inverse_search_finds_the_line_of_the_word_in_a_paragraph() {
+        let s = Synctex::parse(
+            "Input:1:/p/a.tex\nUnit:65782\nContent:\n{1\n[1,28:0,800:600,800,0\n[1,28:70,700:400,600,0\n\
+             (1,8:70,100:400,7,2\nx1,8:100,100\nk1,5:103,100:3\nx1,5:200,100\nk1,6:203,100:3\nx1,6:470,100\n)\n\
+             (1,8:70,112:400,7,2\nx1,8:120,112\nk1,7:123,112:3\n(1,7:123,112:50,7,0\nx1,7:173,112\n)\nx1,7:220,112\nk1,8:470,112:250\n)\n]\n]\n}1\n",
+        );
+        let line = |x, y| s.inverse(0, x, y).unwrap().1;
+        assert_eq!(line(80.0, 98.0), 5, "the first word");
+        assert_eq!((line(150.0, 98.0), line(300.0, 98.0)), (5, 6));
+        assert_eq!((line(90.0, 110.0), line(150.0, 110.0), line(200.0, 110.0)), (7, 7, 7));
+        assert_eq!(line(400.0, 110.0), 7, "after the end of the paragraph");
+        assert_eq!(line(300.0, 103.0), 6, "between two lines of text");
+        assert_eq!(line(20.0, 98.0), 5, "in the margin");
     }
 
     #[test]
