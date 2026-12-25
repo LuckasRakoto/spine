@@ -37,7 +37,7 @@ impl ThesisApp {
                     let menu = icons::sidebar_button(ui, Icon::Menu, false, "Menu", "New, open and quit");
                     egui::Popup::menu(&menu).align(egui::RectAlign::RIGHT_START).show(|ui| {
                         ui.set_min_width(220.0);
-                        file_menu_section(ui, &self.config.recent_workspaces, None, &mut action);
+                        file_menu_section(ui, &mut self.config, None, &mut action);
                         ui.separator();
                         if ui.add(egui::Button::new("Quit").shortcut_text(shortcut_text(ui.ctx(), crate::keymap::Command::Quit))).clicked() {
                             action = Some(AppAction::Quit);
@@ -105,9 +105,9 @@ impl ThesisApp {
                         });
                         ui.add_space(4.0);
                         let mut open = None;
-                        for path in &self.config.recent_workspaces {
+                        for path in self.config.recent_workspaces.clone() {
                             let exists = path.is_dir();
-                            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            let name = recent_name(&path);
                             let parent = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
                             let job = {
                                 let mut job = egui::text::LayoutJob::default();
@@ -117,10 +117,12 @@ impl ThesisApp {
                                 job.append(&format!("   {parent}"), 0.0, egui::TextFormat::simple(small, p.muted));
                                 job
                             };
-                            let r = ui.add_enabled(exists, egui::Button::new(job).frame_when_inactive(false).min_size(egui::vec2(ui.available_width(), 28.0)));
-                            if r.clicked() {
-                                open = Some(path.clone());
-                            }
+                            recent_row(ui, &mut self.config, &path, 28.0, |ui| {
+                                let button = egui::Button::new((job, egui::Atom::grow())).frame_when_inactive(false).truncate().min_size(egui::vec2(ui.available_width(), 28.0));
+                                if ui.add_enabled(exists, button).on_hover_text(crate::new_thesis::pretty_path(&path)).clicked() {
+                                    open = Some(path.clone());
+                                }
+                            });
                         }
                         if self.config.recent_workspaces.is_empty() {
                             ui.label(egui::RichText::new("No recent projects yet").color(p.muted));

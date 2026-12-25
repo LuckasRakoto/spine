@@ -33,7 +33,7 @@ mod welcome;
 
 use closing::restart_into;
 use shortcuts::shortcut_text;
-use sidebar::file_menu_section;
+use sidebar::{file_menu_section, recent_name, recent_row};
 
 pub use toasts::Toasts;
 

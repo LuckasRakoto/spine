@@ -115,6 +115,54 @@ fn new_thesis_dialog_and_menu() {
     assert!(h.state().ws.is_none());
 }
 
+/// The × beside a recent project takes it off the list, on the welcome
+/// screen (also when its folder is gone) and in the menu; its files stay.
+#[test]
+fn remove_recent_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = crate::fsutil::canonicalize(dir.path()).unwrap();
+    let paths: Vec<PathBuf> = ["alpha", "beta", "gamma", "gone"].iter().map(|n| parent.join(n)).collect();
+    for p in &paths[..3] {
+        Workspace::create(p, "T", "A", crate::workspace::Template::Empty).unwrap();
+    }
+    let cfg = dir.path().join("config.json");
+    crate::config::AppConfig { tour_seen: true, recent_workspaces: paths.clone(), ..Default::default() }.save(&cfg).unwrap();
+    let file = cfg.clone();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| ThesisApp::with_config(cc, file, None));
+    let remove = |h: &mut Harness<'static, ThesisApp>, name: &str| {
+        h.get_by_label_contains(&format!("Remove {name} from")).click();
+        h.run_steps(3);
+    };
+    h.run_steps(3);
+
+    remove(&mut h, "gone");
+    remove(&mut h, "alpha");
+    assert!(h.state().ws.is_none(), "removing doesn't open the project");
+    assert_eq!(crate::config::AppConfig::load(&cfg).recent_workspaces, paths[1..3], "saved");
+    assert!(paths[0].join("main.tex").is_file(), "the files stay");
+
+    // The row still opens its project.
+    h.get_by_label_contains("beta   ").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ws.as_ref().expect("opened").ws.root, paths[1]);
+
+    // In the menu, which stays open for the next one.
+    h.state_mut().config.recent_workspaces.push(paths[0].clone());
+    h.get_by_label("Menu").click();
+    h.run_steps(2);
+    h.get_by_label_contains("Open recent").click();
+    h.run_steps(3);
+    remove(&mut h, "gamma");
+    assert_eq!(h.state().ws.as_ref().unwrap().ws.root, paths[1]);
+    assert_eq!(h.state().config.recent_workspaces, [paths[1].clone(), paths[0].clone()]);
+
+    // Opening from the menu closes it.
+    h.get_by_label("alpha").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ws.as_ref().unwrap().ws.root, paths[0]);
+    assert!(h.query_by_label_contains("Open recent").is_none(), "menu closed");
+}
+
 /// Right-click in the Files tree: rename (an open file and the main file),
 /// duplicate, cut and paste into a folder, new folder, and the delete
 /// dialog (cancelled: tests leave the Trash alone).
