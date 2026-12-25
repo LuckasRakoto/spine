@@ -69,6 +69,7 @@ commands! {
     Undo => "undo", "Undo", "Editing", Undoable, ["Cmd+Z"];
     Redo => "redo", "Redo", "Editing", Undoable, ["Cmd+Shift+Z", "Cmd+Y"];
     ToggleComment => "toggle-comment", "Toggle comment", "Editing", Editor, ["Cmd+Slash"];
+    FormatDocument => "format-document", "Format document", "Editing", Thesis, ["Alt+Shift+F"];
     Bold => "bold", "Bold (\\textbf)", "Formatting", Editor, ["Cmd+B"];
     Italic => "italic", "Italic (\\textit)", "Formatting", Editor, ["Cmd+I"];
     Underline => "underline", "Underline (\\underline)", "Formatting", Editor, ["Cmd+U"];

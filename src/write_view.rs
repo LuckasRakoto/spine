@@ -175,7 +175,7 @@ impl WsState {
         }
     }
 
-    /// Cite, Show in PDF, Find and Snippets, in the editor's toolbar.
+    /// Cite, Show in PDF, Find, Snippets and Format, in the editor's toolbar.
     fn editor_tools(&mut self, ui: &mut egui::Ui) {
         if icons::toolbar_button(ui, Icon::Quote, "Cite", &crate::keymap::fill(ui.ctx(), "Insert a citation from the library ({key:insert-citation})")).clicked() {
             self.cite_picker = Some(String::new());
@@ -206,6 +206,34 @@ impl WsState {
                 self.prefs.tab = crate::settings_view::SettingsTab::Snippets;
             }
         });
+        let hint = crate::keymap::fill(ui.ctx(), "Tidy the indentation, trailing spaces and blank lines of this .tex file ({key:format-document})");
+        let format = ui.add_enabled_ui(self.editor.can_format(), |ui| icons::toolbar_button(ui, Icon::Format, "Format", &hint));
+        if format.inner.clicked() {
+            self.format_document();
+        }
+    }
+
+    /// Format the open file. Code environments defined anywhere in the
+    /// project are left as they are, like `verbatim`.
+    pub(crate) fn format_document(&mut self) {
+        if !self.editor.can_format() {
+            return;
+        }
+        // The project's own packages too (`mystyle.sty` next to the main file).
+        let packages = self.scan.packages.iter().map(|p| self.ws.root.join(format!("{p}.sty")));
+        let open = self.editor.active_doc().map(|d| d.path.clone());
+        let verbatim: Vec<String> = open
+            .into_iter()
+            .chain(self.scan.files.iter().cloned())
+            .chain(packages)
+            .filter_map(|p| self.editor.text_of(&p).map(String::from).or_else(|| std::fs::read_to_string(&p).ok()))
+            .flat_map(|t| crate::editor::verbatim_environments(&t))
+            .collect();
+        if self.editor.format_active(&verbatim) {
+            self.request_scan();
+        } else {
+            self.toasts.info("This file is already formatted.");
+        }
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {

@@ -107,6 +107,11 @@ impl AppConfig {
         self.recent_workspaces.truncate(10);
         self.last_workspace = Some(ws.to_path_buf());
     }
+
+    /// Take `ws` off the recent list; the project itself isn't touched.
+    pub fn forget_recent(&mut self, ws: &Path) {
+        self.recent_workspaces.retain(|p| p != ws);
+    }
 }
 
 /// The preferences file as this run of the app knows it. Saving merges with

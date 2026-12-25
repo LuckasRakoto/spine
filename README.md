@@ -18,6 +18,12 @@ and no services: everything lives in your project folder.
   `Shift+Enter` is a plain new line). Indentation guides show which lines go
   together. Tab inserts a tab, or spaces (1 to 8, in Settings > Editor); with
   lines selected, Tab indents them all and `Shift+Tab` takes a level away.
+- **Format document** (`Shift+Option+F`, or the button next to Snippets):
+  indents the open `.tex` file by its environments, displayed math and
+  multi-line braces, removes trailing spaces and keeps one blank line at a
+  time. It uses the tab or spaces set in Settings > Editor. Line breaks don't
+  change, and neither does code (`verbatim`, `lstlisting`, `minted`…, and the
+  environments you define with them). `⌘Z` undoes it in one step.
 - **Search and replace in the whole project** (`Shift+⌘F`, or the magnifying
   glass next to Files): lists every match, in files that aren't open too, and
   shows what each line becomes. Untick the matches or files to leave out, then
@@ -330,6 +336,7 @@ command you never touched picks up any new default in later versions.
 | `⌘F`, `⌘G`, `Shift+⌘G` | Find, next, previous |
 | `Shift+⌘F` | Search and replace in all files |
 | `⌘/` | Toggle comment |
+| `Shift+Option+F` | Format document |
 | `Shift+⌘C` | Insert a citation from the library |
 | `Shift+⌘A` | Show or hide the chatbot |
 | `⌘L` | Add the selection to the chatbot |

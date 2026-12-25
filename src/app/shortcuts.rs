@@ -17,7 +17,7 @@ impl WsState {
         let mac = ctx.os().is_mac();
         // In source control the commit box owns Commit's keys (⌘Enter).
         let commit_keys: Vec<_> = if self.view == View::Git { km.get(C::Commit).to_vec() } else { Vec::new() };
-        let (save, compile, find, search, find_next, find_prev, close_tab, cite, rename, sync, lib, write, new_paper, git, assistant, add_to_assistant) = ctx.input_mut(|i| {
+        let (save, compile, find, search, find_next, find_prev, close_tab, cite, rename, format, sync, lib, write, new_paper, git, assistant, add_to_assistant) = ctx.input_mut(|i| {
             let compile = km.get(C::Compile).iter().filter(|b| !commit_keys.contains(b)).any(|&b| {
                 let one = crate::keymap::Keymap::single(b);
                 consume(i, &one, C::Compile, mac)
@@ -32,6 +32,7 @@ impl WsState {
                 consume(i, &km, C::CloseTab, mac),
                 consume(i, &km, C::InsertCitation, mac),
                 consume(i, &km, C::Rename, mac),
+                consume(i, &km, C::FormatDocument, mac),
                 consume(i, &km, C::ShowInPdf, mac),
                 consume(i, &km, C::ViewLibrary, mac),
                 consume(i, &km, C::ViewWrite, mac),
@@ -88,6 +89,9 @@ impl WsState {
             }
             if rename {
                 self.open_rename();
+            }
+            if format {
+                self.format_document();
             }
             if sync {
                 self.sync_to_pdf();
