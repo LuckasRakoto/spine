@@ -106,6 +106,59 @@ fn typing_past_the_edge_starts_a_new_line() {
     assert!(stray.is_empty() && !lines[lines.len() - 1].starts_with(' '), "no stray spaces at the breaks: {lines:?}");
 }
 
+/// The word that crosses the edge moves to the new line as it is typed, not
+/// once it ends: the text box never has to wrap a line itself. Also in text
+/// indented with tabs, for accents from an input method, and in a snippet.
+#[test]
+fn the_word_crossing_the_edge_moves_down_at_once() {
+    let words = "The quick brown été jumps over the extraordinarily lazy dog. ".repeat(4);
+    let start_snippet = "\\href{}{}";
+    // Columns that fit in the editor at the tests' window and font size.
+    const FIT: usize = 66;
+    let columns = |l: &str| l.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+    for (name, start, ime) in [("plain", "", false), ("tabs", "\t\t", false), ("ime", "", true), ("snippet", start_snippet, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = demo_workspace(dir.path());
+        std::fs::write(root.join("notes.tex"), start).unwrap();
+        let config = crate::config::AppConfig { hard_wrap: true, tour_seen: true, ..Default::default() };
+        let mut h = harness_with(dir.path(), root, config);
+        h.run_steps(3);
+        let root = h.state().ws.as_ref().unwrap().ws.root.clone();
+        h.state_mut().ws.as_mut().unwrap().open_file(&root.join("notes.tex"), None);
+        h.run_steps(2);
+        h.get_by_label("Editor: notes.tex").click();
+        h.run_steps(2);
+        let at = if name == "snippet" { start.find("{}").unwrap() + 1 } else { start.len() };
+        let doc = h.state_mut().ws.as_mut().unwrap().editor.active_doc_mut().unwrap();
+        doc.select(at..at);
+        if name == "snippet" {
+            doc.snippet = Some(crate::snippets::Session { stops: vec![at..at, at + 2..at + 2, start.len()..start.len()], current: 0 });
+        }
+        h.run_steps(2);
+        for c in words.chars() {
+            let before = editor_text(&h).lines().count();
+            let text = c.to_string();
+            h.event(if ime { egui::Event::Ime(egui::ImeEvent::Commit(text)) } else { egui::Event::Text(text) });
+            h.step();
+            let after = editor_text(&h);
+            let widest = after.lines().map(columns).max().unwrap();
+            assert!(widest <= FIT, "{name}: {widest} columns, past the edge: {after:?}");
+            assert!(before == 0 || c != ' ' || after.lines().count() == before, "{name}: broke only once the word ended: {after:?}");
+        }
+        let text = editor_text(&h);
+        assert!(text.lines().count() >= 4, "{name}: {text:?}");
+        assert!(text.lines().all(|l| l.starts_with(if name == "tabs" { "\t\t" } else { "" })), "{name}: indented: {text:?}");
+        if name == "snippet" {
+            // Tab still goes to the next stop.
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+            h.event(egui::Event::Text("next".into()));
+            h.run_steps(2);
+            assert!(editor_text(&h).ends_with("{next}"), "{:?}", editor_text(&h));
+        }
+    }
+}
+
 /// Enter in a list adds the next `\item`; Enter on an empty one leaves the
 /// list; Shift+Enter is a plain new line.
 #[test]
