@@ -4,7 +4,7 @@ use super::*;
 use crate::tools::Tool;
 
 /// New / Open / Open recent: shared by the welcome screen and the thesis menu.
-pub(super) fn file_menu_section(ui: &mut egui::Ui, recent: &[PathBuf], current: Option<&Path>, action: &mut Option<AppAction>) {
+pub(super) fn file_menu_section(ui: &mut egui::Ui, cfg: &mut AppConfig, current: Option<&Path>, action: &mut Option<AppAction>) {
     let ctx = ui.ctx().clone();
     if ui.add(egui::Button::new("New project…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::NewThesis))).clicked() {
         *action = Some(AppAction::NewThesis);
@@ -12,17 +12,42 @@ pub(super) fn file_menu_section(ui: &mut egui::Ui, recent: &[PathBuf], current: 
     if ui.add(egui::Button::new("Open project…").shortcut_text(shortcut_text(&ctx, crate::keymap::Command::OpenThesis))).clicked() {
         *action = Some(AppAction::OpenThesis);
     }
-    let others: Vec<&PathBuf> = recent.iter().filter(|p| Some(p.as_path()) != current).collect();
+    let others: Vec<PathBuf> = cfg.recent_workspaces.iter().filter(|p| Some(p.as_path()) != current).cloned().collect();
     ui.add_enabled_ui(!others.is_empty(), |ui| {
-        ui.menu_button("Open recent", |ui| {
-            for p in others {
-                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string());
-                let r = ui.add_enabled(p.is_dir(), egui::Button::new(name)).on_hover_text(crate::new_thesis::pretty_path(p));
-                if r.clicked() {
-                    *action = Some(AppAction::OpenRecent(p.clone()));
-                }
+        // Stays open while projects are removed; opening one closes it.
+        let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        egui::containers::menu::SubMenuButton::new("Open recent").config(stay).ui(ui, |ui| {
+            ui.set_width(260.0);
+            for p in &others {
+                let name = recent_name(p);
+                recent_row(ui, cfg, p, 26.0, |ui| {
+                    let button = egui::Button::new((name, egui::Atom::grow())).truncate().min_size(egui::vec2(ui.available_width(), 26.0));
+                    if ui.add_enabled(p.is_dir(), button).on_hover_text(crate::new_thesis::pretty_path(p)).clicked() {
+                        *action = Some(AppAction::OpenRecent(p.clone()));
+                        ui.close();
+                    }
+                });
             }
         });
+    });
+}
+
+/// A project's name in the recent lists: its folder's.
+pub(super) fn recent_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string())
+}
+
+/// A row of a recent list, `height` tall: `open` draws the project's button
+/// in the width left by the small × at the end, which takes the project off
+/// the list (also when its folder is gone).
+pub(super) fn recent_row(ui: &mut egui::Ui, cfg: &mut AppConfig, path: &Path, height: f32, open: impl FnOnce(&mut egui::Ui)) {
+    let size = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let tip = format!("Remove {} from the recent projects (its files are kept)", recent_name(path));
+        if icons::icon_button(ui, Icon::Close, &tip).clicked() {
+            cfg.forget_recent(path);
+        }
+        open(ui);
     });
 }
 
@@ -146,9 +171,9 @@ impl WsState {
     }
 
     /// The thesis menu: files, saving, import/export, closing.
-    pub(super) fn app_menu(&mut self, ui: &mut egui::Ui, cfg: &AppConfig, action: &mut Option<AppAction>) {
+    pub(super) fn app_menu(&mut self, ui: &mut egui::Ui, cfg: &mut AppConfig, action: &mut Option<AppAction>) {
         let ctx = ui.ctx().clone();
-        file_menu_section(ui, &cfg.recent_workspaces, Some(&self.ws.root), action);
+        file_menu_section(ui, cfg, Some(&self.ws.root), action);
         ui.separator();
         let dirty = self.editor.any_dirty();
         let save = egui::Button::new(if dirty { "Save all" } else { "Save all (nothing to save)" }).shortcut_text(shortcut_text(&ctx, crate::keymap::Command::Save));
