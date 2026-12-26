@@ -14,7 +14,11 @@ VPS ~/spine-updates/public ◄── serve.py (127.0.0.1:8787) ◄── Cloudfl
   shows downloads and one-line install commands.
 - **App and install scripts:** send the update token
   (`Authorization: Bearer …`). Release builds have it built in.
-- **Anyone else:** a login prompt, nothing more.
+- **Anyone:** `/about` and `/privacy` (`about.html`, `privacy.html`), the
+  public home page and privacy policy that Google asks for before Spine's
+  Google sign-in can be opened to everyone. Keep the policy true when the
+  calendar changes what it reads or saves.
+- **Anyone else, elsewhere:** a login prompt, nothing more.
 - **Trust:** the app installs an update only if `latest.json` is signed with
   the key in `assets/update-key.pub`, and the download matches the SHA-256
   listed in it. A compromised server can't push code to your computers.
@@ -23,7 +27,7 @@ VPS ~/spine-updates/public ◄── serve.py (127.0.0.1:8787) ◄── Cloudfl
 
 | Path | What |
 | --- | --- |
-| `~/spine-updates/serve.py`, `install.sh`, `install.ps1`, `icon.png` | the server and the install scripts it fills in |
+| `~/spine-updates/serve.py`, `install.sh`, `install.ps1`, `about.html`, `privacy.html`, `icon.png` | the server, the install scripts it fills in and the public pages |
 | `~/spine-updates/token` | update token (also the `SPINE_UPDATE_TOKEN` GitHub secret) |
 | `~/spine-updates/password` | browser password: `ssh levps cat spine-updates/password` |
 | `~/spine-updates/public/` | releases: `<version>/…` and `latest.json` + `.minisig` |
@@ -36,7 +40,7 @@ The landing page is `landing_page()` in `serve.py`. `icon.png` is a copy of
 `assets/icon/spine-256.png`. Everything else here is tracked in this folder,
 except `token`, `password` and `public/`, which stay on the VPS only.
 
-To update the server files: `scp scripts/update-server/{serve.py,install.sh,install.ps1} levps:spine-updates/`
+To update the server files: `scp scripts/update-server/{serve.py,install.sh,install.ps1,about.html,privacy.html} levps:spine-updates/`
 then `ssh levps 'pkill -u luckas -f "[p]ython3 serve.py"; ~/spine-updates/run.sh &'`.
 
 ## GitHub secrets
