@@ -301,7 +301,11 @@ impl Editor {
             paint::jump_flash(ui, &out, &doc.text, &mut doc.flash);
             paint::review_marks(ui, &out, &doc.text, doc.review.as_ref());
             if let Some(sel) = &pending {
-                let b = byte_to_char(&doc.text, sel.end.min(doc.text.len()));
+                // Vim's visual modes move either end of the selection: follow
+                // the cursor, which is at its start when selecting upwards.
+                let visual = vim_mode.is_some_and(|(_, visual)| visual);
+                let end = if visual { doc.cursor } else { sel.end };
+                let b = byte_to_char(&doc.text, end.min(doc.text.len()));
                 scroll_to = Some(b);
                 let r = out.galley.pos_from_cursor(CCursor::new(b)).translate(out.galley_pos.to_vec2());
                 ui.scroll_to_rect(r.expand(40.0), None);
