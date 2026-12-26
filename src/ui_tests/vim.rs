@@ -69,3 +69,48 @@ fn vim_mode_in_the_editor() {
     h.run_steps(2);
     assert!(h.state().ws.as_ref().unwrap().editor.vim.is_none());
 }
+
+/// The editor scrolls with the end of the selection being moved, up as well
+/// as down, in visual and visual line mode.
+#[test]
+fn visual_mode_scrolls_with_the_cursor() {
+    const LINES: usize = 200;
+    let dir = tempfile::tempdir().unwrap();
+    let root = demo_workspace(dir.path());
+    let text = vec!["some text"; LINES].join("\n");
+    std::fs::write(root.join("main.tex"), &text).unwrap();
+    let mut h = harness(dir.path(), root);
+    h.state_mut().config.vim_mode = true;
+    h.run_steps(3);
+    let ed = || "Editor: main.tex";
+    // The box is taller than the window: a click on its middle would miss.
+    h.get_by_label(ed()).focus();
+    h.run_steps(2);
+    // Where line `n` (from 0) is in the window; the text box has a margin of
+    // 4 above the text and 120 below it.
+    let line_y = |h: &Harness<'static, ThesisApp>, n: usize| {
+        let r = h.get_by_label(ed()).rect();
+        r.top() + 4.0 + (r.height() - 124.0) * n as f32 / LINES as f32
+    };
+    let shown = |h: &Harness<'static, ThesisApp>, n: usize| (80.0..930.0).contains(&line_y(h, n));
+    for mode in ["v", "V"] {
+        // From the middle of a line, up and then back down past the start.
+        h.get_by_label(ed()).type_text("150Gll");
+        h.run_steps(5);
+        assert!(shown(&h, 149) && !shown(&h, 49), "{mode}: starts at line 150");
+        h.get_by_label(ed()).type_text(mode);
+        h.run_steps(2);
+        h.get_by_label(ed()).type_text("100k");
+        h.run_steps(5);
+        assert!(shown(&h, 49), "{mode}: up to line 50, which is at y = {}", line_y(&h, 49));
+        h.get_by_label(ed()).type_text("k");
+        h.run_steps(5);
+        assert!(shown(&h, 48), "{mode}: one more line up");
+        h.get_by_label(ed()).type_text("141j");
+        h.run_steps(5);
+        assert!(shown(&h, 189), "{mode}: down to line 190, which is at y = {}", line_y(&h, 189));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    }
+    assert_eq!(editor_text(&h), text, "moving changes nothing");
+}
