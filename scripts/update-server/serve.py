@@ -5,7 +5,9 @@
   (Authorization: Bearer <token>).
 - A browser logs in with the password (HTTP Basic, any user name) and gets a
   landing page with downloads and one-line install commands.
-- Anyone else gets a login prompt and nothing more.
+- Anyone can read /about and /privacy (and the icon they show): Google asks
+  for a public home page and privacy policy to let Spine sign people in.
+- For everything else, anyone else gets a login prompt and nothing more.
 
 It listens on localhost only; the Cloudflare tunnel puts it online. The
 release workflow uploads each version into public/<version>/ and then
@@ -33,6 +35,9 @@ def secret(name):
         sys.exit(f"{name} file is missing or too short")
     return value
 
+
+# Pages anyone can read, without logging in.
+OPEN_PAGES = {"/about": "about.html", "/privacy": "privacy.html"}
 
 TOKEN = secret("token")
 PASSWORD = secret("password")
@@ -104,17 +109,24 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(data)
 
     def route(self):
-        if self.auth() is None:
+        path = self.path.split("?", 1)[0]
+        if path in OPEN_PAGES:
+            with open(os.path.join(HERE, OPEN_PAGES[path]), encoding="utf-8") as f:
+                self.send_text(f.read(), "text/html; charset=utf-8")
+            return
+        if path != "/icon.png" and self.auth() is None:
             self.challenge()
             return
-        path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
             self.send_text(landing_page(), "text/html; charset=utf-8")
         elif path == "/install.sh":
             self.send_text(template("install.sh"), "text/x-shellscript; charset=utf-8")
         elif path == "/install.ps1":
             self.send_text(template("install.ps1"), "text/plain; charset=utf-8")
-        elif path == "/icon.png" and os.path.exists(os.path.join(HERE, "icon.png")):
+        elif path == "/icon.png":
+            if not os.path.exists(os.path.join(HERE, "icon.png")):
+                self.send_error(404)
+                return
             with open(os.path.join(HERE, "icon.png"), "rb") as f:
                 data = f.read()
             self.send_response(200)
@@ -136,7 +148,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Robots-Tag", "noindex")
+        if getattr(self, "path", "").split("?", 1)[0] not in OPEN_PAGES:
+            self.send_header("X-Robots-Tag", "noindex")
         super().end_headers()
 
     def log_message(self, format, *args):  # noqa: A002 (the base class's name)

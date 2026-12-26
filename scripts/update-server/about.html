@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spine</title><link rel="icon" href="/icon.png">
+<style>
+:root { color-scheme: light dark; --bg:#f6f4ef; --fg:#22232b; --muted:#6b6f7b; --card:#fff; --line:#e2ded5; --accent:#5b6cff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1b1c22; --fg:#e8e8ee; --muted:#9a9cab; --card:#24262e; --line:#33363f; --accent:#8b97ff; } }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.55 -apple-system, "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+main { max-width:760px; margin:0 auto; padding:56px 24px; }
+header { display:flex; align-items:center; gap:18px; margin-bottom:28px; }
+header img { width:72px; height:72px; }
+h1 { margin:0; font-size:30px; } h2 { font-size:17px; margin:0 0 10px; }
+.muted { color:var(--muted); }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; margin:16px 0; }
+section p:last-child { margin-bottom:0; }
+a { color:var(--accent); } ul { margin:6px 0 0; padding-left:20px; } li { margin:4px 0; }
+</style></head><body><main>
+<header><img src="/icon.png" alt=""><div><h1>Spine</h1><div class="muted">A desktop app for writing and organising LaTeX projects</div></div></header>
+<section><h2>What it does</h2>
+<ul>
+<li>Edits LaTeX documents, compiles them with the TeX installed on your computer and shows the PDF next to the text.</li>
+<li>Keeps a library of papers, with their PDFs, notes and annotations, and writes the bibliography from it.</li>
+<li>Shows your calendar next to your work, so deadlines and meetings are in view while you write.</li>
+</ul></section>
+<section><h2>Google Calendar</h2>
+<p>Linking a Google account is optional. If you do, Spine shows the events of the calendars you choose, and adds, changes or deletes an event when you ask it to. It asks Google for two permissions:</p>
+<ul>
+<li><b>See the list of your calendars</b>, so you can choose which ones to show.</li>
+<li><b>View and edit events</b>, to show them and to save the changes you make in Spine.</li>
+</ul>
+<p>Your calendar goes directly between your computer and Google. The <a href="/privacy">privacy policy</a> has the details.</p></section>
+<p class="muted"><a href="/privacy">Privacy policy</a> · <a href="https://github.com/LuckasRakoto/spine">Source code</a> · <a href="https://github.com/LuckasRakoto/spine/issues">Contact</a></p>
+</main></body></html>
